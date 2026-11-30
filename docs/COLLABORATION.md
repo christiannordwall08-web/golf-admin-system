@@ -1,42 +1,62 @@
-# Samarbete: branches, ägarskap och migrationer
+# Samarbete: grenar, pull requests, ägarskap och migrationer
 
 Två utvecklare, en gemensam applikation. Målet är att kunna arbeta parallellt utan att skriva över varandra.
 
-## Branches
+## Så arbetar vi (kort version)
 
-| Branch | Innehåll | Ägare |
+1. **`main` är den färdiga, gemensamma appen.** Den ska alltid gå att bygga och ha gröna tester. Ingen pushar direkt till `main`.
+2. **Varje ny sak görs i en egen kort gren** som utgår från senaste `main`:
+   ```bash
+   git switch main && git pull
+   git switch -c feature/kort-beskrivande-namn
+   ```
+3. **Små commits** med tydligt "vad och varför". Pusha grenen ofta.
+4. **Pull request mot `main`** när det är klart. Fyll i mallen, vänta på grön CI (`.github/workflows/ci.yml`), och låt den andra titta om något gemensamt ändrats (se [Ägarskap](#ägarskap-i-koden)).
+5. **Slå ihop med "Squash and merge"** (en commit per sak gör `main` lättläst) och **ta bort grenen** direkt efteråt.
+6. **Hämta `main` ofta** i din gren (`git fetch && git merge origin/main`), minst före varje ny funktion och före varje pull request. Då syns konflikter tidigt.
+
+### Namn på grenar
+
+| Prefix | Används till | Exempel |
 |---|---|---|
-| `main` | Den gemensamma, integrerade applikationen. Ska alltid gå att bygga och ha gröna tester. | Båda (via pull request) |
-| `Admin` | Adminpanelen (`src/app/admin/**`) | Admin/Golfshop-utvecklaren |
-| `Golfshop` | Golfshop-personalens funktioner (`src/app/golfshop/**`) | Admin/Golfshop-utvecklaren |
-| `Bollplockare` | Bollplockarnas funktioner (`src/app/bollplockare/**`, `src/modules/bollplockare/**`) | Bollplockare-utvecklaren |
-
-Vid Etapp 1 pekade alla fyra branches på samma första commit (`3529824`, bara `.gitignore` och README).
-Grundstrukturen kommer in via **pull request mot `main`**. Därefter slår båda in `main` i sina egna branches.
+| `feature/` | Ny funktion | `feature/lediga-pass`, `feature/ledighet` |
+| `fix/` | Rättning av fel | `fix/swap-notis` |
+| `docs/` | Bara dokumentation | `docs/drift-guide` |
+| `foundation/` | Större grundarbete som delas av alla | `foundation/etapp-1-grundstruktur` |
 
 ### Regler
 
-1. **Ändra inte den andras branch.** Admin/Golfshop-sidan rör aldrig `Bollplockare` och tvärtom.
-2. **Börja aldrig en ny funktion från en gammal branchversion.** Först `git fetch` och `git merge origin/main` i din branch.
-3. **Pull request mot `main` för varje färdig funktion**, litet och fokuserat. `main` ska hållas färsk så att den andra kan hämta ändringarna.
-4. **Merga `main` in i din branch regelbundet** (minst före varje ny funktion och före varje pull request). Rebasa inte delade branches.
-5. **Aldrig force push** till `main` eller till någon branch den andra använder.
-6. **Granska konflikter innan sammanslagning.** Lös dem i din branch, kör testerna, och merga sedan.
-7. Tydliga commits: vad och varför, en logisk ändring per commit.
+1. **Ändra inte den andras gren.** Behöver du något från hen: be om en pull request eller hämta det via `main`.
+2. **Börja aldrig en ny funktion från en gammal grenversion.** Först `git fetch` och `git switch -c … origin/main`.
+3. **Aldrig force push** till `main` eller till någon gren den andra använder. Rebasa inte delade grenar.
+4. **En sak per pull request.** Är den stor: dela upp den. Schemaändringar och delade komponenter i egna, små pull requests.
+5. **Lös konflikter i din gren**, kör `npm run typecheck && npm run lint && npm test`, och slå sedan ihop. Behåll båda sidornas ändringar när de gäller olika saker (till exempel nya rättigheter, notistyper och menyval) och prova att allt fungerar tillsammans innan du går vidare.
+6. **Inga hemligheter, riktiga personuppgifter eller riktig schemadata i git.** Egen data ligger i `.local/` (ignoreras av git).
+7. **Radera inte grenar andra använder.** Ta bort din egen gren först när pull requesten är ihopslagen.
+
+### Engångsstädning av GitHub (görs när `main` får sitt första riktiga innehåll)
+
+Fram till 30 november 2026 pekade `main` fortfarande på första commiten och arbetet låg på flera grenar. Så här gör du ordningen enkel:
+
+1. Öppna en pull request från den gren som innehåller allt (till exempel `merge/lediga-pass-test`) mot `main`. Kontrollera att CI är grön och slå ihop med **Merge pull request** (inte squash, så att historiken bevaras).
+2. Ta bort de gamla grenarna på GitHub när `main` innehåller allt: `Admin`, `Bollplockare`, `Golfshop`, `feature/lediga-pass`, `foundation/etapp-1-grundstruktur`, `merge/lediga-pass-test`. (Under *Code → Branches → papperskorgen*.) Det går inte att ångra, så kontrollera först att inget ligger kvar bara där.
+3. Skydda `main`: *Settings → Branches → Add branch ruleset* för `main` med **Require a pull request before merging** och **Require status checks to pass** (välj CI-jobbet), samt **Block force pushes**.
+4. Bjud in alla som ska arbeta i repot under *Settings → Collaborators* med rättigheten **Write**.
+5. Alla hämtar sedan nytt: `git fetch --prune && git switch main && git pull`.
 
 ## Ägarskap i koden
 
 | Område | Ägare | Regel |
 |---|---|---|
-| `src/app/admin/**`, `src/app/golfshop/**` | Admin/Golfshop | Fritt inom sin branch |
-| `src/app/bollplockare/**`, `src/modules/bollplockare/**`, `prisma/schema/bollplockare.prisma` | Bollplockare | Fritt inom sin branch |
+| `src/app/admin/**`, `src/app/golfshop/**` | Admin/Golfshop | Fritt, via pull request mot `main` |
+| `src/app/bollplockare/**`, `src/modules/bollplockare/**`, `prisma/schema/bollplockare.prisma` | Bollplockare | Fritt, via pull request mot `main` |
 | `prisma/schema/*` (övriga), `prisma/migrations/**` | **Gemensamt** | Se [Databasändringar](#databasändringar) |
 | `src/domain/**`, `src/server/**` | **Gemensamt** | Pull request mot `main`. Ändra aldrig beteende som den andra bygger på utan att meddela |
 | `src/components/ui/**`, `src/components/layout/**` | **Gemensamt** | Samma. Nav-posterna för Bollplockare i `nav-config.ts` ägs av Bollplockare |
 | `src/proxy.ts`, `next.config.ts`, `package.json`, `package-lock.json` | **Gemensamt** | Små, separata pull requests |
 | `docs/**` | Gemensamt | Uppdatera när du ändrar kontrakt |
 
-**Gemensamt** betyder: gör ändringen i en egen liten pull request mot `main`, beskriv vad som ändras och att den andra påverkas, och
+**Ägare** är den som i första hand kan området och bör få en förfrågan om granskning när det ändras. **Gemensamt** betyder: gör ändringen i en egen liten pull request mot `main`, beskriv vad som ändras och att den andra påverkas, och
 låt den andra hämta `main` innan hen bygger vidare på det.
 
 ## Databasändringar
@@ -54,11 +74,12 @@ Schemat är uppdelat i en fil per område i `prisma/schema/`. Bollplockare lägg
 
 ## Pull request-rutin
 
-- Branchnamn: `foundation/…`, `feature/admin-…`, `feature/golfshop-…`, `fix/…`.
 - Kör lokalt innan du öppnar: `npm run typecheck && npm run lint && npm test && npm run build`.
-- Beskriv vad som byggts, vilka tester som körts, och **om något påverkar den andra utvecklaren** (schema, domän, delade komponenter).
-- Uppdatera dokumentationen när du ändrar ett kontrakt (`docs/API-CONTRACTS.md`, `docs/DATA-MODEL.md`).
-- Merga först när CI är grön (`.github/workflows/ci.yml`) och den andra har fått chansen att titta på gemensamma ändringar.
+- Fyll i mallen (`.github/pull_request_template.md`): vad som byggts, vilka tester som körts, och **om något påverkar den andra utvecklaren** (schema, domän, delade komponenter, menyn).
+- Uppdatera dokumentationen när du ändrar ett kontrakt (`docs/API-CONTRACTS.md`, `docs/DATA-MODEL.md`) eller lägger till en funktion (`README.md`).
+- Slå ihop först när CI är grön och den andra har fått chansen att titta på gemensamma ändringar.
+- **Menyn och texterna ska vara enkla för alla** (se CLAUDE.md): enkel svenska, få menyval, och samma ord för samma sak. Lägger du till ett menyval, titta på hela menyn och fråga dig om en ny användare förstår skillnaden mot de andra.
+- Nya händelser i revisionsloggen får ett svenskt namn i `src/domain/audit-labels.ts` (ett test kontrollerar det), och nya rättigheter läggs till i `src/domain/roles.ts` med test.
 
 ## Testdata
 
