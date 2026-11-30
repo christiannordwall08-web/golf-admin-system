@@ -1,4 +1,4 @@
-import { stockholmDateOf, dayBounds, monthBounds, stockholmYearMonth } from "@/domain/time";
+import { stockholmDateOf, dateStringToDbDate, dayBounds, stockholmYearMonth } from "@/domain/time";
 import type { DbClient } from "@/server/db-client";
 import { type Actor, assertCan } from "./mappers";
 import { type PersonnelTotals, getPersonnelOverview } from "./personnel";
@@ -11,7 +11,7 @@ export type AdminDashboard = {
   employees: { total: number; golfshop: number; bollplockare: number; admins: number };
   /** Timmar och preliminär ersättning för månaden, enligt schema (ej godkänt). */
   monthTotals: PersonnelTotals;
-  /** Godkända timmar i månaden (WorkTimeEntry). 0 tills godkännande byggs (Etapp 4). */
+  /** Godkända timmar i månaden (WorkTimeEntry). Godkänns under Godkänn tid & lön. */
   approvedMinutes: number;
   /** Pass som överlappar idag. */
   today: ScheduleShift[];
@@ -31,13 +31,13 @@ export async function getAdminDashboard(db: DbClient, actor: Actor, now: Date = 
   assertCan(actor, "employees:read:all", "payrates:read:all", "worktime:read:all", "schedule:read:all", "swap:read:all");
   const { year, month } = stockholmYearMonth(now);
   const day = dayBounds(stockholmDateOf(now));
-  const { start: monthStart, end: monthEnd } = monthBounds(year, month);
   const active = { notIn: ["CANCELLED", "ABSENT"] as ("CANCELLED" | "ABSENT")[] };
 
   const [overview, approved, todayRows, upcomingRows, pendingApprovals, draftShifts, openSwapRequests] = await Promise.all([
     getPersonnelOverview(db, actor, { year, month, now }),
     db.workTimeEntry.aggregate({
-      where: { status: { in: ["APPROVED", "CORRECTED"] }, workDate: { gte: monthStart, lt: monthEnd } },
+      // workDate är en ren DATUM-kolumn: jämför med datum (månadsgränsen som tidpunkt är 22.00/23.00 UTC dagen före och drar in den 31:a).
+      where: { status: { in: ["APPROVED", "CORRECTED"] }, workDate: { gte: dateStringToDbDate(`${year}-${String(month).padStart(2, "0")}-01`), lt: dateStringToDbDate(`${month === 12 ? year + 1 : year}-${String(month === 12 ? 1 : month + 1).padStart(2, "0")}-01`) } },
       _sum: { approvedMinutes: true },
     }),
     db.shift.findMany({
@@ -63,7 +63,7 @@ export async function getAdminDashboard(db: DbClient, actor: Actor, now: Date = 
   return {
     year,
     month,
-    employees: { total: golfshop + bollplockare, golfshop, bollplockare, admins: overview.totals.admins },
+    employees: { total: overview.totals.persons, golfshop, bollplockare, admins: overview.totals.admins },
     monthTotals: overview.totals,
     approvedMinutes: approved._sum.approvedMinutes ?? 0,
     today: todayRows.map((r) => toScheduleShift(r, now)),

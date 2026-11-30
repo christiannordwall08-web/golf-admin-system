@@ -22,6 +22,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:seed:demo": "tsx prisma/seed-demo.ts",
     "db:import": "tsx prisma/import-schedule.ts",
+    "db:import-area": "tsx prisma/import-area.ts",
     "postinstall": "prisma generate"
   },
   "dependencies": {

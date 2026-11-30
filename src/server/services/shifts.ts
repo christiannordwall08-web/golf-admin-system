@@ -7,14 +7,16 @@ import {
   isApproved,
   isMaterialShiftChange,
 } from "@/domain/shifts";
-import { dateStringToDbDate, stockholmDateOf, stockholmYearMonth } from "@/domain/time";
+import { dateStringToDbDate, dbDateToString, formatMonthYear, stockholmDateOf, stockholmYearMonth } from "@/domain/time";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
 import { ConflictError, ForbiddenError, NotFoundError } from "@/server/errors";
 import { getRangeDay } from "@/modules/bollplockare/server/settings";
 import { openEndedWindow } from "@/modules/bollplockare/domain/range-time";
+import { anyDateInLockedMonth } from "./month-lock";
 import { notify } from "./notifications";
 import type { Actor } from "./pay-rates";
+import { timeOffOn } from "./time-off";
 
 /** Intervallet för ett pass utan fast sluttid (bollplockare): från tidigaste incheckning, utan arbetad sluttid. */
 async function openEndedInterval(db: DbClient, date: string): Promise<{ ok: true; startsAt: Date; endsAt: Date } | { ok: false; issue: ShiftIssue }> {
@@ -32,7 +34,7 @@ async function openEndedInterval(db: DbClient, date: string): Promise<{ ok: true
  *  - Endast Admin (`schedule:write`, publicering `schedule:publish`). Behörighet kontrolleras FÖRST.
  *  - Varje pass har en ansvarig anställd i rätt arbetskategori. Ingen dubbelbokning (kontroll här + exclusion constraint i databasen).
  *  - Pass raderas aldrig: de ställs in ("Inställt"). Historiken är oföränderlig.
- *  - Pass med tidsregistrering kan inte ändras här (korrigering av arbetstid hör till Etapp 4).
+ *  - Pass med tidsregistrering kan inte ändras här (korrigering av arbetstid görs under Godkänn tid & lön).
  *  - Ändras ett redan godkänt pass väsentligt (person/tid) krävs nytt godkännande (approvalStatus -> PENDING), efter bekräftelse.
  *  - Ändring av ansvarig loggas i ShiftAssignmentHistory; `originalEmployeeId` ändras aldrig.
  *  - Samtidiga ändringar: `version` (optimistisk låsning) -> ConflictError.
@@ -104,6 +106,25 @@ export const PAST_WARNING: ShiftIssue = {
     "Passet har redan tagit slut (eller hamnar i det förflutna). Ändringen påverkar genomförda timmar och preliminär ersättning.",
 };
 
+/** Varning om personen har en väntande eller godkänd ledighet den dagen (går att bekräfta och schemalägga ändå). */
+async function timeOffIssue(db: DbClient, employeeId: string, date: string): Promise<ShiftIssue[]> {
+  const t = await timeOffOn(db, employeeId, date);
+  if (!t) return [];
+  const what = t.kind === "VACATION" ? "semester eller ledighet" : "anmält att hen inte kan jobba";
+  return [{
+    code: "EMPLOYEE_TIME_OFF",
+    severity: "warning",
+    message: t.status === "APPROVED" ? `Personen har godkänd ${what} den här dagen.` : `Personen har ansökt om ${what} den här dagen (inte avgjort än).`,
+  }];
+}
+
+/** En låst månad kan inte få ändrade, nya eller inställda pass (löneunderlaget är fryst). */
+const MONTH_LOCKED_RESULT: Extract<ShiftWriteResult, { ok: false }> = {
+  ok: false,
+  needsConfirm: false,
+  issues: [{ code: "MONTH_LOCKED", severity: "error", message: "Månaden är låst för löneunderlag. Öppna månaden igen under Godkänn tid & lön om något måste ändras." }],
+};
+
 export async function createShift(
   db: PrismaClient,
   actor: Actor,
@@ -118,6 +139,7 @@ export async function createShift(
     select: { id: true, category: true, status: true },
   });
   if (!employee) throw new NotFoundError("Den anställde finns inte.");
+  if (await anyDateInLockedMonth(db, [input.date])) return MONTH_LOCKED_RESULT;
 
   // Bollplockare har inga fasta tider: passet utgår från rangens stängningstid och admin anger aldrig en sluttid.
   const openEnded = employee.category === "BOLLPLOCKARE";
@@ -131,6 +153,7 @@ export async function createShift(
     otherShiftsOfEmployee: await overlappingShifts(db, employee.id, startsAt, endsAt),
   });
   if (endsAt <= now) issues.push(PAST_WARNING);
+  issues.push(...(await timeOffIssue(db, employee.id, stockholmDateOf(startsAt))));
   const blocked = gate(issues, input.confirmWarnings);
   if (blocked) return blocked;
 
@@ -189,6 +212,7 @@ export async function updateShift(
 
   const existing = await db.shift.findUnique({ where: { id: shiftId }, include: { workTimeEntry: { select: { id: true } } } });
   if (!existing) throw new NotFoundError("Passet finns inte.");
+  if (await anyDateInLockedMonth(db, [dbDateToString(existing.localDate), input.date])) return MONTH_LOCKED_RESULT;
 
   const blockers: ShiftIssue[] = [];
   if (existing.workStatus === "CANCELLED") {
@@ -198,7 +222,7 @@ export async function updateShift(
     blockers.push({
       code: "HAS_TIME_ENTRY",
       severity: "error",
-      message: "Passet har en tidsregistrering och kan inte ändras här. Arbetstid korrigeras i ett separat flöde (Etapp 4).",
+      message: "Passet har en tidsregistrering och kan inte ändras här. Arbetstid korrigeras under Godkänn tid & lön.",
     });
   }
   if (blockers.length) return { ok: false, issues: blockers, needsConfirm: false };
@@ -236,6 +260,7 @@ export async function updateShift(
     previous,
   });
   if (material && (existing.endsAt <= now || endsAt <= now)) issues.push(PAST_WARNING);
+  if (material) issues.push(...(await timeOffIssue(db, employee.id, stockholmDateOf(startsAt))));
   const blocked = gate(issues, input.confirmWarnings);
   if (blocked) return blocked;
 
@@ -323,6 +348,7 @@ export async function cancelShift(
   const now = input.now ?? new Date();
   const existing = await db.shift.findUnique({ where: { id: shiftId }, include: { workTimeEntry: { select: { id: true } } } });
   if (!existing) throw new NotFoundError("Passet finns inte.");
+  if (await anyDateInLockedMonth(db, [dbDateToString(existing.localDate)])) return MONTH_LOCKED_RESULT;
   if (existing.workStatus === "CANCELLED") {
     return { ok: false, issues: [{ code: "SHIFT_CANCELLED", severity: "error", message: "Passet är redan inställt." }], needsConfirm: false };
   }
@@ -348,6 +374,22 @@ export async function cancelShift(
       after: { workStatus: "CANCELLED" },
       metadata: input.reason ? { reason: input.reason.slice(0, 200) } : undefined,
     });
+    // Den som skulle jobba ska få veta att passet ställts in (bara publicerade pass är synliga för personen).
+    if (existing.publicationStatus === "PUBLISHED") {
+      const person = await tx.employee.findUnique({ where: { id: existing.assignedEmployeeId }, select: { userId: true } });
+      if (person?.userId) {
+        const date = dbDateToString(existing.localDate);
+        await notify(tx, {
+          userIds: [person.userId],
+          type: "SHIFT_CHANGED",
+          title: `Passet ${date} är inställt`,
+          body: input.reason?.trim() ? `Anledning: ${input.reason.trim().slice(0, 200)}` : "Du behöver inte jobba det passet. Se ditt schema.",
+          linkPath: existing.category === "BOLLPLOCKARE" ? "/bollplockare/schema" : "/golfshop/schema",
+          entityType: "Shift",
+          entityId: existing.id,
+        });
+      }
+    }
   });
   return { ok: true, shiftId: existing.id, category: existing.category, startsAt: existing.startsAt };
 }
@@ -363,6 +405,7 @@ export async function restoreShift(
   const now = input.now ?? new Date();
   const existing = await db.shift.findUnique({ where: { id: shiftId }, include: { assignedEmployee: { select: { id: true, category: true, status: true } } } });
   if (!existing) throw new NotFoundError("Passet finns inte.");
+  if (await anyDateInLockedMonth(db, [dbDateToString(existing.localDate)])) return MONTH_LOCKED_RESULT;
   if (existing.workStatus !== "CANCELLED") {
     return { ok: false, issues: [{ code: "SHIFT_CANCELLED", severity: "error", message: "Passet är inte inställt." }], needsConfirm: false };
   }
@@ -432,9 +475,9 @@ export async function publishShifts(
       await notify(tx, {
         userIds: [userId],
         type: "SCHEDULE_PUBLISHED",
-        title: `Nytt schema: ${n} ${n === 1 ? "arbetspass" : "arbetspass"} publicerade`,
-        body: `${input.year}-${String(input.month).padStart(2, "0")}. Se ditt schema och godkänn passen.`,
-        linkPath: input.category === "BOLLPLOCKARE" ? "/bollplockare/schema" : "/golfshop/schema",
+        title: `Nytt schema för ${formatMonthYear(input.year, input.month)}: ${n} ${n === 1 ? "pass" : "pass"} publicerade`,
+        body: "Se ditt schema och bekräfta passen så vet admin att du kan jobba.",
+        linkPath: `${input.category === "BOLLPLOCKARE" ? "/bollplockare/schema" : "/golfshop/schema"}?m=${input.year}-${String(input.month).padStart(2, "0")}`,
         entityType: "Schedule",
         entityId: schedule.id,
       });

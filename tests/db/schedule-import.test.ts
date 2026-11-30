@@ -239,7 +239,7 @@ describe("importSchedule – administratörer som styr över de anställda", () 
   it("adminöversikten räknar anställda utan administratörer, och schemat markerar vem som är admin", async () => {
     await importSchedule(db, MIXED);
     const d = await getAdminDashboard(db, await admin(), NOW);
-    expect(d.employees).toEqual({ total: 1, golfshop: 1, bollplockare: 0, admins: 1 });
+    expect(d.employees).toEqual({ total: 2, golfshop: 1, bollplockare: 0, admins: 1 }); // total = personer (admin ingår), golfshop/bollplockare = anställda utan admin
     const shifts = await getScheduleMonth(db, await admin(), { year: 2026, month: 11, now: NOW });
     expect(shifts.map((s) => [s.employeeName, s.employeeIsAdmin])).toEqual([["Ola", true], ["Pia", false], ["Ola", true]]);
   });

@@ -69,6 +69,8 @@ model BollplockareSettings {
   id                      String   @id @default("default")
   /// Rangens vanliga stängningstid, "HH:mm" (Stockholm-tid).
   defaultCloseTime        String   @default("20:00")
+  /// Stängningstid lördag, söndag och allmän helgdag, "HH:mm". Null = samma som defaultCloseTime.
+  weekendCloseTime        String?
   /// Hur många minuter före stängning bollplockaren får klocka in.
   checkInMarginMinutes    Int      @default(20)
   /// Hur länge en avvikelse måste bestå (och bekräftas av flera mätningar) innan tiden pausas.
@@ -82,7 +84,9 @@ model BollplockareSettings {
   /// Positionsuppgifter (koordinater) raderas efter så här många dagar.
   gpsRetentionDays        Int      @default(30)
   /// Påminnelse om utcheckning efter så här många minuter i ett pågående pass.
-  clockOutReminderMinutes Int      @default(240)
+  clockOutReminderMinutes Int      @default(120)
+  /// Längsta pass i minuter. Ett pass utan utcheckning stängs automatiskt efter så här lång tid och märks för granskning.
+  maxShiftMinutes         Int      @default(180)
   /// Admin notifieras om ingen klockat in så här många minuter efter rangens stängningstid.
   noShowAfterMinutes      Int      @default(30)
   updatedById             String?

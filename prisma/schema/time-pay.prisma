@@ -156,6 +156,8 @@ model PayrollAdjustment {
   workTimeEntryId String?
   minutesDelta    Int
   amountDeltaOre  Int
+  /// Datumet som timlönen värderades på. Null för äldre rader.
+  effectiveDate   DateTime? @db.Date
   reason          String
   createdById     String
   createdAt       DateTime @default(now()) @db.Timestamptz(3)
@@ -165,4 +167,27 @@ model PayrollAdjustment {
   createdBy User                 @relation(fields: [createdById], references: [id], onDelete: Restrict)
 
   @@index([reportId])
+}
+
+/// Ledighet eller "kan inte jobba" som personalen ansöker om och Admin beslutar om. Datumen är inklusive.
+/// Ändrar inga pass av sig själv: Admin ser konflikter och varnas vid schemaläggning.
+model TimeOffRequest {
+  id              String        @id @default(cuid())
+  employeeId      String
+  kind            TimeOffKind
+  startDate       DateTime      @db.Date
+  endDate         DateTime      @db.Date
+  note            String?
+  status          TimeOffStatus @default(PENDING)
+  decidedById     String?
+  decidedAt       DateTime?     @db.Timestamptz(3)
+  decisionComment String?
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @db.Timestamptz(3)
+
+  employee  Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  decidedBy User?    @relation("TimeOffDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, startDate])
+  @@index([status])
 }

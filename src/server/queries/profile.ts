@@ -2,7 +2,8 @@ import { type HourShift, type ShiftPhase, estimateCompensation, summarizeShifts,
 import { compensationOre } from "@/domain/money";
 import { type RatePeriod, resolveRateForDate } from "@/domain/pay-rates";
 import type { WorkCategory } from "@/domain/roles";
-import { dbDateToString, monthBounds } from "@/domain/time";
+import { monthParam, shiftMonth } from "@/domain/calendar";
+import { dateStringToDbDate, dbDateToString, monthBounds } from "@/domain/time";
 import type { DbClient } from "@/server/db-client";
 import { NotFoundError } from "@/server/errors";
 import { type Actor, assertCan, toHourShift, toRatePeriods } from "./mappers";
@@ -17,6 +18,10 @@ export type ProfileShift = {
   workStatus: HourShift["workStatus"];
   approvalStatus: "PENDING" | "APPROVED" | "CHANGE_REQUESTED" | "APPROVED_AFTER_SWAP";
   note: string | null;
+  /** Pass utan fast sluttid (bollplockare): tiden är den registrerade (klocka in/ut), inte schemat. */
+  openEnded: boolean;
+  /** Registrerad eller godkänd tid för ett pass utan fast sluttid. Null om ingen incheckning finns. */
+  workedMinutes: number | null;
   /** Timlön som gäller passets arbetsdag, och preliminär ersättning (bara för genomförda pass). */
   hourlyRateOre: number | null;
   estimatedCompensationOre: number | null;
@@ -32,6 +37,17 @@ export type EmployeeProfile = {
   hourlyPaid: boolean;
   fixedSalary: boolean;
   email: string | null;
+  /** Har personen en inloggning? (Då kan Admin skapa en ny personlig kod.) */
+  hasAccount: boolean;
+  /** Kontots id (för att veta om Admin tittar på sig själv). Null om inget konto. */
+  userId: string | null;
+  /// Har kontot tvåfaktor påslagen? (Admin kan nollställa den för någon som tappat telefon och koder.)
+  twoFactorEnabled: boolean;
+  /** Kontots åtkomstnivå. ADMIN = administratör. Null om inget konto. */
+  accountRole: "ADMIN" | "GOLFSHOP" | "BOLLPLOCKARE" | null;
+  /** Hur personen får lön: timlön, fast månadslön eller ingår inte i timlön. */
+  pay: "HOURLY" | "FIXED" | "NONE";
+  employmentEndDate: string | null;
   phone: string | null;
   employmentStartDate: string | null;
   /** Andra anställningar för samma person (t.ex. Bollplockare om detta är Golfshop). */
@@ -58,7 +74,7 @@ export async function getEmployeeProfile(
 
   const employee = await db.employee.findUnique({
     where: { id: employeeId },
-    include: { payRates: { orderBy: { validFrom: "asc" } }, user: { select: { role: true, employees: { select: { id: true, category: true } } } } },
+    include: { payRates: { orderBy: { validFrom: "asc" } }, user: { select: { role: true, totpEnabledAt: true, employees: { select: { id: true, category: true } } } } },
   });
   if (!employee) throw new NotFoundError("Den anställde finns inte.");
 
@@ -68,27 +84,55 @@ export async function getEmployeeProfile(
     orderBy: { startsAt: "asc" },
   });
 
+  // Pass utan fast sluttid (bollplockare) har ingen schemalagd arbetstid: tiden är den registrerade, godkänd om admin godkänt den.
+  const ym = { year: input.year, month: input.month };
+  const entries = rows.some((r) => r.openEnded)
+    ? await db.workTimeEntry.findMany({
+        where: {
+          employeeId,
+          source: "GPS",
+          registeredEndsAt: { not: null },
+          workDate: { gte: dateStringToDbDate(`${monthParam(ym)}-01`), lt: dateStringToDbDate(`${monthParam(shiftMonth(ym, 1))}-01`) },
+        },
+        select: { workDate: true, registeredMinutes: true, approvedMinutes: true },
+      })
+    : [];
+  const workedByDate = new Map<string, number>();
+  for (const e of entries) {
+    const d = dbDateToString(e.workDate);
+    workedByDate.set(d, (workedByDate.get(d) ?? 0) + (e.approvedMinutes ?? e.registeredMinutes));
+  }
+
   const rates = toRatePeriods(employee.payRates);
   const hourShifts = rows.map(toHourShift);
-  const comp = estimateCompensation(hourShifts, rates, now);
+  const scheduled = estimateCompensation(hourShifts, rates, now);
+  const summary = summarizeShifts(hourShifts, now);
   const shifts: ProfileShift[] = rows.map((row, i) => {
     const h = hourShifts[i];
     const phase = shiftPhase(h, now);
     const rate = resolveRateForDate(rates, h.localDate);
+    const worked = row.openEnded ? (workedByDate.get(h.localDate) ?? null) : null;
+    const minutes = row.openEnded ? (worked ?? 0) : shiftMinutes(h);
     return {
       id: row.id,
       startsAt: row.startsAt,
       endsAt: row.endsAt,
       localDate: dbDateToString(row.localDate),
-      minutes: shiftMinutes(h),
+      minutes,
       phase,
       workStatus: row.workStatus,
       approvalStatus: row.approvalStatus,
       note: row.notes,
+      openEnded: row.openEnded,
+      workedMinutes: worked,
       hourlyRateOre: rate?.hourlyRateOre ?? null,
-      estimatedCompensationOre: phase === "COMPLETED" && rate ? compensationOre(shiftMinutes(h), rate.hourlyRateOre) : null,
+      estimatedCompensationOre: rate && (row.openEnded ? worked !== null : phase === "COMPLETED") ? compensationOre(minutes, rate.hourlyRateOre) : null,
     };
   });
+  // Registrerad tid läggs till de schemalagda minuterna (pass utan fast sluttid ger 0 schemalagda).
+  const workedTotal = [...workedByDate.values()].reduce((n, m) => n + m, 0);
+  const rateNowOre = resolveRateForDate(rates, dbDateToString(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))))?.hourlyRateOre ?? null;
+  const workedComp = employee.hourlyPaid && rateNowOre !== null ? compensationOre(workedTotal, rateNowOre) : 0;
 
   const today = dbDateToString(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())));
   return {
@@ -101,15 +145,21 @@ export async function getEmployeeProfile(
     hourlyPaid: employee.hourlyPaid,
     fixedSalary: employee.fixedSalary,
     email: employee.email,
+    hasAccount: employee.userId !== null,
+    userId: employee.userId,
+    twoFactorEnabled: employee.user?.totpEnabledAt != null,
+    accountRole: employee.user?.role ?? null,
+    pay: employee.hourlyPaid ? "HOURLY" : employee.fixedSalary ? "FIXED" : "NONE",
+    employmentEndDate: employee.employmentEndDate ? dbDateToString(employee.employmentEndDate) : null,
     phone: employee.phone,
     employmentStartDate: employee.employmentStartDate ? dbDateToString(employee.employmentStartDate) : null,
     otherEmploymentCategories: (employee.user?.employees ?? []).filter((e) => e.id !== employee.id).map((e) => e.category),
     currentHourlyRateOre: resolveRateForDate(rates, today)?.hourlyRateOre ?? null,
     rateHistory: rates,
     month: { year: input.year, month: input.month },
-    summary: summarizeShifts(hourShifts, now),
-    estimatedCompensationOre: comp.compensationOre,
-    shiftsMissingRate: comp.shiftsMissingRate,
+    summary: { ...summary, completedMinutes: summary.completedMinutes + workedTotal, totalMinutes: summary.totalMinutes + workedTotal, completedCount: summary.completedCount },
+    estimatedCompensationOre: scheduled.compensationOre + workedComp,
+    shiftsMissingRate: scheduled.shiftsMissingRate,
     shifts,
   };
 }

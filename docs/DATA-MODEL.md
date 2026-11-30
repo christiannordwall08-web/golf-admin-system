@@ -106,6 +106,13 @@ Reglerna nedan upprätthålls av PostgreSQL oavsett vilken kod som skriver. De l
 **Hanteras i tjänstelagret** (databasen kan inte avgöra det): att passets kategori stämmer med anställds kategori, att en inaktiv
 anställd inte schemaläggs, och om ett godkänt pass ändras ska nytt godkännande krävas. Se `analyzeShift()` i `src/domain/shifts.ts`.
 
+## Tidsregistrering och löneunderlag (byggt)
+
+- **Bollplockare:** `WorkTimeEntry` (källa `GPS`) skapas av klockan. **Golfshop:** en preliminär `WorkTimeEntry` (källa `SCHEDULE`) skapas för varje avslutat, publicerat och ej inställt pass hos en anställd med timlön (`registerScheduledTime`, knapp i Godkänn tid & lön och i cron). Fast lön och administratörer får ingen registrering.
+- Admin godkänner (ett och ett eller alla utan avvikelser) eller korrigerar. Bara godkänd tid (`approvedMinutes`) ger ersättning.
+- **Månadslåsning** (`lockPayrollMonth`): kräver att månaden är slut, att inget är pågående eller ogodkänt och att alla med timlön har en timlön. Fryser underlaget i `MonthlyPayrollReport` + `PayrollReportLine` (namn, timlön, belopp, ursprunglig person vid byte). En låst månad kan inte godkännas eller korrigeras. `reopenPayrollMonth` öppnar den igen med anledning (underlaget raderas, registreringarna finns kvar). `PayrollAdjustment` är fortfarande inte använd.
+- `BollplockareSettings.weekendCloseTime` (valfri): stängningstid lördag, söndag och allmän helgdag (migration `20261125130000_weekend_close_time`).
+
 ## Arbetsflöden (design, byggs i Etapp 2–4)
 
 ### Publicera ett månadsschema

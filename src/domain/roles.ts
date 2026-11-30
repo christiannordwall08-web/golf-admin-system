@@ -142,6 +142,10 @@ const ALL_PERMISSIONS = [
   "swap:request",
   "swap:read:all",
   "swap:decide",
+  // Ledighet och kollegors schema
+  "timeoff:request",
+  "timeoff:decide",
+  "shift:read:team",
   // Arbetstid och lön
   "worktime:read:own",
   "worktime:read:all",
@@ -167,6 +171,8 @@ const STAFF_COMMON: readonly Permission[] = [
   "shift:read:own",
   "shift:respond:own",
   "swap:request",
+  "timeoff:request",
+  "shift:read:team",
   "worktime:read:own",
   "worktime:clock",
   "notifications:read:own",

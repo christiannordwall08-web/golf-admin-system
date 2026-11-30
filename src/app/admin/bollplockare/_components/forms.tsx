@@ -19,7 +19,7 @@ function Result({ state }: { state: FormState & { summary?: string[] } }) {
           {state.code ? (
             <p className="mt-1">
               Personlig kod för <b>{state.name}</b>: <code className="rounded bg-white px-2 py-1 text-base font-semibold tracking-wider select-all">{state.code}</code>
-              <br />Koden sparas inte i klartext. Lämna den personligen till bollplockaren.
+              <br />Koden sparas inte i klartext. Lämna den personligen till den anställde.
             </p>
           ) : null}
           {state.summary?.length ? <ul className="mt-1 list-disc pl-5">{state.summary.slice(0, 12).map((s) => <li key={s}>{s}</li>)}</ul> : null}
@@ -48,15 +48,24 @@ export function SettingsForm({ settings }: { settings: BollplockareSettingsData 
           <Input id="defaultCloseTime" name="defaultCloseTime" type="time" defaultValue={settings.defaultCloseTime} required />
           <p className="mt-1 text-xs text-ink-muted">Bollplockarnas arbete utgår från den här tiden.</p>
         </div>
+        <div>
+          <Label htmlFor="weekendCloseTime">Stängningstid lördag, söndag och helgdag (valfri)</Label>
+          <Input id="weekendCloseTime" name="weekendCloseTime" type="time" defaultValue={settings.weekendCloseTime ?? ""} />
+          <p className="mt-1 text-xs text-ink-muted">Tomt = samma tid alla dagar. Svenska helgdagar räknas ut automatiskt, enstaka avvikande dagar läggs in nedan.</p>
+        </div>
         {num("Incheckning öppnar före stängning (minuter)", "checkInMarginMinutes", settings.checkInMarginMinutes, "Standard 20. Tidigast 20.00 − 20 min = 19.40.", 0, 180)}
-        {num("Verifieringstid vid avvikelse (sekunder)", "verificationSeconds", settings.verificationSeconds, "Hur länge en avvikelse måste bestå innan tiden pausas. Standard 30.", 5, 600)}
-        {num("Sämsta godtagbara GPS-noggrannhet (meter)", "maxAccuracyMeters", settings.maxAccuracyMeters, "Sämre mätningar räknas som osäkra och kan aldrig ge en avvikelse.", 5, 500)}
-        {num("Position räknas som gammal efter (sekunder)", "staleAfterSeconds", settings.staleAfterSeconds, "Äldre positioner visas aldrig som aktuella.", 30, 3600)}
-        {num("Återupptagning: meter innanför marginalen", "returnHysteresisMeters", settings.returnHysteresisMeters, "Förhindrar att tiden pausas och återupptas om och om igen vid gränsen.", 0, 100)}
-        {num("Lagringstid för positioner (dagar)", "gpsRetentionDays", settings.gpsRetentionDays, "Koordinater från pauser raderas efter så här många dagar.", 1, 365)}
-        {num("Påminnelse om utcheckning efter (minuter)", "clockOutReminderMinutes", settings.clockOutReminderMinutes, "Bollplockaren och admin påminns. Tiden ändras aldrig automatiskt.", 30, 1440)}
-        {num("Utebliven incheckning efter stängning (minuter)", "noShowAfterMinutes", settings.noShowAfterMinutes, "Admin notifieras om ingen klockat in.", 5, 480)}
       </div>
+      <details className="rounded-lg border border-line p-4">
+        <summary className="cursor-pointer text-sm font-medium">Fler inställningar (du behöver oftast inte ändra dessa)</summary>
+        <div className="mt-4 grid gap-5 sm:grid-cols-2">
+        {num("Sämsta godtagbara GPS-noggrannhet (meter)", "maxAccuracyMeters", settings.maxAccuracyMeters, "Position läses en gång vid in- och utcheckning. Sämre mätningar räknas som osäkra.", 5, 500)}
+        {num("Mätning räknas som gammal efter (sekunder)", "staleAfterSeconds", settings.staleAfterSeconds, "En mätning som är äldre än så godtas inte.", 30, 3600)}
+        {num("Lagringstid för äldre positioner (dagar)", "gpsRetentionDays", settings.gpsRetentionDays, "Gäller koordinater från tidigare pauser. Nya pass sparar inga koordinater.", 1, 365)}
+        {num("Påminnelse \"du är fortfarande incheckad\" efter (minuter)", "clockOutReminderMinutes", settings.clockOutReminderMinutes, "Bollplockaren och admin påminns. Tiden ändras aldrig av påminnelsen.", 30, 1440)}
+        {num("Längsta pass (minuter)", "maxShiftMinutes", settings.maxShiftMinutes, "Glömmer någon checka ut stängs passet automatiskt efter så här lång tid och märks för granskning.", 60, 1440)}
+        {num("Utebliven incheckning efter stängning (minuter)", "noShowAfterMinutes", settings.noShowAfterMinutes, "Admin notifieras om ingen checkat in.", 5, 480)}
+        </div>
+      </details>
       <div><SubmitButton pendingText="Sparar…">Spara inställningar</SubmitButton></div>
     </form>
   );

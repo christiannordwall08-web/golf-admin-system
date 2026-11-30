@@ -26,6 +26,8 @@ export type SessionUser = {
     employments: { id: string; category: WorkCategory }[];
     /** Främsta arbetsplats (för startsida och standardpanel). */
     primaryCategory: WorkCategory | null;
+    /** Har kontot tvåfaktor påslagen? */
+    twoFactorEnabled: boolean;
   };
 };
 
@@ -112,6 +114,7 @@ export async function validateSession(
       firstName: registryPerson ? registryPerson.firstName : (user.name?.split(" ")[0] ?? null),
       employments: user.employees.map((e) => ({ id: e.id, category: e.category })),
       primaryCategory: primaryCategory(user.role, categories),
+      twoFactorEnabled: user.totpEnabledAt !== null,
     },
   };
 }

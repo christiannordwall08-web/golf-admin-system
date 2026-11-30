@@ -2,11 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { classifyPosition } from "@/modules/bollplockare/domain/geo";
 import type { PositionSample } from "@/modules/bollplockare/domain/tracking";
-import { clockIn, clockOut, reportPosition } from "@/modules/bollplockare/server/clock";
-import { type PanelSnapshot, toSnapshot } from "@/modules/bollplockare/server/panel";
-import { getSettings, getWorkArea } from "@/modules/bollplockare/server/settings";
+import { clockIn, clockOut } from "@/modules/bollplockare/server/clock";
 import { requirePermission, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError, UnauthenticatedError } from "@/server/errors";
@@ -15,7 +12,7 @@ import { redirect } from "next/navigation";
 
 /**
  * Server Actions för bollplockarens klocka. Varje anrop hämtar användaren och kontrollerar behörighet på servern;
- * klienten kan bara skicka en mätning. Tiden sätts alltid av servern (klientens `fixAtMs` används bara för att se om en mätning är gammal).
+ * klienten kan bara skicka EN mätning vid incheckning och EN vid utcheckning. Tiden sätts alltid av servern (klientens `fixAtMs` används bara för att se om en mätning är gammal).
  */
 const sampleSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -38,8 +35,8 @@ function toSample(input: unknown): PositionSample | null {
 }
 
 export type ClockActionResult =
-  | { ok: true; snapshot?: PanelSnapshot; finished?: { totalMinutes: number; pausedMinutes: number; registeredMinutes: number; startedAt: string; endedAt: string } }
-  | { ok: false; code: string; message: string; secondsUntil?: number };
+  | { ok: true; finished?: { totalMinutes: number; registeredMinutes: number; startedAt: string; endedAt: string; needsReview: boolean; reviewReasons: string[] } }
+  | { ok: false; code: string; message: string; secondsUntil?: number; distanceM?: number };
 
 async function session() {
   try {
@@ -61,56 +58,33 @@ export async function clockInAction(input: SampleInput): Promise<ClockActionResu
   if (!sample) return bad;
   try {
     const r = await clockIn(getDb(), toActor(s), { sample });
-    revalidatePath("/bollplockare");
-    return r.ok ? { ok: true } : { ok: false, code: r.code, message: r.message, secondsUntil: r.secondsUntil };
+    // Bara vid lyckat resultat: en ny sidrendering nollställer panelens tillstånd och skulle ta bort felmeddelandet.
+    if (r.ok) revalidatePath("/bollplockare");
+    return r.ok ? { ok: true } : { ok: false, code: r.code, message: r.message, secondsUntil: r.secondsUntil, distanceM: r.distanceM };
   } catch (e) {
     if (e instanceof AppError) return { ok: false, code: e.code, message: e.message };
     throw e;
   }
 }
 
-export async function reportPositionAction(input: SampleInput): Promise<ClockActionResult> {
+const awaySchema = z.object({ endedAtTime: z.string().max(10), note: z.string().max(500) });
+export type AwayInput = z.input<typeof awaySchema>;
+
+export async function clockOutAction(input: SampleInput, away?: AwayInput): Promise<ClockActionResult> {
   const s = await session();
   const sample = toSample(input);
   if (!sample) return bad;
+  const parsedAway = away === undefined ? undefined : awaySchema.safeParse(away);
+  if (parsedAway && !parsedAway.success) return { ok: false, code: "INVALID", message: "Ogiltiga uppgifter. Försök igen." };
   try {
-    const r = await reportPosition(getDb(), toActor(s), { sample });
-    if (!r.ok) return { ok: false, code: r.code, message: r.message };
-    return { ok: true, snapshot: toSnapshot(r.snapshot, (await getSettings(getDb())).staleAfterSeconds) };
+    const r = await clockOut(getDb(), toActor(s), { sample, away: parsedAway?.data });
+    if (r.ok) revalidatePath("/bollplockare"); // inte vid fel: sidan skulle då laddas om och formuläret/felet försvinna
+    if (!r.ok) return { ok: false, code: r.code, message: r.message, distanceM: r.distanceM };
+    return { ok: true, finished: { totalMinutes: r.totalMinutes, registeredMinutes: r.registeredMinutes, startedAt: r.startedAt.toISOString(), endedAt: r.endedAt.toISOString(), needsReview: r.needsReview, reviewReasons: r.reviewReasons } };
   } catch (e) {
     if (e instanceof AppError) return { ok: false, code: e.code, message: e.message };
     throw e;
   }
-}
-
-export async function clockOutAction(): Promise<ClockActionResult> {
-  const s = await session();
-  try {
-    const r = await clockOut(getDb(), toActor(s));
-    revalidatePath("/bollplockare");
-    if (!r.ok) return { ok: false, code: r.code, message: r.message };
-    return { ok: true, finished: { totalMinutes: r.totalMinutes, pausedMinutes: r.pausedMinutes, registeredMinutes: r.registeredMinutes, startedAt: r.startedAt.toISOString(), endedAt: r.endedAt.toISOString() } };
-  } catch (e) {
-    if (e instanceof AppError) return { ok: false, code: e.code, message: e.message };
-    throw e;
-  }
-}
-
-export type PositionCheck = { ok: true; zone: "INSIDE" | "MARGIN" | "OUTSIDE"; distanceM: number; marginM: number; accuracyM: number } | { ok: false; message: string };
-
-/**
- * Visar bara var man befinner sig i förhållande till arbetsområdet innan man klockar in. SPARAR ALDRIG något:
- * ingen position lagras utanför ett pågående pass.
- */
-export async function checkPositionAction(input: SampleInput): Promise<PositionCheck> {
-  await session();
-  const sample = toSample(input);
-  if (!sample || sample.kind !== "position") return { ok: false, message: "Ingen position." };
-  const [area, settings] = await Promise.all([getWorkArea(getDb()), getSettings(getDb())]);
-  if (!area.configured) return { ok: false, message: "Arbetsområdet är inte inställt än." };
-  if (sample.accuracyM > settings.maxAccuracyMeters) return { ok: false, message: `GPS-signalen är osäker (±${Math.round(sample.accuracyM)} m).` };
-  const c = classifyPosition([sample.lat, sample.lng], area.rings, area.marginMeters, sample.accuracyM);
-  return { ok: true, zone: c.zone, distanceM: c.distanceM, marginM: area.marginMeters, accuracyM: sample.accuracyM };
 }
 
 export async function approveShiftAction(formData: FormData): Promise<void> {

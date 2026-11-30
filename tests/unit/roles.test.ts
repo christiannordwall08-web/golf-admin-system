@@ -47,6 +47,14 @@ describe("behörighetsmatris", () => {
     }
   });
 
+  it("ledighet och kollegors schema: personalen ansöker och ser sin grupp, bara admin beslutar", () => {
+    for (const role of USER_ROLES) {
+      expect(can(role, "timeoff:decide")).toBe(role === "ADMIN");
+      expect(can(role, "timeoff:request")).toBe(true);
+      expect(can(role, "shift:read:team")).toBe(true);
+    }
+  });
+
   it("dagsavslut: bara golfshop skickar in, bara admin läser alla", () => {
     expect(can("GOLFSHOP", "dailyclosing:submit")).toBe(true);
     expect(can("BOLLPLOCKARE", "dailyclosing:submit")).toBe(false);

@@ -1,6 +1,6 @@
 import { type WorkCategory, can } from "@/domain/roles";
 import { analyzeShift } from "@/domain/shifts";
-import { dbDateToString, formatDateLong, localToInstant } from "@/domain/time";
+import { dbDateToString, formatDateLong, formatTime, formatTimeRange, localToInstant } from "@/domain/time";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
@@ -33,8 +33,14 @@ async function myEmployee(db: DbClient, actor: Actor, category: WorkCategory) {
   return e;
 }
 
-const shiftLabel = (s: { localDate: Date; openEnded: boolean; startsAt: Date; endsAt: Date }) =>
-  `${formatDateLong(localToInstant(dbDateToString(s.localDate), "12:00"))}${s.openEnded ? "" : ""}`;
+type ShiftTimes = { localDate: Date; openEnded: boolean; startsAt: Date; endsAt: Date };
+
+/** "11.00–15.00" för ett vanligt pass, "incheckning från 18.40" för bollplockare (inget fast slut). */
+export const shiftTimeLabel = (s: Pick<ShiftTimes, "openEnded" | "startsAt" | "endsAt">): string =>
+  s.openEnded ? `incheckning från ${formatTime(s.startsAt)}` : formatTimeRange(s.startsAt, s.endsAt);
+
+/** "lördag 28 november, 11.00–15.00". */
+const shiftLabel = (s: ShiftTimes) => `${formatDateLong(localToInstant(dbDateToString(s.localDate), "12:00"))}, ${shiftTimeLabel(s)}`;
 
 /** Ett pass kan bytas om det ännu inte börjat/registrerats, inte är inställt och är publicerat. */
 function assertSwappable(shift: { workStatus: string; publicationStatus: string; endsAt: Date; workTimeEntry: { id: string } | null; openEnded: boolean; localDate: Date }, now: Date, what = "Passet") {
@@ -58,7 +64,7 @@ export type CreateSwapInput = {
 export async function createSwapRequest(db: PrismaClient, actor: Actor, input: CreateSwapInput): Promise<{ id: string }> {
   const now = input.now ?? new Date();
   const reason = input.reason?.trim() ?? "";
-  if (reason.length < 3) throw new ValidationError("Skriv en kort anledning.");
+  if (reason.length < 3) throw new ValidationError("Skriv ett kort meddelande (minst 3 tecken).");
   if (reason.length > 500) throw new ValidationError("Anledningen får vara högst 500 tecken.");
 
   const shift = await shiftWithEntry(db, input.shiftId);
@@ -84,9 +90,10 @@ export async function createSwapRequest(db: PrismaClient, actor: Actor, input: C
   }
 
   if (proposedEmployeeId) {
-    const colleague = await db.employee.findUnique({ where: { id: proposedEmployeeId }, select: { id: true, category: true, status: true } });
+    const colleague = await db.employee.findUnique({ where: { id: proposedEmployeeId }, select: { id: true, category: true, status: true, userId: true } });
     if (!colleague || colleague.category !== shift.category) throw new ValidationError("Kollegan måste tillhöra samma grupp.");
     if (colleague.status !== "ACTIVE") throw new ValidationError("Kollegan är inte aktiv.");
+    if (!colleague.userId) throw new ValidationError("Kollegan har ingen inloggning än och kan inte svara. Be admin skapa ett konto.");
     if (colleague.id === me.id) throw new ValidationError("Du kan inte byta med dig själv.");
     // Kollegan får inte bli dubbelbokad av bytet.
     const clash = (await overlappingShifts(db, colleague.id, shift.startsAt, shift.endsAt)).filter((s) => s.workStatus !== "CANCELLED" && s.id !== counter?.id);
@@ -112,15 +119,25 @@ export async function createSwapRequest(db: PrismaClient, actor: Actor, input: C
       if (input.kind === "CHANGE") await tx.shift.update({ where: { id: shift.id }, data: { approvalStatus: "CHANGE_REQUESTED" } });
       await writeAudit(tx, { actorId: actor.id, action: "SWAP_REQUESTED", entityType: "ShiftSwapRequest", entityId: req.id, after: { kind: input.kind, shiftId: shift.id, proposedEmployeeId, counterShiftId: counter?.id ?? null } });
 
-      const title = `${fullName(me)} ${input.kind === "CHANGE" ? "begär en ändring" : "vill byta pass"} ${shiftLabel(shift)}`;
+      const who = fullName(me);
+      const mine = shiftLabel(shift);
+      // Texten till kollegan säger tydligt vad som frågas: ta passet, eller byta (vem tar vad).
+      const note =
+        input.kind === "EXCHANGE" && counter
+          ? { title: `${who} vill byta pass med dig`, body: `Du tar ${mine}. ${who} tar ditt pass ${shiftLabel(counter)}. Anledning: ${reason}` }
+          : input.kind === "DIRECT"
+            ? { title: `${who} frågar om du kan ta passet ${mine}`, body: `Anledning: ${reason}` }
+            : input.kind === "OPEN"
+              ? { title: `${who} söker någon som kan ta passet ${mine}`, body: `Öppen förfrågan till alla. Anledning: ${reason}` }
+              : { title: `${who} begär en ändring av passet ${mine}`, body: `Anledning: ${reason}` };
       if (input.kind === "OPEN") {
         const group = await tx.employee.findMany({ where: { category: shift.category, status: "ACTIVE", id: { not: me.id }, userId: { not: null } }, select: { userId: true } });
-        await notify(tx, { userIds: group.flatMap((g) => (g.userId ? [g.userId] : [])), type: "SWAP_REQUESTED", title, body: `Öppen förfrågan. Anledning: ${reason}`, linkPath: employeePath(shift.category, req.id), entityType: "ShiftSwapRequest", entityId: req.id });
+        await notify(tx, { userIds: group.flatMap((g) => (g.userId ? [g.userId] : [])), type: "SWAP_REQUESTED", ...note, linkPath: employeePath(shift.category, req.id), entityType: "ShiftSwapRequest", entityId: req.id });
       } else if (proposedEmployeeId) {
         const c = await tx.employee.findUnique({ where: { id: proposedEmployeeId }, select: { userId: true } });
-        if (c?.userId) await notify(tx, { userIds: [c.userId], type: "SWAP_REQUESTED", title, body: `Anledning: ${reason}`, linkPath: employeePath(shift.category, req.id), entityType: "ShiftSwapRequest", entityId: req.id });
+        if (c?.userId) await notify(tx, { userIds: [c.userId], type: "SWAP_REQUESTED", ...note, linkPath: employeePath(shift.category, req.id), entityType: "ShiftSwapRequest", entityId: req.id });
       } else {
-        await notify(tx, { userIds: await adminUserIds(tx), type: "SWAP_REQUESTED", title, body: `Anledning: ${reason}`, linkPath: adminPath(req.id), entityType: "ShiftSwapRequest", entityId: req.id });
+        await notify(tx, { userIds: await adminUserIds(tx), type: "SWAP_REQUESTED", ...note, linkPath: adminPath(req.id), entityType: "ShiftSwapRequest", entityId: req.id });
       }
       return { id: req.id };
     });
@@ -183,8 +200,8 @@ export async function respondToSwap(db: PrismaClient, actor: Actor, requestId: s
     if (count === 0) throw new ConflictError("Någon annan hann före, eller förfrågan ändrades.");
     if (input.comment?.trim()) await tx.shiftSwapMessage.create({ data: { requestId: r.id, authorId: actor.id, body: input.comment.trim().slice(0, 500) } });
     await writeAudit(tx, { actorId: actor.id, action: "SWAP_ACCEPTED_BY_COLLEAGUE", entityType: "ShiftSwapRequest", entityId: r.id, after: { employeeId: me.id } });
-    const title = `${fullName(me)} kan ta passet ${shiftLabel(r.shift)}`;
-    if (r.requester.userId) await notify(tx, { userIds: [r.requester.userId], type: "SWAP_COLLEAGUE_ACCEPTED", title, body: "Väntar på Admins godkännande.", linkPath: employeePath(r.shift.category, r.id), entityType: "ShiftSwapRequest", entityId: r.id });
+    const title = r.kind === "EXCHANGE" ? `${fullName(me)} kan byta pass med dig` : `${fullName(me)} kan ta passet ${shiftLabel(r.shift)}`;
+    if (r.requester.userId) await notify(tx, { userIds: [r.requester.userId], type: "SWAP_COLLEAGUE_ACCEPTED", title, body: "Väntar på Admins godkännande. Passen ändras först då.", linkPath: employeePath(r.shift.category, r.id), entityType: "ShiftSwapRequest", entityId: r.id });
     await notify(tx, { userIds: await adminUserIds(tx), type: "SWAP_REQUESTED", title: `Passbyte att godkänna: ${fullName(r.requester)} → ${fullName(me)}`, body: `${shiftLabel(r.shift)}. Anledning: ${r.reason}`, linkPath: adminPath(r.id), entityType: "ShiftSwapRequest", entityId: r.id });
   });
 }
@@ -315,7 +332,10 @@ export type SwapRow = {
   requester: string;
   colleague: string | null;
   shiftDate: string;
+  /** Passets tid: "11.00–15.00" eller "incheckning från 18.40". */
+  shiftTime: string;
   counterDate: string | null;
+  counterTime: string | null;
   reason: string;
   adminComment: string | null;
   createdAt: Date;
@@ -325,8 +345,8 @@ export type SwapRow = {
 };
 
 const rowInclude = {
-  shift: { select: { category: true, localDate: true } },
-  counterShift: { select: { localDate: true } },
+  shift: { select: { category: true, localDate: true, startsAt: true, endsAt: true, openEnded: true } },
+  counterShift: { select: { localDate: true, startsAt: true, endsAt: true, openEnded: true } },
   requester: { select: { firstName: true, lastName: true, userId: true } },
   proposedEmployee: { select: { firstName: true, lastName: true, userId: true } },
 } as const;
@@ -344,7 +364,9 @@ function toRow(r: RowRecord, userId: string): SwapRow {
     requester: fullName(r.requester),
     colleague: r.proposedEmployee ? fullName(r.proposedEmployee) : null,
     shiftDate: dbDateToString(r.shift.localDate),
+    shiftTime: shiftTimeLabel(r.shift),
     counterDate: r.counterShift ? dbDateToString(r.counterShift.localDate) : null,
+    counterTime: r.counterShift ? shiftTimeLabel(r.counterShift) : null,
     reason: r.reason,
     adminComment: r.adminComment,
     createdAt: r.createdAt,
@@ -374,10 +396,14 @@ export async function getSwapDetail(db: DbClient, actor: Actor, id: string) {
   const mine = await db.employee.findMany({ where: { userId: actor.id, category: r.shift.category }, select: { id: true } });
   const participant = mine.some((e) => e.id === r.requesterId || e.id === r.proposedEmployeeId);
   const openAudience = r.kind === "OPEN" && r.status === "AWAITING_COLLEAGUE" && mine.length > 0;
-  if (!isAdmin && !participant && !openAudience) throw new NotFoundError("Förfrågan finns inte.");
-  const messages = await db.shiftSwapMessage.findMany({ where: { requestId: id }, orderBy: { createdAt: "asc" }, include: { author: { select: { id: true, name: true, role: true, employees: { select: { firstName: true, lastName: true } } } } } });
+  // En öppen förfrågan skickades till hela gruppen, så alla i gruppen får se hur den gick (notisen ska inte leda till "finns inte"),
+  // men tråden är bara för dem som är med i ärendet.
+  const groupMember = r.kind === "OPEN" && mine.length > 0;
+  if (!isAdmin && !participant && !openAudience && !groupMember) throw new NotFoundError("Förfrågan finns inte.");
+  const seesThread = isAdmin || participant || openAudience;
+  const messages = !seesThread ? [] : await db.shiftSwapMessage.findMany({ where: { requestId: id }, orderBy: { createdAt: "asc" }, include: { author: { select: { id: true, name: true, role: true, employees: { select: { firstName: true, lastName: true } } } } } });
   return {
-    row: toRow({ ...r, shift: { category: r.shift.category, localDate: r.shift.localDate }, counterShift: r.counterShift ? { localDate: r.counterShift.localDate } : null } as RowRecord, actor.id),
+    row: toRow(r as unknown as RowRecord, actor.id),
     shiftId: r.shiftId,
     version: r.shift.version,
     messages: messages.map((m) => ({
@@ -388,7 +414,7 @@ export async function getSwapDetail(db: DbClient, actor: Actor, id: string) {
       author: m.author.role === "ADMIN" ? (m.author.name ?? "Admin") : m.author.employees[0] ? fullName(m.author.employees[0]) : "Okänd",
       isAdmin: m.author.role === "ADMIN",
     })),
-    canRespond: r.status === "AWAITING_COLLEAGUE" && toRow({ ...r, shift: { category: r.shift.category, localDate: r.shift.localDate }, counterShift: null } as RowRecord, actor.id).needsMyAnswer,
+    canRespond: r.status === "AWAITING_COLLEAGUE" && toRow(r as unknown as RowRecord, actor.id).needsMyAnswer,
     canCancel: OPEN_STATUSES.includes(r.status as OpenStatus) && r.requester.userId === actor.id,
     canDecide: isAdmin && r.status === "AWAITING_ADMIN" && can(actor.role, "swap:decide"),
   };
@@ -397,7 +423,7 @@ export async function getSwapDetail(db: DbClient, actor: Actor, id: string) {
 /** Kollegor som kan föreslås: aktiva i gruppen utom en själv. */
 export async function listColleagues(db: DbClient, actor: Actor, category: WorkCategory) {
   const me = await myEmployee(db, actor, category);
-  const rows = await db.employee.findMany({ where: { category, status: "ACTIVE", id: { not: me.id } }, select: { id: true, firstName: true, lastName: true }, orderBy: [{ firstName: "asc" }] });
+  const rows = await db.employee.findMany({ where: { category, status: "ACTIVE", id: { not: me.id }, userId: { not: null } }, select: { id: true, firstName: true, lastName: true }, orderBy: [{ firstName: "asc" }] });
   return rows.map((e) => ({ id: e.id, name: fullName(e) }));
 }
 
@@ -405,10 +431,10 @@ export async function listColleagues(db: DbClient, actor: Actor, category: WorkC
 export async function listColleagueShifts(db: DbClient, actor: Actor, category: WorkCategory, now = new Date()) {
   const me = await myEmployee(db, actor, category);
   const rows = await db.shift.findMany({
-    where: { category, assignedEmployeeId: { not: me.id }, publicationStatus: "PUBLISHED", workStatus: { not: "CANCELLED" }, endsAt: { gt: now }, workTimeEntry: null },
+    where: { category, assignedEmployeeId: { not: me.id }, assignedEmployee: { userId: { not: null } }, publicationStatus: "PUBLISHED", workStatus: { not: "CANCELLED" }, OR: [{ openEnded: false, endsAt: { gt: now } }, { openEnded: true, startsAt: { gt: now } }], workTimeEntry: null, swapRequests: { none: { status: { in: OPEN_STATUSES } } }, swapCounterRequests: { none: { status: { in: OPEN_STATUSES } } } },
     include: { assignedEmployee: { select: { firstName: true, lastName: true } } },
     orderBy: { startsAt: "asc" },
-    take: 60,
+    take: 150,
   });
-  return rows.map((s) => ({ id: s.id, date: dbDateToString(s.localDate), employeeName: fullName(s.assignedEmployee) }));
+  return rows.map((s) => ({ id: s.id, employeeId: s.assignedEmployeeId, date: dbDateToString(s.localDate), time: shiftTimeLabel(s), employeeName: fullName(s.assignedEmployee) }));
 }

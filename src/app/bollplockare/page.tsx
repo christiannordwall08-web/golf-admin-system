@@ -2,7 +2,8 @@ import { CalendarDays, Clock } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ApprovalBadge } from "@/components/schedule/shift-badges";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
+import { SubmitButton } from "@/components/ui/submit-button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
@@ -15,6 +16,7 @@ import { getPanelState } from "@/modules/bollplockare/server/panel";
 import { listMyWorkEntries, summarizeByEmployee } from "@/modules/bollplockare/server/reports";
 import { getSimulationPoints } from "@/modules/bollplockare/server/simulation";
 import { getRangeDay } from "@/modules/bollplockare/server/settings";
+import { autoCloseForgottenEntries } from "@/modules/bollplockare/server/forgotten";
 import { maybeRunSweeps } from "@/modules/bollplockare/server/sweeps";
 import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
@@ -30,6 +32,7 @@ export default async function BollplockareHome() {
   const actor = toActor(session);
   const now = new Date();
   await maybeRunSweeps(db, now);
+  await autoCloseForgottenEntries(db, now, { employeeId: employee.id }); // ett glömt pass från en tidigare dag får aldrig visas som pågående
 
   const today = stockholmDateOf(now);
   const ym = stockholmYearMonth(now);
@@ -46,6 +49,7 @@ export default async function BollplockareHome() {
   ]);
   const days = await Promise.all(upcoming.map((s) => getRangeDay(db, s.localDate.toISOString().slice(0, 10))));
   const mine = summarizeByEmployee(entries)[0];
+  const waitingPasses = entries.filter((e) => !e.open && e.approvedMinutes === null).length;
 
   return (
     <div className="mx-auto w-full max-w-xl">
@@ -54,7 +58,7 @@ export default async function BollplockareHome() {
 
       <section aria-label="Månadens timmar" className="mt-6 grid grid-cols-2 gap-3">
         <StatCard label="Arbetat denna månad" value={formatDuration(mine?.registeredMinutes ?? 0)} icon={Clock} hint={`${mine?.sessions ?? 0} pass`} />
-        <StatCard label="Godkänt av admin" value={formatDuration(mine?.approvedMinutes ?? 0)} hint={mine?.pendingMinutes ? `${formatDuration(mine.pendingMinutes)} väntar` : "Allt granskat"} />
+        <StatCard label="Godkänt av admin" value={formatDuration(mine?.approvedMinutes ?? 0)} hint={waitingPasses > 0 ? `${waitingPasses} ${waitingPasses === 1 ? "pass väntar" : "pass väntar"} på admin` : "Allt är godkänt"} />
       </section>
 
       <Card className="mt-6">
@@ -75,10 +79,10 @@ export default async function BollplockareHome() {
                     <span className="min-w-36 font-medium first-letter:uppercase">{formatDateLong(localToInstant(date, "12:00"))}{date === today ? " (idag)" : ""}</span>
                     <span className="tabular-nums text-ink-muted">{day.closed ? "Rangen stängd" : `Stänger ${day.closeTime?.replace(":", ".")} · in från ${day.earliestCheckIn ? hhmm(day.earliestCheckIn.toISOString()) : "–"}`}</span>
                     <ApprovalBadge status={s.approvalStatus} />
-                    {s.approvalStatus === "PENDING" ? (
+                    {s.approvalStatus === "PENDING" && !(date <= today && (panel.active || panel.finished)) && date >= today ? (
                       <form action={approveShiftAction} className="ml-auto">
                         <input type="hidden" name="shiftId" value={s.id} />
-                        <Button type="submit" size="sm">Godkänn</Button>
+                        <SubmitButton size="sm" pendingText="Sparar…">Jag kommer</SubmitButton>
                       </form>
                     ) : null}
                   </li>
@@ -89,9 +93,10 @@ export default async function BollplockareHome() {
         </CardContent>
       </Card>
 
-      <div className="mt-6 grid grid-cols-2 gap-3">
+      <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Link href="/bollplockare/schema" className={buttonVariants({ variant: "secondary", size: "lg" })}>Mitt schema</Link>
-        <Link href="/bollplockare/byten" className={buttonVariants({ variant: "secondary", size: "lg" })}>Passbyten</Link>
+        <Link href="/bollplockare/byten" className={buttonVariants({ variant: "secondary", size: "lg" })}>Be någon ta mitt pass</Link>
+        <Link href="/bollplockare/ledighet" className={buttonVariants({ variant: "secondary", size: "lg" })}>Jag kan inte jobba</Link>
       </div>
     </div>
   );

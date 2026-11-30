@@ -13,14 +13,20 @@ import {
   safeInternalPath,
   workplaceFromSegment,
 } from "@/domain/roles";
-import { authenticate } from "@/server/auth/login";
+import { authenticate, completeSecondFactor } from "@/server/auth/login";
+import { limiterKey, loginLimiter } from "@/server/auth/rate-limit";
 import { clearSessionCookie, readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
 import { createSession, revokeSession } from "@/server/auth/session-store";
 import { getDb } from "@/server/db";
 import { isDevPreviewEnabled } from "@/server/dev-preview";
 
 /** `email` skickas tillbaka så att fältet inte töms när React återställer formuläret. Aldrig lösenordet. */
-export type LoginState = { error?: string; email?: string };
+export type LoginState = {
+  error?: string;
+  email?: string;
+  /** Satt när lösenordet stämt och kontot kräver en tvåfaktorskod. Signerad och kortlivad, innehåller ingen hemlighet. */
+  challenge?: string;
+};
 
 const loginSchema = z.object({
   email: z.string().trim().min(1).max(254),
@@ -40,11 +46,17 @@ function clientIp(h: Headers): string | null {
   return forwarded || h.get("x-real-ip") || null;
 }
 
+const TWO_FACTOR_UNAVAILABLE =
+  "Tvåfaktor är påslagen för kontot men servern saknar sin hemliga nyckel (APP_SECRET). Kontakta den som driftsätter systemet.";
+
 export async function loginAction(_prev: LoginState, formData: FormData): Promise<LoginState> {
   const submittedEmail = typeof formData.get("email") === "string" ? (formData.get("email") as string).slice(0, 254) : "";
+  const challengeField = formData.get("challenge");
+  const codeStep = typeof challengeField === "string" && challengeField.length > 0;
   const parsed = loginSchema.safeParse({
     email: formData.get("email"),
-    password: formData.get("password"),
+    // Kodsteget har inget lösenord: lösenordet skickas aldrig vidare mellan stegen.
+    password: codeStep ? "-" : formData.get("password"),
     audience: formData.get("audience"),
     next: formData.get("next") || undefined,
     workplace: formData.get("workplace") || undefined,
@@ -57,7 +69,33 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
   const { audience } = parsed.data;
   const workplace: Workplace | null = audience === "EMPLOYEE" ? workplaceFromSegment(parsed.data.workplace) : null;
 
-  const result = await authenticate(db, { email: parsed.data.email, password: parsed.data.password, audience, ipAddress });
+  // Begränsning per anslutning (bara bakom en betrodd proxy, se rate-limit.ts).
+  const key = limiterKey(ipAddress);
+  const nowMs = Date.now();
+  if (key && loginLimiter.isBlocked(key, nowMs)) {
+    return { error: `För många felaktiga försök från den här anslutningen. Vänta ${loginLimiter.minutesLeft(key, nowMs)} minuter och försök igen.`, email: parsed.data.email };
+  }
+
+  let result;
+  if (codeStep) {
+    const code = typeof formData.get("code") === "string" ? (formData.get("code") as string).slice(0, 40) : "";
+    result = await completeSecondFactor(db, { challenge: challengeField as string, code, ipAddress });
+    if (!result.ok) {
+      if (result.reason === "EXPIRED") return { error: "Inloggningen tog för lång tid. Skriv ditt lösenord igen.", email: parsed.data.email };
+      if (result.reason === "TWO_FACTOR_UNAVAILABLE") return { error: TWO_FACTOR_UNAVAILABLE, email: parsed.data.email };
+      if (result.reason === "LOCKED") return { error: "För många felaktiga försök. Kontot är spärrat en stund.", email: parsed.data.email };
+      // Fel kod: stanna kvar i kodsteget (utmaningen gäller fortfarande).
+      return { error: "Koden stämmer inte. Prova nästa kod från appen, eller en återställningskod.", email: parsed.data.email, challenge: challengeField as string };
+    }
+  } else {
+    result = await authenticate(db, { email: parsed.data.email, password: parsed.data.password, audience, ipAddress });
+    if (!result.ok && result.reason === "SECOND_FACTOR") return { email: parsed.data.email, challenge: result.challenge };
+    if (!result.ok && result.reason === "TWO_FACTOR_UNAVAILABLE") return { error: TWO_FACTOR_UNAVAILABLE, email: parsed.data.email };
+  }
+  if (key) {
+    if (!result.ok && (result.reason === "INVALID" || result.reason === "LOCKED")) loginLimiter.recordFailure(key, nowMs);
+    else if (result.ok) loginLimiter.reset(key);
+  }
   if (!result.ok) {
     if (result.reason === "WRONG_AUDIENCE") {
       return {

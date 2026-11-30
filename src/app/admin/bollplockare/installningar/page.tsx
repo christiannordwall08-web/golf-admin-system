@@ -10,17 +10,17 @@ import { removeOverrideAction } from "../actions";
 import { OverrideForm, SettingsForm } from "../_components/forms";
 import { Button } from "@/components/ui/button";
 
-export const metadata: Metadata = { title: "Range och GPS-inställningar" };
+export const metadata: Metadata = { title: "Rangens tider" };
 
 export default async function Page() {
   await requireAdminArea();
   const today = stockholmDateOf(new Date());
-  const [settings, overrides] = await Promise.all([getSettings(getDb()), listOverrides(getDb(), today, addDaysToDateString(today, 365))]);
+  const [settings, overrides] = await Promise.all([getSettings(getDb()), listOverrides(getDb(), addDaysToDateString(today, -90), addDaysToDateString(today, 365))]);
   return (
     <>
-      <PageHeader title="Range och GPS-inställningar" description="Stängningstid, incheckning, GPS-kontroll, påminnelser och lagringstid." />
+      <PageHeader title="Rangens tider" description="När rangen stänger och när bollplockarna får checka in." />
       <Card className="mb-6">
-        <CardHeader><CardTitle>Inställningar</CardTitle><CardDescription>Ändrad stängningstid eller marginal flyttar tidigaste incheckning för alla kommande pass, och berörda bollplockare får en notis.</CardDescription></CardHeader>
+        <CardHeader><CardTitle>Så ställer du in</CardTitle><CardDescription>Ändrar du stängningstiden ändras när bollplockarna kan checka in på alla kommande pass, och de får en notis.</CardDescription></CardHeader>
         <CardContent><SettingsForm settings={settings} /></CardContent>
       </Card>
       <Card className="mb-6">
@@ -41,7 +41,7 @@ export default async function Page() {
           ) : <p className="text-sm text-ink-muted">Inga avvikande dagar.</p>}
         </CardContent>
       </Card>
-      <Notice tone="info" title="Integritet">Positioner följs bara under ett pågående pass. Bara den senaste positionen sparas och den raderas vid utcheckning. Koordinater från pauser raderas efter lagringstiden ovan. Läs docs/BOLLPLOCKARE-GPS.md om vad verksamheten behöver ordna innan GPS används med riktig personal.</Notice>
+      <Notice tone="info" title="Integritet">Positioner följs bara under ett pågående pass. Bara den senaste positionen sparas och den raderas vid utcheckning. Koordinater från pauser raderas efter lagringstiden ovan. Innan GPS används med riktig personal behöver verksamheten information till de anställda, en konsekvensbedömning och samråd. Se dokumentationen i projektet.</Notice>
     </>
   );
 }

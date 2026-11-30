@@ -53,7 +53,7 @@ export default async function AdminSchedulePage({
   // Namnen som kan dras till en dag: aktiva anställda i den visade gruppen. Administratörerna läggs in med "Nytt pass".
   const plannable = schedulable.filter((e) => !e.isAdmin && (!category || e.category === category));
   const summary = summarizeShifts(
-    shifts.map((s) => ({ id: s.id, startsAt: s.startsAt, endsAt: s.endsAt, localDate: s.localDate, workStatus: s.workStatus })),
+    shifts.map((s) => ({ id: s.id, startsAt: s.startsAt, endsAt: s.endsAt, localDate: s.localDate, workStatus: s.workStatus, openEnded: s.openEnded })), // bollplockare saknar fast sluttid: deras tid är den registrerade, inte passets fönster
     now,
   );
   const people = new Set(shifts.map((s) => s.employeeId)).size;
@@ -89,10 +89,11 @@ export default async function AdminSchedulePage({
     <>
       <PageHeader
         title="Schema"
-        description={`${category ? (category === "GOLFSHOP" ? "Schema A · Golfshop" : "Schema B · Bollplockare") : "Samlat schema · Golfshop och Bollplockare"} · ${formatMonthYear(ym.year, ym.month)}`}
+        description={`${category ? (category === "GOLFSHOP" ? "Golfshop" : "Bollplockare") : "Samlat schema · Golfshop och Bollplockare"} · ${formatMonthYear(ym.year, ym.month)}`}
         actions={
           <>
             <MonthNav basePath="/admin/schema" params={{ kat }} ym={ym} now={now} />
+            <Link href="/admin/schema/kopiera" className={buttonVariants({ variant: "secondary" })}>Kopiera schema</Link>
             <Link href={`/admin/schema/nytt?datum=${defaultDate}${katQs}`} className={buttonVariants({ variant: "primary" })}>
               <Plus className="size-4" aria-hidden />
               Nytt pass
@@ -118,14 +119,14 @@ export default async function AdminSchedulePage({
                 <input type="hidden" name="year" value={ym.year} />
                 <input type="hidden" name="month" value={ym.month} />
                 <span className="text-sm">
-                  <b>{CATEGORY_LABEL[d.category]}</b>: {d.count} pass i {formatMonthYear(ym.year, ym.month)} är utkast.
+                  <b>{CATEGORY_LABEL[d.category]}</b>: {d.count} {d.count === 1 ? "pass" : "pass"} i {formatMonthYear(ym.year, ym.month)} är inlagda men inte publicerade. Personalen ser dem inte än.
                 </span>
                 <ConfirmSubmitButton
                   size="sm"
-                  confirmText={`Publicera ${d.count} pass i ${CATEGORY_LABEL[d.category]} för ${formatMonthYear(ym.year, ym.month)}? De blir synliga för personalen.`}
+                  confirmText={`Publicera ALLA ${d.count} utkast i ${CATEGORY_LABEL[d.category]} för ${formatMonthYear(ym.year, ym.month)}? Personalen ser dem direkt och får en notis.`}
                   pendingText="Publicerar…"
                 >
-                  Publicera {d.count} pass
+                  Publicera alla {d.count} utkast
                 </ConfirmSubmitButton>
               </form>
             ))}
@@ -180,7 +181,7 @@ export default async function AdminSchedulePage({
 
       <Notice tone="info" title="Så fungerar schemat" className="mt-6">
         Dra ett namn till en dag för att lägga in ett pass ({DEFAULT_SHIFT_TIMES.from.replace(":", ".")}–{DEFAULT_SHIFT_TIMES.to.replace(":", ".")}). Klicka på ett pass för att ändra eller ställa in det, eller på + i en dag för ett pass med egna tider. Nya pass är <b>utkast</b> tills du publicerar dem.
-        Pass raderas aldrig: ett inställt pass finns kvar i historiken. Kopiera förra veckan eller månaden, och notiser till personalen, byggs senare.
+        Pass raderas aldrig: ett inställt pass finns kvar i historiken. Du kan kopiera en vecka eller månad framåt med Kopiera schema, och personalen får en notis när du publicerar.
       </Notice>
     </>
   );

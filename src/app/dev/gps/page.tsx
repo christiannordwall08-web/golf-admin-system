@@ -26,10 +26,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ k
         <Badge tone="warning">Endast lokalt · utveckling</Badge>
       </div>
       <Notice tone="warning" className="mb-6" title="Finns inte i drift">
-        Det här är ett testverktyg för att prova klocka in/ut, geofencing, pauser och notiser utan att befinna sig på golfbanan. Simuleringen skickar påhittade positioner genom samma serverkod som riktiga, och är avstängd i drift (hela /dev ger 404).
+        Det här är ett testverktyg för att prova in- och utcheckning (även utanför området) och notiser utan att befinna sig på golfbanan. Simuleringen skickar påhittade positioner genom samma serverkod som riktiga, och är avstängd i drift (hela /dev ger 404).
       </Notice>
       {!profile ? <Notice tone="info" className="mb-6">Skapa först ett testkonto på <Link href="/dev" className="underline">/dev</Link>.</Notice> : null}
-      {sp.klart ? <Notice tone="success" className="mb-6">Testpasset är inlagt. Öppna Anställd → Bollplockare, välj en simulerad position och klocka in.</Notice> : null}
+      {sp.klart ? <Notice tone="success" className="mb-6">Testpasset är inlagt. Öppna Anställd → Bollplockare, välj en simulerad position och checka in.</Notice> : null}
       {sp.fel ? <Notice tone="danger" className="mb-6">Testkontot saknar anställning som bollplockare. Skapa ett nytt testkonto.</Notice> : null}
 
       <div className="grid gap-4">

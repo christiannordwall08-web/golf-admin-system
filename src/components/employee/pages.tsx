@@ -4,6 +4,7 @@ import { MonthNav } from "@/components/layout/month-nav";
 import { ApprovalBadge, PhaseBadge } from "@/components/schedule/shift-badges";
 import { ScheduleCalendar } from "@/components/schedule/schedule-calendar";
 import { buttonVariants } from "@/components/ui/button";
+import { SubmitButton } from "@/components/ui/submit-button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Notice } from "@/components/ui/notice";
@@ -14,9 +15,11 @@ import { parseMonthParam } from "@/domain/calendar";
 import { formatDuration, formatSek } from "@/domain/money";
 import { CATEGORY_HOME, CATEGORY_LABEL, type WorkCategory } from "@/domain/roles";
 import { formatDateLong, formatMonthYear, formatTimeRange, localToInstant } from "@/domain/time";
+import { approveAllShiftsAction, approveShiftAction } from "@/app/approve-shift-action";
 import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { type MyMonth, getMyMonth } from "@/server/queries/self";
+import { getTeamMonth } from "@/server/queries/team";
 
 type SP = Promise<{ m?: string }>;
 
@@ -36,7 +39,7 @@ function ShiftTable({ my }: { my: MyMonth }) {
     <TableWrap>
       <Table>
         <thead>
-          <tr><Th>Datum</Th><Th>Tid</Th><Th align="right">Timmar</Th><Th>Notering</Th><Th>Godkännande</Th><Th>Status</Th></tr>
+          <tr><Th>Datum</Th><Th>Tid</Th><Th align="right">Timmar</Th><Th>Notering</Th><Th>Bekräftelse</Th><Th>Status</Th></tr>
         </thead>
         <tbody>
           {my.shifts.map((s) => (
@@ -81,11 +84,11 @@ export async function EmployeeHome({ category, searchParams }: { category: WorkC
             <p className="mt-2 text-sm text-ink-muted">Du har inga kommande pass just nu.</p>
           )}
         </Card>
-        <StatCard label="Genomfört i månaden" value={formatDuration(my.summary.completedMinutes)} icon={Clock} hint={`${my.summary.completedCount} pass · enligt schema`} />
-        <StatCard label="Kommande i månaden" value={formatDuration(my.summary.remainingMinutes)} icon={Hourglass} hint={`${my.summary.remainingCount} pass`} />
-        <StatCard label="Väntar på mitt godkännande" value={my.pendingApprovals} icon={ShieldCheck} hint="Att acceptera pass byggs i Etapp 3" />
+        <StatCard label="Jobbat hittills i månaden" value={formatDuration(my.summary.completedMinutes)} icon={Clock} hint={`${my.summary.completedCount} pass`} />
+        <StatCard label="Kvar att jobba i månaden" value={formatDuration(my.summary.remainingMinutes)} icon={Hourglass} hint={`${my.summary.remainingCount} pass`} />
+        <StatCard label="Pass att bekräfta" value={my.pendingApprovals} icon={ShieldCheck} hint={my.pendingApprovals > 0 ? "Tryck Mitt schema och bekräfta (gäller alla månader)" : "Inga pass väntar"} />
         {my.estimatedCompensationOre !== null ? (
-          <StatCard label="Min preliminära ersättning" value={formatSek(my.estimatedCompensationOre)} icon={CircleDollarSign} hint="Bara din egen, genomförda pass, ej godkänd" />
+          <StatCard label="Ungefärlig ersättning hittills" value={formatSek(my.estimatedCompensationOre)} icon={CircleDollarSign} hint="Överslag, bara dina egna pass" />
         ) : null}
       </section>
 
@@ -113,6 +116,8 @@ export async function EmployeeHome({ category, searchParams }: { category: WorkC
 
       <div className="mt-6 flex flex-wrap gap-2">
         <Link href={`${home}/schema`} className={buttonVariants({ variant: "primary" })}>Mitt schema</Link>
+        <Link href={`${home}/byten`} className={buttonVariants({ variant: "secondary" })}>Be någon ta mitt pass</Link>
+        <Link href={`${home}/ledighet`} className={buttonVariants({ variant: "secondary" })}>Jag kan inte jobba</Link>
         <Link href={`${home}/timmar`} className={buttonVariants({ variant: "secondary" })}>Mina timmar</Link>
       </div>
     </>
@@ -123,9 +128,40 @@ export async function EmployeeHome({ category, searchParams }: { category: WorkC
 export async function EmployeeSchedule({ category, searchParams }: { category: WorkCategory; searchParams: SP }) {
   const { my, ym, now } = await load(category, searchParams);
   const home = CATEGORY_HOME[category];
+  // Publicerade pass som ännu inte är godkända och inte har varit (samma villkor som tjänsten kräver).
+  // Alla väntande pass, oavsett vilken månad som visas (annars syns decemberpassen inte när man tittar på november).
+  const toApprove = my.pendingShifts;
   return (
     <>
       <PageHeader title="Mitt schema" description={`${CATEGORY_LABEL[category]} · ${formatMonthYear(ym.year, ym.month)}`} actions={<MonthNav basePath={`${home}/schema`} ym={ym} now={now} />} />
+      {toApprove.length > 0 ? (
+        <Card className="mb-6 border-2 border-warning-200">
+          <CardHeader>
+            <CardTitle>Du har {toApprove.length} pass att bekräfta</CardTitle>
+            <CardDescription>Tryck &quot;Jag kommer&quot; så vet admin att du kan jobba. Kan du inte? Be en kollega ta passet under Passbyten.</CardDescription>
+            {toApprove.length > 1 ? (
+              <form action={approveAllShiftsAction} className="mt-2">
+                <input type="hidden" name="category" value={category} />
+                <SubmitButton size="sm" pendingText="Sparar…">Jag kommer på alla {toApprove.length}</SubmitButton>
+              </form>
+            ) : null}
+          </CardHeader>
+          <CardContent className="p-0">
+            <ul className="divide-y divide-line">
+              {toApprove.map((s) => (
+                <li key={s.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 text-sm">
+                  <span className="min-w-40 font-medium first-letter:uppercase">{dayLabel(localToInstant(s.localDate, "12:00"))}</span>
+                  <span className="tabular-nums">{formatTimeRange(s.startsAt, s.endsAt)}</span>
+                  <form action={approveShiftAction} className="ml-auto">
+                    <input type="hidden" name="shiftId" value={s.id} />
+                    <SubmitButton size="sm" pendingText="Sparar…">Jag kommer</SubmitButton>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      ) : null}
       <ScheduleCalendar
         ym={ym}
         now={now}
@@ -143,7 +179,7 @@ export async function EmployeeSchedule({ category, searchParams }: { category: W
         }))}
       />
       <Notice tone="info" className="mt-6">
-        Du kan inte flytta pass själv. Att acceptera pass och begära ändring eller passbyte (som Admin godkänner) byggs i Etapp 3.
+        Du kan inte flytta pass själv. Vill du byta bort ett pass eller få det ändrat gör du en begäran under Passbyten, och Admin avgör.
       </Notice>
     </>
   );
@@ -157,13 +193,13 @@ export async function EmployeeHours({ category, searchParams }: { category: Work
     <>
       <PageHeader title="Mina timmar" description={`${CATEGORY_LABEL[category]} · ${formatMonthYear(ym.year, ym.month)}`} actions={<MonthNav basePath={`${home}/timmar`} ym={ym} now={now} />} />
       <section aria-label="Sammanfattning" className="mb-6 grid gap-4 sm:grid-cols-3">
-        <StatCard label="Genomfört (enligt schema)" value={formatDuration(my.summary.completedMinutes)} icon={Clock} hint="Preliminärt, ej godkänd tid" />
-        <StatCard label="Kommande" value={formatDuration(my.summary.remainingMinutes)} icon={Hourglass} />
-        <StatCard label="Totalt i månaden" value={formatDuration(my.summary.totalMinutes)} icon={CalendarDays} />
+        <StatCard label="Jobbat hittills" value={formatDuration(my.summary.completedMinutes)} icon={Clock} hint="Enligt schemat" />
+        <StatCard label="Kvar att jobba" value={formatDuration(my.summary.remainingMinutes)} icon={Hourglass} hint="Resten av månaden" />
+        <StatCard label="Godkänt av admin" value={formatDuration(my.approvedMinutes)} icon={ShieldCheck} hint="Det här får du betalt för" />
       </section>
       {my.estimatedCompensationOre !== null ? (
-        <Notice tone="success" title={`Min preliminära ersättning: ${formatSek(my.estimatedCompensationOre)}`} className="mb-6">
-          Gäller bara dina egna genomförda pass och är inte godkänd. Du ser aldrig andras timmar eller löner.
+        <Notice tone="success" title={`Ungefärlig ersättning hittills: ${formatSek(my.estimatedCompensationOre)}`} className="mb-6">
+          Det här är ett överslag på dina egna pass. Det du får betalt för är det admin godkänner.
         </Notice>
       ) : null}
       {my.shifts.length === 0 ? (
@@ -171,7 +207,42 @@ export async function EmployeeHours({ category, searchParams }: { category: Work
       ) : (
         <ShiftTable my={my} />
       )}
-      <p className="mt-4 text-xs text-ink-muted">Kontrollerat {formatDateLong(now)}. Godkända timmar och korrigeringar från Admin visas här när de byggs (Etapp 4).</p>
+      <p className="mt-4 text-xs text-ink-muted">Timmarna bygger på schemat. Admin godkänner tiden varje månad, och bara godkänd tid ger ersättning.</p>
+    </>
+  );
+}
+
+/** Vem jobbar: alla publicerade pass i min grupp, med namn och tid. Mina egna pass är markerade. */
+export async function TeamSchedule({ category, searchParams }: { category: WorkCategory; searchParams: SP }) {
+  const { session } = await requireEmployeeArea(category);
+  const now = new Date();
+  const ym = parseMonthParam((await searchParams).m, now);
+  const shifts = await getTeamMonth(getDb(), toActor(session), { userId: session.user.id, category, ...ym, now });
+  const home = CATEGORY_HOME[category];
+  return (
+    <>
+      <PageHeader title="Vem jobbar" description={`${CATEGORY_LABEL[category]} · ${formatMonthYear(ym.year, ym.month)} · alla publicerade pass`} actions={<MonthNav basePath={`${home}/lag`} ym={ym} now={now} />} />
+      <p className="mb-4 text-sm text-ink-muted">Så ser du vem du kan be om ett passbyte. Dina egna pass har en grön ram. Byten gör du under Passbyten.</p>
+      <ScheduleCalendar
+        ym={ym}
+        now={now}
+        emptyText="Inga publicerade pass den här månaden."
+        collapsePast
+        shifts={shifts.map((s) => ({
+          id: s.id,
+          localDate: s.localDate,
+          startsAt: s.startsAt,
+          endsAt: s.endsAt,
+          minutes: s.minutes,
+          category,
+          employeeName: s.employeeName,
+          phase: s.phase,
+          approvalStatus: "APPROVED" as const,
+          openEnded: s.openEnded,
+          note: s.note,
+          mine: s.mine,
+        }))}
+      />
     </>
   );
 }

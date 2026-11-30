@@ -22,6 +22,16 @@ model User {
   lastLoginAt           DateTime? @db.Timestamptz(3)
   /// Får notis (och ser bilden direkt) när personalen skickar in ett dagsavslut. Gäller administratörer.
   receivesDailyClosings Boolean   @default(false)
+  timeOffDecisions      TimeOffRequest[] @relation("TimeOffDecidedBy")
+  /// Tvåfaktorsinloggning (TOTP). Hemligheten är krypterad (AES-256-GCM) och visas aldrig efter aktivering.
+  totpSecretEnc         String?
+  /// Hemlighet under uppsättning, ännu inte bekräftad med en kod.
+  totpPendingEnc        String?
+  totpEnabledAt         DateTime? @db.Timestamptz(3)
+  /// Senast använda 30-sekundersteg: samma kod kan inte användas två gånger.
+  totpLastStep          Int?
+  /// SHA-256 av oanvända återställningskoder (varje kod gäller en gång).
+  totpRecoveryHashes    String[]  @default([])
   /// Testdata är alltid markerad och skapas bara av prisma/seed-demo.ts i utvecklingsmiljö.
   isTestData            Boolean   @default(false)
   createdAt             DateTime  @default(now()) @db.Timestamptz(3)
@@ -115,6 +125,7 @@ model Employee {
   workTimeEntries          WorkTimeEntry[]
   payrollReportLines       PayrollReportLine[]
   payrollAdjustments       PayrollAdjustment[]
+  timeOffRequests          TimeOffRequest[]
   dailyClosings            DailyClosing[]
   dailyClosingsResponsible DailyClosingAssignment[]
 

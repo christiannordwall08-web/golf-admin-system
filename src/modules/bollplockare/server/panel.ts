@@ -1,8 +1,6 @@
 import { addDaysToDateString, dateStringToDbDate, dbDateToString, stockholmDateOf } from "@/domain/time";
 import type { DbClient } from "@/server/db-client";
 import type { Actor } from "@/server/services/pay-rates";
-import type { DisplayGpsStatus } from "../domain/tracking";
-import { displayGpsStatus } from "../domain/tracking";
 import { type ActiveSnapshot, type MyClockState, getMyClockState } from "./clock";
 import { getRangeDay, getSettings } from "./settings";
 
@@ -12,12 +10,8 @@ export type PanelSnapshot = {
   serverNow: string;
   startedAt: string;
   workedSeconds: number;
-  pausedSeconds: number;
-  pauseOpenSince: string | null;
-  pauseCount: number;
-  gps: DisplayGpsStatus;
-  lastPositionAt: string | null;
-  lastDistanceM: number | null;
+  overdue: boolean;
+  autoCloseAt: string;
 };
 
 export type PanelState = {
@@ -36,22 +30,19 @@ export type PanelState = {
   };
   availability: { status: string; secondsUntil?: number; opensAt?: string };
   active: PanelSnapshot | null;
-  finished: null | { startedAt: string; endedAt: string; totalMinutes: number; pausedMinutes: number; registeredMinutes: number; status: string };
+  finished: null | { startedAt: string; endedAt: string; totalMinutes: number; pausedMinutes: number; registeredMinutes: number; needsReview: boolean; reviewReasons: string[]; status: string };
   next: null | { shiftId: string; date: string; closeTime: string | null; earliestCheckIn: string | null; approvalStatus: string };
 };
 
-export function toSnapshot(a: ActiveSnapshot, staleAfterSeconds: number): PanelSnapshot {
+
+export function toSnapshot(a: ActiveSnapshot): PanelSnapshot {
   return {
     entryId: a.entryId,
     serverNow: a.serverNow.toISOString(),
     startedAt: a.startedAt.toISOString(),
     workedSeconds: a.workedSeconds,
-    pausedSeconds: a.pausedSeconds,
-    pauseOpenSince: a.pauseOpenSince?.toISOString() ?? null,
-    pauseCount: a.pauseCount,
-    gps: displayGpsStatus(a.gpsStatus, a.lastPositionAt, a.lastContactAt, a.serverNow, staleAfterSeconds),
-    lastPositionAt: a.lastPositionAt?.toISOString() ?? null,
-    lastDistanceM: a.lastDistanceM,
+    overdue: a.overdue,
+    autoCloseAt: a.autoCloseAt.toISOString(),
   };
 }
 
@@ -94,13 +85,15 @@ export async function getPanelState(db: DbClient, actor: Actor, now = new Date()
       secondsUntil: s.availability.status === "TOO_EARLY" ? s.availability.secondsUntil : undefined,
       opensAt: s.availability.status === "TOO_EARLY" ? s.availability.opensAt.toISOString() : undefined,
     },
-    active: s.active && toSnapshot(s.active, settings.staleAfterSeconds),
+    active: s.active && toSnapshot(s.active),
     finished: s.finished && {
       startedAt: s.finished.startedAt.toISOString(),
       endedAt: s.finished.endedAt.toISOString(),
       totalMinutes: s.finished.totalMinutes,
       pausedMinutes: s.finished.pausedMinutes,
       registeredMinutes: s.finished.registeredMinutes,
+      needsReview: s.finished.needsReview,
+      reviewReasons: s.finished.reviewReasons,
       status: s.finished.status,
     },
     next: upcoming && nextDay

@@ -11,6 +11,7 @@ import type { Actor } from "@/server/services/pay-rates";
 import { hoursFromMinutes, toCsv } from "../domain/csv";
 import { rangeDay } from "../domain/range-time";
 import { pausedSecondsBetween } from "../domain/worktime";
+import { finalizeOpenSession } from "./forgotten";
 import { getSettings } from "./settings";
 
 /**
@@ -73,7 +74,7 @@ async function loadEntries(db: DbClient, filter: WorkEntryFilter) {
           : {};
   return db.workTimeEntry.findMany({
     where: {
-      source: "GPS",
+      source: { in: ["GPS", "SCHEDULE"] },
       workDate: { gte: dateStringToDbDate(filter.from), lte: dateStringToDbDate(filter.to) },
       ...(filter.employeeId ? { employeeId: filter.employeeId } : {}),
       ...(filter.category ? { category: filter.category } : {}),
@@ -135,6 +136,7 @@ export async function listMyWorkEntries(db: DbClient, actor: Actor, input: { fro
 export type MonthlySummaryRow = {
   employeeId: string;
   employeeName: string;
+  category: WorkCategory;
   sessions: number;
   registeredMinutes: number;
   approvedMinutes: number;
@@ -148,7 +150,7 @@ export function summarizeByEmployee(rows: readonly WorkEntryRow[]): MonthlySumma
   const map = new Map<string, MonthlySummaryRow>();
   for (const r of rows) {
     if (r.open) continue;
-    const m = map.get(r.employeeId) ?? { employeeId: r.employeeId, employeeName: r.employeeName, sessions: 0, registeredMinutes: 0, approvedMinutes: 0, pendingMinutes: 0, needsReview: 0, pauses: 0, compensationOre: 0 };
+    const m = map.get(r.employeeId) ?? { employeeId: r.employeeId, employeeName: r.employeeName, category: r.category, sessions: 0, registeredMinutes: 0, approvedMinutes: 0, pendingMinutes: 0, needsReview: 0, pauses: 0, compensationOre: 0 };
     m.sessions++;
     m.registeredMinutes += r.registeredMinutes;
     if (r.status === "APPROVED" || r.status === "CORRECTED") m.approvedMinutes += r.approvedMinutes ?? 0;
@@ -171,7 +173,7 @@ const STATUS_SV: Record<WorkEntryStatus, string> = { PRELIMINARY: "Preliminär",
 export const statusLabel = (s: WorkEntryStatus) => STATUS_SV[s];
 
 /** Löneunderlag som CSV: en rad per arbetspass med namn på varje rad. */
-export function workEntriesToCsv(rows: readonly WorkEntryRow[]): string {
+export function workEntriesToCsv(rows: readonly WorkEntryRow[], adjustments: readonly { employeeName: string; date: string; minutesDelta: number; amountDeltaOre: number; reason: string }[] = []): string {
   const kr = (ore: number | null) => (ore === null ? null : (ore / 100).toFixed(2).replace(".", ","));
   return toCsv(
     CSV_HEADER,
@@ -181,7 +183,12 @@ export function workEntriesToCsv(rows: readonly WorkEntryRow[]): string {
       r.totalMinutes, r.pausedMinutes, r.registeredMinutes, hoursFromMinutes(r.registeredMinutes),
       r.approvedMinutes, hoursFromMinutes(r.approvedMinutes), statusLabel(r.status), r.needsReview, r.pauseCount, r.corrected,
       kr(r.hourlyRateOre), kr(r.compensationOre),
-    ]),
+    ]).concat(
+      // Justeringar i låst månad: egna rader som tydligt kallas justering. Tid och belopp är plus eller minus.
+      adjustments.map((a) => [
+        a.employeeName, a.date, "", "", "", "", "", "", "", "", a.minutesDelta, hoursFromMinutes(a.minutesDelta), `Justering: ${a.reason}`, false, 0, false, "", kr(a.amountDeltaOre),
+      ]),
+    ),
   );
 }
 
@@ -341,4 +348,73 @@ export async function correctWorkEntry(db: PrismaClient, actor: Actor, entryId: 
     }
   });
   return { registeredMinutes, pausedMinutes };
+}
+
+/**
+ * Admin avslutar ett pass som personen glömt klocka ut från (och som ännu inte avslutats automatiskt), vid en sluttid Admin
+ * bekräftat med personen. Passet blir korrigerat och godkänt, med anledning, ursprungsvärden, vem och när i historiken.
+ */
+export async function endOpenWorkEntry(
+  db: PrismaClient,
+  actor: Actor,
+  entryId: string,
+  input: { endedAt: Date; reason: string; now?: Date },
+): Promise<{ registeredMinutes: number; pausedMinutes: number }> {
+  if (!can(actor.role, "worktime:correct")) throw new ForbiddenError("Endast Admin får avsluta arbetstid.");
+  const reason = input.reason?.trim() ?? "";
+  if (reason.length < 5) throw new ValidationError("Ange en anledning (minst 5 tecken).");
+  if (reason.length > 500) throw new ValidationError("Anledningen får vara högst 500 tecken.");
+  const now = input.now ?? new Date();
+  const e = await db.workTimeEntry.findUnique({
+    where: { id: entryId },
+    include: { employee: { include: { payRates: true } }, bollplockareSession: { include: { pauses: true } } },
+  });
+  if (!e) throw new NotFoundError("Registreringen finns inte.");
+  if (e.registeredEndsAt) throw new ValidationError("Passet är redan avslutat. Använd Korrigera.");
+  if (!e.registeredStartsAt || !e.bollplockareSession) throw new ValidationError("Det här passet kan inte avslutas här.");
+  await assertMonthOpen(db, e.workDate);
+  const endedAt = input.endedAt;
+  if (Number.isNaN(endedAt.getTime())) throw new ValidationError("Ogiltig tid.");
+  if (endedAt <= e.registeredStartsAt) throw new ValidationError("Utcheckningen måste vara efter incheckningen.");
+  if (endedAt > now) throw new ValidationError("Utcheckningen kan inte ligga i framtiden.");
+  if (endedAt.getTime() - e.registeredStartsAt.getTime() > 24 * 3_600_000) throw new ValidationError("Ett pass får vara högst 24 timmar.");
+  const session = e.bollplockareSession;
+  const rate = e.employee.hourlyPaid ? resolveRateForDate(toRatePeriods(e.employee.payRates), dbDateToString(e.workDate)) : null;
+  const start = e.registeredStartsAt;
+
+  const result = await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "BollplockareSession" WHERE id = ${session.id} FOR UPDATE`;
+    const fresh = await tx.bollplockareSession.findUniqueOrThrow({ where: { id: session.id }, include: { pauses: true } });
+    const r = await finalizeOpenSession(tx, fresh, { id: e.id, shiftId: e.shiftId, registeredStartsAt: start }, endedAt, []);
+    if (!r) throw new ConflictError("Passet avslutades just nu av någon annan.");
+    await tx.workTimeEntry.update({ where: { id: e.id }, data: { status: "CORRECTED", approvedMinutes: r.registeredMinutes, approvedAt: now, approvedById: actor.id, payRateId: rate?.id ?? null } });
+    await tx.bollplockareSession.update({ where: { id: session.id }, data: { needsReview: false } });
+    await tx.gpsEvent.create({ data: { sessionId: session.id, type: "ADMIN_CORRECTION", at: now, actorId: actor.id, data: { reason, endedAt: r.endedAt.toISOString(), forgotten: true } } });
+    await tx.workTimeCorrection.create({
+      data: {
+        workTimeEntryId: e.id,
+        previousApprovedMinutes: null,
+        newApprovedMinutes: r.registeredMinutes,
+        previousStatus: e.status,
+        newStatus: "CORRECTED",
+        reason,
+        detail: { endedAt: [null, r.endedAt.toISOString()], registeredMinutes: [0, r.registeredMinutes], forgottenClockOut: true },
+        correctedById: actor.id,
+      },
+    });
+    await writeAudit(tx, { actorId: actor.id, action: "WORKTIME_CORRECTED", entityType: "WorkTimeEntry", entityId: e.id, before: { endedAt: null }, after: { endedAt: r.endedAt.toISOString(), registeredMinutes: r.registeredMinutes }, metadata: { reason, forgotten: true } });
+    if (e.employee.userId) {
+      await notify(tx, {
+        userIds: [e.employee.userId],
+        type: "WORKTIME_CORRECTED",
+        title: `Admin avslutade ditt pass ${dbDateToString(e.workDate)}`,
+        body: `${formatTime(start)}–${formatTime(r.endedAt)} (${r.registeredMinutes} min). Anledning: ${reason}`,
+        linkPath: "/bollplockare/timmar",
+        entityType: "WorkTimeEntry",
+        entityId: e.id,
+      });
+    }
+    return r;
+  });
+  return { registeredMinutes: result.registeredMinutes, pausedMinutes: result.pausedMinutes };
 }

@@ -26,7 +26,11 @@ export type ShiftIssueCode =
   /** Passet har en tidsregistrering och kan inte ändras här. Fel. */
   | "HAS_TIME_ENTRY"
   /** Passet är inställt. Fel. */
-  | "SHIFT_CANCELLED";
+  | "SHIFT_CANCELLED"
+  /** Månaden är låst för löneunderlag. Fel. */
+  | "MONTH_LOCKED"
+  /** Personen har en väntande eller godkänd ledighet den dagen. Varning. */
+  | "EMPLOYEE_TIME_OFF";
 
 export type ShiftIssue = {
   code: ShiftIssueCode;
@@ -204,7 +208,7 @@ export function analyzeShift(input: {
     issues.push({
       code: "APPROVED_SHIFT_CHANGED",
       severity: "warning",
-      message: "Passet är redan godkänt. Ändringen kräver nytt godkännande från den anställde.",
+      message: "Passet är redan godkänt. Ändringen kräver att den anställde bekräftar passet igen.",
     });
   }
 

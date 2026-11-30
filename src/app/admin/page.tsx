@@ -15,6 +15,7 @@ import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { getAdminDashboard } from "@/server/queries/dashboard";
 import { getClosingForDate } from "@/server/services/daily-closing";
+import { ArrowRight } from "lucide-react";
 
 export const metadata: Metadata = { title: "Översikt" };
 
@@ -26,6 +27,18 @@ export default async function AdminHome() {
     getAdminDashboard(getDb(), toActor(session), now),
     getClosingForDate(getDb(), toActor(session), stockholmDateOf(now)),
   ]);
+  // "Att göra": det som väntar på admin, med en knapp till rätt ställe. Visar bara det som har något att göra.
+  const db = getDb();
+  const [timeOffPending, needsReview] = await Promise.all([
+    db.timeOffRequest.count({ where: { status: "PENDING", endDate: { gte: new Date(stockholmDateOf(now)) } } }),
+    db.workTimeEntry.count({ where: { status: "PRELIMINARY", registeredEndsAt: { not: null }, bollplockareSession: { needsReview: true } } }),
+  ]);
+  const todo = [
+    { n: d.actions.openSwapRequests, text: (n: number) => `${n} ${n === 1 ? "passbyte väntar" : "passbyten väntar"} på ditt svar`, href: "/admin/passbyten", cta: "Svara" },
+    { n: timeOffPending, text: (n: number) => `${n} ${n === 1 ? "ledighetsansökan väntar" : "ledighetsansökningar väntar"} på ditt svar`, href: "/admin/ledighet", cta: "Svara" },
+    { n: needsReview, text: (n: number) => `${n} ${n === 1 ? "bollplockarpass" : "bollplockarpass"} behöver kontrolleras`, href: "/admin/rapporter?kat=bollplockare&status=NEEDS_REVIEW", cta: "Kontrollera" },
+    { n: d.actions.draftShifts, text: (n: number) => `${n} ${n === 1 ? "pass är" : "pass är"} inlagda men inte publicerade (personalen ser dem inte än)`, href: "/admin/schema", cta: "Öppna schemat" },
+  ].filter((t) => t.n > 0);
   const ongoing = d.today.filter((s) => s.phase === "ONGOING").length;
   const todayPeople = new Set(d.today.map((s) => s.employeeId)).size;
 
@@ -36,21 +49,39 @@ export default async function AdminHome() {
         description={`Översikt över personal, timmar och schema · ${formatMonthYear(d.year, d.month)}`}
         actions={
           <>
-            <Link href="/admin/personal" className={buttonVariants({ variant: "secondary" })}>Personal &amp; löner</Link>
+            <Link href="/admin/personal" className={buttonVariants({ variant: "secondary" })}>Personal</Link>
             <Link href="/admin/schema" className={buttonVariants({ variant: "primary" })}>Se scheman</Link>
           </>
         }
       />
 
-      <section aria-label="Nyckeltal" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Anställda (aktiva)" value={d.employees.total} icon={Users} hint={`Golfshop ${d.employees.golfshop} · Bollplockare ${d.employees.bollplockare} · Admin ${d.employees.admins}`} />
+      <Card className="mb-6 border-2 border-brand-200">
+        <CardHeader><CardTitle>Att göra</CardTitle><CardDescription>{todo.length > 0 ? "Det här väntar på dig." : "Inget väntar på dig just nu."}</CardDescription></CardHeader>
+        {todo.length > 0 ? (
+          <CardContent className="p-0">
+            <ul className="divide-y divide-line">
+              {todo.map((t) => (
+                <li key={t.href} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
+                  <span className="font-medium">{t.text(t.n)}</span>
+                  <Link href={t.href} className={buttonVariants({ variant: "primary", size: "sm" })}>{t.cta} <ArrowRight className="size-4" aria-hidden /></Link>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        ) : null}
+      </Card>
+
+      <details className="group mb-6 rounded-card border border-line bg-white shadow-card">
+        <summary className="cursor-pointer px-5 py-3 text-sm font-medium text-ink-muted">Siffror för månaden (tryck för att visa)</summary>
+      <section aria-label="Nyckeltal" className="grid gap-4 p-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Personer (aktiva)" value={d.employees.total} icon={Users} hint={`Golfshop ${d.employees.golfshop} · Bollplockare ${d.employees.bollplockare} · Admin ${d.employees.admins} (anställningar)`} />
         <StatCard label="Schemalagda idag" value={todayPeople} icon={CalendarClock} hint={`${d.today.length} pass`} />
         <StatCard label="Pågår just nu (enligt schema)" value={ongoing} icon={AlarmClock} hint="Schemabaserat, inte verifierad incheckning" />
         <StatCard label="Genomfört i månaden" value={formatDuration(d.monthTotals.completedMinutes)} icon={Clock} hint="Timanställda · enligt schema, ej godkänd" />
         <StatCard label="Kommande i månaden" value={formatDuration(d.monthTotals.remainingMinutes)} icon={Hourglass} hint="Timanställda · schemalagt, inte genomfört" />
-        <StatCard label="Godkända timmar" value={formatDuration(d.approvedMinutes)} icon={UserCheck} hint="Godkännande byggs i Etapp 4" />
+        <StatCard label="Godkända timmar" value={formatDuration(d.approvedMinutes)} icon={UserCheck} hint="Godkänn under Godkänn tid & lön" />
         <StatCard label="Preliminär lönekostnad" value={formatSek(d.monthTotals.estimatedCompensationOre)} icon={CircleDollarSign} hint={d.monthTotals.shiftsMissingRate > 0 ? `${d.monthTotals.shiftsMissingRate} genomförda pass saknar timlön och ingår inte` : "Genomförda pass × timlön, ej godkänd"} />
-        <StatCard label="Väntar på godkännande" value={d.actions.pendingApprovals} icon={ShieldCheck} hint="Pass som personalen inte accepterat än" />
+        <StatCard label="Väntar på bekräftelse" value={d.actions.pendingApprovals} icon={ShieldCheck} hint="Pass som personalen inte bekräftat än" />
         <StatCard label="Bytesförfrågningar" value={d.actions.openSwapRequests} icon={Repeat} hint="Öppna ärenden" />
         <StatCard
           label="Dagens summa (dagsavslut)"
@@ -60,6 +91,7 @@ export default async function AdminHome() {
         />
         <StatCard label="Utkast (ej publicerade pass)" value={d.actions.draftShifts} icon={FileEdit} hint="Framtida pass" />
       </section>
+      </details>
 
       <Card className="mt-6">
         <CardHeader>
@@ -104,7 +136,7 @@ export default async function AdminHome() {
             <TableWrap className="rounded-none border-0 shadow-none">
               <Table>
                 <thead>
-                  <tr><Th>Anställd</Th><Th>Arbetskategori</Th><Th>Datum</Th><Th>Tid</Th><Th>Godkännande</Th></tr>
+                  <tr><Th>Anställd</Th><Th>Arbetskategori</Th><Th>Datum</Th><Th>Tid</Th><Th>Bekräftelse</Th></tr>
                 </thead>
                 <tbody>
                   {d.upcoming.map((s) => (
@@ -124,7 +156,7 @@ export default async function AdminHome() {
       </Card>
 
       <Notice tone="info" title="Timmar och lön just nu" className="mt-6">
-        Siffrorna bygger på schemat. Godkänd arbetstid, korrigeringar, månadsrapporter och löneunderlag byggs i Etapp 4.
+        Siffrorna bygger på schemat. Godkänd arbetstid, korrigeringar, månadslåsning och löneunderlag finns under Godkänn tid & lön.
         Framtida pass räknas aldrig som genomförda.
       </Notice>
     </>

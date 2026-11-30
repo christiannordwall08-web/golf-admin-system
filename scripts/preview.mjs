@@ -53,6 +53,11 @@ if (localFiles.length > 0) {
   run("Testdata", "npx", ["tsx", "prisma/seed-demo.ts"], { DEV_SEED_PASSWORD: randomBytes(12).toString("base64url") });
 }
 
+// Eget arbetsområde (GPS) i .local/omrade/*.json, om det finns. Ignoreras av git.
+const areaDir = ".local/omrade";
+const areaFiles = existsSync(areaDir) ? readdirSync(areaDir).filter((f) => f.endsWith(".json")).sort() : [];
+for (const f of areaFiles) run(`Arbetsområde ${f}`, "npx", ["tsx", "prisma/import-area.ts", `${areaDir}/${f}`, "--if-missing"]);
+
 console.log("4/4  Startar appen i förhandsvisningsläge ...\n");
 app = spawn("npx", ["next", "dev"], {
   env: { ...env, DEV_PREVIEW: "1", PREVIEW_DEMO_DATA: localFiles.length > 0 ? "0" : "1" },

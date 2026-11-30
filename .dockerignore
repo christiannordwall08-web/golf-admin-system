@@ -1,0 +1,15 @@
+node_modules
+.next
+.git
+.github
+.pgdata
+.storage
+.local
+.env
+.env.*
+!.env.example
+tests
+docs
+*.md
+npm-debug.log*
+tsconfig.tsbuildinfo

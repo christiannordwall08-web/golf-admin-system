@@ -4,14 +4,13 @@ import type { DbClient } from "@/server/db-client";
 import { ForbiddenError } from "@/server/errors";
 import { fullName } from "@/server/queries/mappers";
 import type { Actor } from "@/server/services/pay-rates";
-import { type DisplayGpsStatus, displayGpsStatus, isPositionStale } from "../domain/tracking";
-import { type WorkState, deriveWorkState, liveWorkedSeconds } from "../domain/worktime";
+import { type WorkState, deriveWorkState } from "../domain/worktime";
 import { summarizeByEmployee, listWorkEntries } from "./reports";
 import { type BollplockareSettingsData, type WorkAreaData, getRangeDay, getSettings, getWorkArea } from "./settings";
 
 /**
- * Admins realtidsöversikt över bollplockarna. Visar bara det som finns under ett PÅGÅENDE pass:
- * positioner finns inte efter utcheckning (de rensas), och en gammal position märks alltid som gammal.
+ * Admins översikt över bollplockarna: vem ska arbeta, vem är incheckad (och sedan när), vem har checkat ut och vilka pass som
+ * kräver granskning. Ingen realtidsposition: positionen kontrolleras bara vid in- och utcheckning.
  */
 export type LivePerson = {
   employeeId: string;
@@ -26,16 +25,14 @@ export type LivePerson = {
   entryId: string | null;
   startedAt: Date | null;
   endedAt: Date | null;
+  /** Tid sedan incheckning (bara för ett pågående pass). */
   workedSeconds: number | null;
-  pauseOpenSince: Date | null;
-  pausedMinutes: number;
+  /** Incheckad längre än påminnelsetiden: har kanske glömt att checka ut. */
+  overdue: boolean;
+  autoCloseAt: Date | null;
   registeredMinutes: number | null;
-  gps: DisplayGpsStatus;
-  lastPositionAt: Date | null;
-  distanceM: number | null;
-  /** Position för kartan (bara under ett pågående pass). `stale` = äldre än gränsen och får aldrig visas som aktuell. */
-  position: { lat: number; lng: number; accuracyM: number | null; stale: boolean } | null;
   needsReview: boolean;
+  reviewReasons: string[];
 };
 
 export type BollplockareLive = {
@@ -45,7 +42,6 @@ export type BollplockareLive = {
   today: string;
   people: LivePerson[];
   upcoming: { shiftId: string; date: string; name: string; approvalStatus: string; published: boolean; closeTime: string | null }[];
-  deviations: { pauseId: string; entryId: string; name: string; startedAt: Date; endedAt: Date | null; distanceM: number | null; voided: boolean }[];
   month: { year: number; month: number; totals: ReturnType<typeof summarizeByEmployee> };
 };
 
@@ -73,9 +69,7 @@ export async function getBollplockareLive(db: DbClient, actor: Actor, now = new 
     // Gårdagens pass visas bara om det fortfarande pågår.
     if (date === yesterday && !open) continue;
     const day = await getRangeDay(db, date, settings);
-    const pauses = (session?.pauses ?? []).map((p) => ({ startedAt: p.startedAt, endedAt: p.endedAt, voided: p.voidedAt !== null }));
     const openPause = session?.pauses.find((p) => !p.endedAt && !p.voidedAt) ?? null;
-    const stale = session ? isPositionStale(session.lastPositionAt, now, settings.staleAfterSeconds) : true;
     people.push({
       employeeId: s.assignedEmployeeId,
       name: fullName(s.assignedEmployee),
@@ -94,15 +88,12 @@ export async function getBollplockareLive(db: DbClient, actor: Actor, now = new 
       entryId: entry?.id ?? null,
       startedAt: entry?.registeredStartsAt ?? null,
       endedAt: entry?.registeredEndsAt ?? null,
-      workedSeconds: open && entry?.registeredStartsAt ? liveWorkedSeconds(entry.registeredStartsAt, pauses, now) : null,
-      pauseOpenSince: openPause?.startedAt ?? null,
-      pausedMinutes: session?.pausedMinutes ?? 0,
+      workedSeconds: open && entry?.registeredStartsAt ? Math.max(0, (now.getTime() - entry.registeredStartsAt.getTime()) / 1000) : null,
+      overdue: Boolean(open && entry?.registeredStartsAt && now.getTime() - entry.registeredStartsAt.getTime() >= settings.clockOutReminderMinutes * 60_000),
+      autoCloseAt: open && entry?.registeredStartsAt ? new Date(entry.registeredStartsAt.getTime() + settings.maxShiftMinutes * 60_000) : null,
       registeredMinutes: entry?.registeredEndsAt ? entry.registeredMinutes : null,
-      gps: open && session ? displayGpsStatus(session.gpsStatus, session.lastPositionAt, session.gpsStatusAt, now, settings.staleAfterSeconds) : "NONE",
-      lastPositionAt: open ? (session?.lastPositionAt ?? null) : null,
-      distanceM: open ? (session?.lastDistanceM ?? null) : null,
-      position: open && session && session.lastLat !== null && session.lastLng !== null ? { lat: session.lastLat, lng: session.lastLng, accuracyM: session.lastAccuracyM, stale } : null,
       needsReview: Boolean(session?.needsReview) && !open,
+      reviewReasons: session?.reviewReasons ?? [],
     });
   }
 
@@ -122,13 +113,6 @@ export async function getBollplockareLive(db: DbClient, actor: Actor, now = new 
     })),
   );
 
-  const pauses = await db.gpsPause.findMany({
-    where: { startedAt: { gte: new Date(now.getTime() - 7 * 86_400_000) } },
-    include: { session: { include: { entry: { include: { employee: { select: { firstName: true, lastName: true } } } } } } },
-    orderBy: { startedAt: "desc" },
-    take: 20,
-  });
-
   const ym = stockholmYearMonth(now);
   const first = `${ym.year}-${String(ym.month).padStart(2, "0")}-01`;
   const last = addDaysToDateString(`${ym.month === 12 ? ym.year + 1 : ym.year}-${String(ym.month === 12 ? 1 : ym.month + 1).padStart(2, "0")}-01`, -1);
@@ -141,15 +125,6 @@ export async function getBollplockareLive(db: DbClient, actor: Actor, now = new 
     today,
     people,
     upcoming,
-    deviations: pauses.map((p) => ({
-      pauseId: p.id,
-      entryId: p.session.entryId,
-      name: fullName(p.session.entry.employee),
-      startedAt: p.startedAt,
-      endedAt: p.endedAt,
-      distanceM: p.distanceM,
-      voided: p.voidedAt !== null,
-    })),
     month: { ...ym, totals },
   };
 }

@@ -3,6 +3,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { MonthNav } from "@/components/layout/month-nav";
+import { ResetCodeButton } from "@/app/admin/bollplockare/_components/forms";
+import { AdminForm, DetailsForm, PayTypeForm, RateForm, StatusForm, TwoFactorResetForm, WorkplaceForm } from "./_components/manage-forms";
 import { ApprovalBadge, CategoryBadge, PhaseBadge } from "@/components/schedule/shift-badges";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,7 +15,7 @@ import { Table, TableWrap, Td, Th } from "@/components/ui/table";
 import { monthParam, parseMonthParam } from "@/domain/calendar";
 import { formatDuration, formatSek } from "@/domain/money";
 import { CATEGORY_LABEL } from "@/domain/roles";
-import { formatDateLong, formatMonthYear, formatTimeRange, localToInstant } from "@/domain/time";
+import { formatDateLong, formatMonthYear, formatTimeRange, localToInstant, stockholmDateOf } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { NotFoundError } from "@/server/errors";
@@ -44,7 +46,7 @@ export default async function EmployeeProfilePage({
   return (
     <>
       <Link href={`/admin/personal?m=${monthParam(ym)}`} className="mb-3 inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink">
-        <ArrowLeft className="size-4" aria-hidden /> Personal &amp; löner
+        <ArrowLeft className="size-4" aria-hidden /> Personal
       </Link>
       <PageHeader
         title={`${p.firstName} ${p.lastName}`.trim()}
@@ -62,7 +64,7 @@ export default async function EmployeeProfilePage({
 
       <section aria-label="Sammanfattning" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Timlön idag" value={p.currentHourlyRateOre === null ? (p.hourlyPaid ? "Saknas" : p.fixedSalary ? "Fast lön" : "Ej timlön") : `${formatSek(p.currentHourlyRateOre)}/h`} hint={!p.hourlyPaid ? "Ingår inte i timlön" : undefined} />
-        <StatCard label="Genomfört i månaden" value={formatDuration(p.summary.completedMinutes)} hint={`${p.summary.completedCount} pass · enligt schema`} />
+        <StatCard label="Genomfört i månaden" value={formatDuration(p.summary.completedMinutes)} hint={p.category === "BOLLPLOCKARE" ? "Registrerad tid (klocka in/ut), godkänd där admin godkänt" : `${p.summary.completedCount} pass · enligt schema`} />
         <StatCard label="Kommande i månaden" value={formatDuration(p.summary.remainingMinutes)} hint={`${p.summary.remainingCount} pass`} />
         <StatCard label="Preliminär ersättning" value={!p.hourlyPaid && p.currentHourlyRateOre === null ? "–" : formatSek(p.estimatedCompensationOre)} hint={!p.hourlyPaid && p.currentHourlyRateOre === null ? "Ingår inte i timlön" : p.shiftsMissingRate > 0 ? `Timlön saknas för ${p.shiftsMissingRate} genomförda pass` : "Genomförda pass, ej godkänd"} />
       </section>
@@ -92,10 +94,37 @@ export default async function EmployeeProfilePage({
                 <dt className="text-ink-muted">E-post</dt><dd>{p.email ?? "–"}</dd>
                 <dt className="text-ink-muted">Telefon</dt><dd>{p.phone ?? "–"}</dd>
                 <dt className="text-ink-muted">Anställd sedan</dt><dd>{p.employmentStartDate ?? "–"}</dd>
+                <dt className="text-ink-muted">Inloggning</dt><dd>{p.hasAccount ? "Finns" : "Inget konto än"}</dd>
               </dl>
+              {p.hasAccount ? (
+                <div className="mt-4 border-t border-line pt-3">
+                  <p className="mb-2 text-xs text-ink-muted">Glömd eller röjd kod? En ny kod ersätter den gamla och loggar ut personen överallt.</p>
+                  <ResetCodeButton employeeId={p.employeeId} name={`${p.firstName} ${p.lastName}`.trim()} />
+                </div>
+              ) : null}
             </CardContent>
           </Card>
       </div>
+
+        <Card className="mt-6">
+          <CardHeader>
+            <CardTitle>Hantera</CardTitle>
+            <CardDescription>Ändringar loggas i revisionsloggen. Inget raderas: historiken finns alltid kvar.</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-5">
+            {p.hourlyPaid ? <RateForm employeeId={p.employeeId} currentRate={p.currentHourlyRateOre === null ? null : `${formatSek(p.currentHourlyRateOre)}/h`} today={stockholmDateOf(now)} /> : null}
+            <PayTypeForm employeeId={p.employeeId} pay={p.pay} />
+            <DetailsForm employeeId={p.employeeId} hasAccount={p.hasAccount} values={{ firstName: p.firstName, lastName: p.lastName, email: p.email ?? "", phone: p.phone ?? "" }} />
+            <WorkplaceForm
+              employeeId={p.employeeId}
+              hasAccount={p.hasAccount}
+              missing={(["GOLFSHOP", "BOLLPLOCKARE"] as const).filter((c) => c !== p.category && !p.otherEmploymentCategories.includes(c)).map((c) => ({ value: c, label: CATEGORY_LABEL[c] }))}
+            />
+            <AdminForm employeeId={p.employeeId} hasAccount={p.hasAccount} isAdmin={p.accountRole === "ADMIN"} isSelf={p.userId === session.user.id} name={p.firstName} />
+            <TwoFactorResetForm employeeId={p.employeeId} name={p.firstName} enabled={p.twoFactorEnabled} isSelf={p.userId === session.user.id} />
+            <StatusForm employeeId={p.employeeId} active={p.status === "ACTIVE"} endDate={p.employmentEndDate} name={p.firstName} isSelf={p.userId === session.user.id} today={stockholmDateOf(now)} />
+          </CardContent>
+        </Card>
 
         <Card className="mt-6">
           <CardHeader>
@@ -120,7 +149,17 @@ export default async function EmployeeProfilePage({
                         <Td className="italic text-ink-muted">{s.note ?? ""}</Td>
                         <Td align="right">{s.hourlyRateOre === null ? "–" : formatSek(s.hourlyRateOre)}</Td>
                         <Td align="right">{s.estimatedCompensationOre === null ? "–" : formatSek(s.estimatedCompensationOre)}</Td>
-                        <Td><span className="flex flex-wrap gap-1"><ApprovalBadge status={s.approvalStatus} />{s.phase !== "UPCOMING" ? <PhaseBadge phase={s.phase} /> : null}</span></Td>
+                        <Td>
+                          <span className="flex flex-wrap gap-1">
+                            <ApprovalBadge status={s.approvalStatus} />
+                            {s.openEnded ? (
+                              // Bollplockarpass har ingen schemalagd sluttid: det som räknas är incheckningen.
+                              s.workedMinutes !== null ? <Badge tone="info">Registrerad tid</Badge> : s.phase === "COMPLETED" ? <Badge tone="warning">Ingen incheckning</Badge> : s.phase !== "UPCOMING" ? <PhaseBadge phase={s.phase} /> : null
+                            ) : s.phase !== "UPCOMING" ? (
+                              <PhaseBadge phase={s.phase} />
+                            ) : null}
+                          </span>
+                        </Td>
                       </tr>
                     ))}
                   </tbody>

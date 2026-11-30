@@ -8,7 +8,7 @@ export function NotificationBell({ href, unread, className }: { href: string; un
     <Link
       href={href}
       aria-label={unread > 0 ? `Notiser, ${unread} olästa` : "Notiser"}
-      className={cn("relative inline-flex size-9 items-center justify-center rounded-lg text-ink-muted hover:bg-brand-50 hover:text-ink", className)}
+      className={cn("relative inline-flex size-9 max-lg:size-11 items-center justify-center rounded-lg text-ink-muted hover:bg-brand-50 hover:text-ink", className)}
     >
       <Bell className="size-5" aria-hidden />
       {unread > 0 ? (

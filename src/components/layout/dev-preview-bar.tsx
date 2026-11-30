@@ -18,7 +18,7 @@ export function DevPreviewBar({ current }: { current: PreviewMode }) {
     <div
       role="navigation"
       aria-label="Förhandsvisning"
-      className="fixed right-3 bottom-3 z-40 flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center justify-end gap-1 rounded-2xl border border-warning-200 bg-warning-50 p-1 pl-3 text-xs shadow-pop"
+      className="fixed right-3 bottom-3 max-lg:bottom-20 z-40 print:hidden flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center justify-end gap-1 rounded-2xl border border-warning-200 bg-warning-50 p-1 pl-3 text-xs shadow-pop"
     >
       <span className="mr-1 font-semibold text-warning-700">Förhandsvisning</span>
       {ITEMS.map((i) => (

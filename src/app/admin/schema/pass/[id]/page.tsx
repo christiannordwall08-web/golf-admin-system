@@ -63,7 +63,7 @@ export default async function EditShiftPage({ params }: { params: Promise<{ id: 
             <Notice tone="warning" title="Passet är inställt">Ett inställt pass kan inte ändras. Återställ det först om det ska ändras.</Notice>
           ) : shift.hasTimeEntry ? (
             <Notice tone="warning" title="Passet har en tidsregistrering">
-              Passet kan inte ändras här. Korrigering av registrerad arbetstid görs i ett separat flöde (Etapp 4).
+              Passet kan inte ändras här. Korrigering av registrerad arbetstid görs under Godkänn tid & lön.
             </Notice>
           ) : (
             <Card>

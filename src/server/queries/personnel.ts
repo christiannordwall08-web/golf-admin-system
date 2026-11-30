@@ -37,7 +37,9 @@ export type PersonnelRow = {
 };
 
 export type PersonnelTotals = {
-  /** Anställda som inte är administratörer. */
+  /** Antal olika personer med aktiv anställning (en person med två arbetsplatser räknas en gång, administratörer ingår). */
+  persons: number;
+  /** Aktiva anställningar för anställda som inte är administratörer. */
   employees: number;
   /** Administratörer (som också står i schemat). */
   admins: number;
@@ -66,16 +68,20 @@ export async function getPersonnelOverview(
   const { start, end } = monthBounds(input.year, input.month);
   const terms = (input.search ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 5);
 
+  // Den som slutat under eller efter månaden ska finnas kvar i den månadens översikt (hen har arbetat och ska ha lön), annars stämmer inte summan.
+  const monthStartDate = dateStringToDbDate(`${monthParam({ year: input.year, month: input.month })}-01`);
   const employees = await db.employee.findMany({
     where: {
-      status: "ACTIVE",
       ...(input.category ? { category: input.category } : {}),
-      AND: terms.map((t) => ({
-        OR: [
-          { firstName: { contains: t, mode: "insensitive" as const } },
-          { lastName: { contains: t, mode: "insensitive" as const } },
-        ],
-      })),
+      AND: [
+        { OR: [{ status: "ACTIVE" as const }, { employmentEndDate: { gte: monthStartDate } }] },
+        ...terms.map((t) => ({
+          OR: [
+            { firstName: { contains: t, mode: "insensitive" as const } },
+            { lastName: { contains: t, mode: "insensitive" as const } },
+          ],
+        })),
+      ],
     },
     include: { payRates: true, user: { select: { role: true } } },
   });
@@ -151,6 +157,7 @@ export async function getPersonnelOverview(
   rows.sort(compareNames);
 
   const totals: PersonnelTotals = {
+    persons: new Set(employees.filter((e) => e.status === "ACTIVE").map((e) => e.userId ?? e.id)).size,
     employees: 0,
     admins: 0,
     completedMinutes: 0,
@@ -165,12 +172,15 @@ export async function getPersonnelOverview(
   };
   for (const r of rows) {
     const c = totals.byCategory[r.category];
-    if (r.isAdmin) {
-      totals.admins++;
-      c.admins++;
-    } else {
-      totals.employees++;
-      c.employees++;
+    // Antalet anställda gäller bara de som är aktiva nu. Den som slutat visas i listan men räknas inte, och hens timmar och lön räknas.
+    if (r.status === "ACTIVE") {
+      if (r.isAdmin) {
+        totals.admins++;
+        c.admins++;
+      } else {
+        totals.employees++;
+        c.employees++;
+      }
     }
     // Timmar och pengar räknas bara för dem som ingår i timlön.
     if (!r.hourlyPaid) continue;

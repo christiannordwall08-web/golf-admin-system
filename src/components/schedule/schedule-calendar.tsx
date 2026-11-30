@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { type YearMonth, WEEKDAYS_SHORT, buildMonthGrid } from "@/domain/calendar";
 import { CATEGORY_LABEL, type WorkCategory } from "@/domain/roles";
-import { formatDateLong, formatTimeRange, localToInstant } from "@/domain/time";
+import { formatDateLong, formatTimeRange, localToInstant, stockholmDateOf } from "@/domain/time";
 import { formatDuration } from "@/domain/money";
 import { cn } from "@/lib/utils";
 import { DayDropZone } from "./planner";
@@ -27,7 +27,13 @@ export type CalendarShift = {
   openEnded?: boolean;
   /** Notering från schemat, t.ex. "öppnar". */
   note?: string | null;
+  /** Mitt eget pass (kollegors schema): markeras tydligt. */
+  mine?: boolean;
 };
+
+/** Publicerat pass som ännu inte är bekräftat av personen och som inte har varit: visas med en tydlig markering. */
+export const isUnconfirmed = (s: Pick<CalendarShift, "approvalStatus" | "publicationStatus" | "phase">) =>
+  s.approvalStatus === "PENDING" && s.publicationStatus !== "DRAFT" && (s.phase === "UPCOMING" || s.phase === "ONGOING");
 
 const CHIP: Record<WorkCategory, string> = {
   GOLFSHOP: "bg-brand-100 text-brand-900 border-brand-200",
@@ -53,6 +59,7 @@ export function ScheduleCalendar({
   shiftHref,
   newShiftHref,
   plannable = false,
+  collapsePast = false,
 }: {
   ym: YearMonth;
   now: Date;
@@ -65,6 +72,8 @@ export function ScheduleCalendar({
   newShiftHref?: (date: string) => string;
   /** Dagarna tar emot namn som dras dit (kräver att sidan ligger inom PlannerProvider). */
   plannable?: boolean;
+  /** Dagslistan börjar på idag (när månaden visas); tidigare dagar ligger bakom "Visa tidigare dagar". */
+  collapsePast?: boolean;
 }) {
   const byDate = group(shifts);
   const weeks = buildMonthGrid(ym, now);
@@ -130,6 +139,8 @@ export function ScheduleCalendar({
                               <span className="block tabular-nums">{s.openEnded ? `in från ${formatTimeRange(s.startsAt, s.endsAt).split("–")[0]}` : formatTimeRange(s.startsAt, s.endsAt)}</span>
                               {s.note ? <span className="block text-[10px] font-medium italic">{s.note}</span> : null}
                               {s.publicationStatus === "DRAFT" ? <span className="block text-[9px] font-semibold tracking-wide uppercase opacity-70">utkast</span> : null}
+                              {isUnconfirmed(s) ? <span className="block text-[9px] font-semibold tracking-wide text-warning-700 uppercase">ej bekräftat</span> : null}
+                              {s.approvalStatus === "CHANGE_REQUESTED" ? <span className="block text-[9px] font-semibold tracking-wide text-warning-700 uppercase">ändring begärd</span> : null}
                             </>
                           );
                           return (
@@ -140,6 +151,8 @@ export function ScheduleCalendar({
                                 "rounded-md border text-[11px] leading-tight",
                                 CHIP[s.category],
                                 s.publicationStatus === "DRAFT" && "border-dashed",
+                                isUnconfirmed(s) && "border-l-4 border-l-warning-700 bg-warning-50",
+                                s.mine && "ring-2 ring-brand-700",
                                 (s.phase === "CANCELLED" || s.phase === "ABSENT") && "line-through opacity-60",
                                 s.phase === "COMPLETED" && "opacity-75",
                               )}
@@ -169,9 +182,12 @@ export function ScheduleCalendar({
         {dates.length === 0 ? (
           <p className="rounded-card border border-line bg-white p-6 text-center text-sm text-ink-muted shadow-card">{emptyText}</p>
         ) : (
-          <ol className="flex flex-col gap-3">
-            {dates.map((date) => (
-              <li key={date} className="overflow-hidden rounded-card border border-line bg-white shadow-card">
+          (() => {
+            const today = stockholmDateOf(now);
+            const past = collapsePast ? dates.filter((d) => d < today) : [];
+            const shown = collapsePast ? dates.filter((d) => d >= today) : dates;
+            const renderDay = (date: string) => (
+<li key={date} className="overflow-hidden rounded-card border border-line bg-white shadow-card">
                 <h3 className="border-b border-line bg-stone-50/70 px-4 py-2 text-sm font-semibold first-letter:uppercase">
                   {formatDateLong(localToInstant(date, "12:00"))}
                 </h3>
@@ -201,16 +217,27 @@ export function ScheduleCalendar({
                   ))}
                 </ul>
               </li>
-            ))}
-          </ol>
+            );
+            return (
+              <div className="flex flex-col gap-3">
+                {past.length > 0 ? (
+                  <details className="rounded-card border border-line bg-white shadow-card">
+                    <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-ink-muted">Visa tidigare dagar ({past.length})</summary>
+                    <ol className="flex flex-col gap-3 p-3">{past.map(renderDay)}</ol>
+                  </details>
+                ) : null}
+                {shown.length === 0 ? <p className="rounded-card border border-line bg-white p-6 text-center text-sm text-ink-muted shadow-card">Inga fler pass den här månaden.</p> : <ol className="flex flex-col gap-3">{shown.map(renderDay)}</ol>}
+              </div>
+            );
+          })()
         )}
       </div>
     </>
   );
 }
 
-/** Teckenförklaring för kategorifärgerna. */
-export function CategoryLegend() {
+/** Teckenförklaring för kategorifärgerna och bekräftelsemarkeringen. */
+export function CategoryLegend({ showConfirmation = true }: { showConfirmation?: boolean }) {
   return (
     <ul className="flex flex-wrap items-center gap-3 text-xs text-ink-muted" aria-label="Färgförklaring">
       {(["GOLFSHOP", "BOLLPLOCKARE"] as const).map((c) => (
@@ -219,6 +246,12 @@ export function CategoryLegend() {
           {CATEGORY_LABEL[c]}
         </li>
       ))}
+      {showConfirmation ? (
+        <li className="flex items-center gap-1.5">
+          <span className="size-3 rounded border border-l-4 border-warning-200 border-l-warning-700 bg-warning-50" aria-hidden />
+          Ej bekräftat av personen
+        </li>
+      ) : null}
     </ul>
   );
 }

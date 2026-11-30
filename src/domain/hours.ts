@@ -4,7 +4,7 @@ import { minutesBetween } from "./time";
 
 /**
  * Timmar och preliminär ersättning enligt SCHEMAT. Detta är INTE godkänd arbetstid:
- * godkännande (WorkTimeEntry.approvedMinutes) kommer i Etapp 4. Här gäller:
+ * godkännande (WorkTimeEntry.approvedMinutes) hanteras av Admin under Godkänn tid & lön. Här gäller:
  *  - Genomfört = passets sluttid har passerat. Framtida pass är aldrig genomförda.
  *  - Återstående = ej slut än (pågående räknas hit). Inställda och frånvaro-pass räknas inte alls.
  *  - Ett pass hör till månaden där det BÖRJAR (Stockholm-tid).

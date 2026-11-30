@@ -6,6 +6,7 @@ import { getDb } from "@/server/db";
 import { ForbiddenError, UnauthenticatedError } from "@/server/errors";
 import { readSessionToken } from "./session-cookie";
 import { type SessionUser, validateSession } from "./session-store";
+import { TWO_FACTOR_REQUIRED_MESSAGE, isAdminTwoFactorRequired } from "./two-factor-policy";
 
 /**
  * DATA ACCESS LAYER för autentisering. Alla sidor, layouts, Server Actions och Route Handlers
@@ -66,6 +67,10 @@ export async function requireCombinedEmployeeArea(): Promise<SessionUser> {
   return session;
 }
 
+/** Måste den här sessionen först slå på tvåfaktor? (Bara admininloggning, och bara när `REQUIRE_ADMIN_2FA=true`.) */
+export const mustSetUpTwoFactor = (session: SessionUser): boolean =>
+  session.context === "ADMIN" && !session.user.twoFactorEnabled && isAdminTwoFactorRequired();
+
 /**
  * För Server Actions och Route Handlers: kastar i stället för att omdirigera, så att
  * ett API-anrop aldrig kan lyckas utan behörighet. Behörighet följer SESSIONENS roll.
@@ -74,6 +79,7 @@ export async function requirePermission(permission: Permission): Promise<Session
   const session = await getSessionUser();
   if (!session) throw new UnauthenticatedError();
   if (!can(session.user.actingRole, permission)) throw new ForbiddenError();
+  if (mustSetUpTwoFactor(session)) throw new ForbiddenError(TWO_FACTOR_REQUIRED_MESSAGE);
   return session;
 }
 

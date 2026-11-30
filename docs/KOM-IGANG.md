@@ -39,18 +39,18 @@ Första starten tar någon minut. Ctrl+C stoppar allt.
 
 | Del | Vad du kan prova |
 |---|---|
-| **Admin** | Översikt, personal och löner, schema (dra ett namn till en dag, standard 11.00–15.00), passbyten, dagsavslut |
+| **Admin** | Översikt, personal och löner, schema (dra ett namn till en dag, standard 11.00–15.00), passbyten, ledighet (svara på ansökningar, se krockar), dagsavslut, justering av enskild person i en låst månad |
 | **Admin → Bollplockare** | Realtidsöversikt, karta och arbetsområde, range- och GPS-inställningar, planering, arbetstid och rapporter (CSV), korrigeringar |
-| **Golfshop** | Mitt schema, mina timmar, passbyten, dagsavslut med bild och dagens summa |
-| **Bollplockare (mobil)** | Klocka in och ut, automatisk paus utanför området, mina timmar, passbyten |
+| **Golfshop** | Mitt schema, vem jobbar (kollegors schema), ledighet, mina timmar, passbyten, dagsavslut med bild och dagens summa |
+| **Bollplockare (mobil)** | Checka in och ut (positionen kontrolleras vid in- och utcheckning), vem jobbar, ledighet, mina timmar, passbyten |
 
 ### Testa GPS utan att gå ut
 
 GPS-simuleringen finns **bara i förhandsvisningen** och aldrig i ett produktionsbygge.
 
-1. Det fiktiva testområdet skapas **automatiskt** när du skapar ditt konto. Gå till `/dev/gps` och tryck **Skapa testpass idag** (passet gäller bara idag, tryck igen en annan dag).
+1. Det fiktiva testområdet skapas **automatiskt** när du skapar ditt konto (om inget område finns). Gå till `/dev/gps` och tryck **Skapa testpass idag** (passet gäller bara idag, tryck igen en annan dag).
 2. Välj **Anställd → Som bollplockare**. Under klockan finns GPS-simuleringen (inne, utanför, dålig signal, hopp och så vidare).
-3. Titta på resultatet som **Admin**: Bollplockare (realtid och karta), Notiser och Arbetstid och rapporter.
+3. Titta på resultatet som **Admin**: Bollplockare (incheckade nu och pass som kräver granskning), Notiser och Godkänn tid och lön.
 
 Hela teststegen och tekniken står i [BOLLPLOCKARE-GPS.md](BOLLPLOCKARE-GPS.md).
 
@@ -67,6 +67,16 @@ Varje dator har sin **egen** databas. Det ni provar lokalt syns inte hos någon 
 3. **Jobba på en egen branch** från `Golfshop` (`git checkout -b feature/golfshop-…`), gör små commits och kör `git push -u origin feature/golfshop-…`.
 4. **Pull request** mot `Golfshop` (eller `main`) när det är klart. Den andra tittar på den, hämtar den och provar den på sin localhost.
 5. Bollplockare-delen (`src/app/bollplockare/**`, `src/modules/bollplockare/**`) har egen ägare. Ändrar du där, säg till först. Allt står i [COLLABORATION.md](COLLABORATION.md).
+
+## Arbetsområdet (GPS) för Golf Center Danderyd
+
+Är databasen tom får den ett **påhittat testområde** när du skapar ditt konto. Vill du i stället ha den riktiga rangens inritade yta från OpenStreetMap:
+
+```bash
+npm run db:import-area -- --osm-way 81657070 --margin 40 --close-time 20:00 --weekend-close-time 19:00
+```
+
+(kräver att `npm run preview` har körts en gång så att databasen finns och har ett admin-konto, och en internetuppkoppling för den enda förfrågan till OpenStreetMap.) Kontrollera sedan området under Admin → Rangens område. Området är en utgångspunkt, inte mätt på plats. Se [BOLLPLOCKARE-GPS.md](BOLLPLOCKARE-GPS.md).
 
 ## Egen data
 

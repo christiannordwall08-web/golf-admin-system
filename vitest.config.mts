@@ -22,7 +22,7 @@ export default defineConfig({
         test: {
           name: "db",
           environment: "node",
-          include: ["tests/db/**/*.test.ts"],
+          include: ["tests/db/**/*.test.ts", "tests/sim/**/*.test.ts"],
           // Startar en egen engångs-PostgreSQL (aldrig utvecklingsdatabasen) och kör migrationerna.
           globalSetup: ["tests/db/global-setup.ts"],
           fileParallelism: false,

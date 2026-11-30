@@ -66,9 +66,12 @@ export type NotificationRow = {
   createdAt: Date;
 };
 
-export async function listMyNotifications(db: DbClient, userId: string, limit = 50): Promise<NotificationRow[]> {
+/** Händelser som är brus för en admin (varje in- och utklockning). De går att dölja i notislistan. */
+export const ROUTINE_NOTIFICATION_TYPES: NotificationType[] = ["WORK_CLOCKED_IN", "WORK_CLOCKED_OUT"];
+
+export async function listMyNotifications(db: DbClient, userId: string, limit = 50, opts: { hideRoutine?: boolean } = {}): Promise<NotificationRow[]> {
   return db.notification.findMany({
-    where: { userId },
+    where: { userId, ...(opts.hideRoutine ? { type: { notIn: ROUTINE_NOTIFICATION_TYPES } } : {}) },
     orderBy: { createdAt: "desc" },
     take: Math.min(Math.max(limit, 1), 200),
     select: { id: true, type: true, title: true, body: true, linkPath: true, readAt: true, createdAt: true },

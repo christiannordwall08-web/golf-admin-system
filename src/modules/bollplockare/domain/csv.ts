@@ -6,7 +6,8 @@ export function csvCell(value: string | number | boolean | null | undefined): st
   if (value === null || value === undefined) return "";
   let s = typeof value === "number" ? String(value).replace(".", ",") : typeof value === "boolean" ? (value ? "Ja" : "Nej") : value;
   // Skydd mot formelinjektion (namn och anledningar är fri text). Negativa tal skrivs av appen som tal och ska inte prefixas.
-  if (typeof value === "string" && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  // Ett negativt tal skrivet som text ("-0,50", från justeringar) är ett tal och ska inte prefixas: summan i Excel ska stämma.
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(s) && !/^-\d+(,\d+)?$/.test(s)) s = `'${s}`;
   return /[";\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

@@ -28,6 +28,7 @@ export async function EmployeeAreaLayout({ category, children }: { category: Wor
       nav={NAV_BY_ROLE[category]}
       previewCurrent={category === "GOLFSHOP" ? "golfshop" : "bollplockare"}
       areaLinks={areaLinks}
+      bottomNav
     >
       {children}
     </AppShell>

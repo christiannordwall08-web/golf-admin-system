@@ -9,9 +9,16 @@ import type { NavItem } from "./nav-config";
 import { NavLinks } from "./nav-links";
 
 /** Utfällbar meny för mobil/surfplatta (dolds på stora skärmar där sidofältet visas). */
-export function MobileNav({ items, extra }: { items: NavItem[]; extra?: ReactNode }) {
+export function MobileNav({ items, extra, hideButton = false }: { items: NavItem[]; extra?: ReactNode; hideButton?: boolean }) {
   const [open, setOpen] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
+
+  // Knappen "Mer" i den nedre navigeringen öppnar samma meny.
+  useEffect(() => {
+    const onOpen = () => setOpen(true);
+    window.addEventListener("open-mobile-nav", onOpen);
+    return () => window.removeEventListener("open-mobile-nav", onOpen);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -23,9 +30,11 @@ export function MobileNav({ items, extra }: { items: NavItem[]; extra?: ReactNod
 
   return (
     <div className="lg:hidden">
-      <Button variant="ghost" size="sm" aria-label="Öppna meny" aria-expanded={open} onClick={() => setOpen(true)}>
-        <Menu className="size-5" aria-hidden />
-      </Button>
+      {hideButton ? null : (
+        <Button variant="ghost" size="sm" aria-label="Öppna meny" aria-expanded={open} onClick={() => setOpen(true)}>
+          <Menu className="size-5" aria-hidden />
+        </Button>
+      )}
       {/* Portal till <body>: ett föräldraelement med backdrop-filter/transform skulle annars
           göra `fixed` relativt sig självt i stället för skärmen. */}
       {open

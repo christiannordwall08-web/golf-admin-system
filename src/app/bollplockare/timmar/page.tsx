@@ -9,7 +9,7 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Table, TableWrap, Td, Th } from "@/components/ui/table";
 import { parseMonthParam } from "@/domain/calendar";
 import { formatDuration } from "@/domain/money";
-import { addDaysToDateString, formatMonthYear } from "@/domain/time";
+import { addDaysToDateString, formatDateLong, formatMonthYear, localToInstant } from "@/domain/time";
 import { listMyWorkEntries, summarizeByEmployee } from "@/modules/bollplockare/server/reports";
 import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
@@ -29,26 +29,24 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
     <div className="mx-auto w-full max-w-3xl">
       <PageHeader title="Mina timmar" description={formatMonthYear(ym.year, ym.month)} actions={<MonthNav basePath="/bollplockare/timmar" ym={ym} now={now} />} />
       <section aria-label="Sammanfattning" className="mb-6 grid gap-3 sm:grid-cols-3">
-        <StatCard label="Arbetat (registrerat)" value={formatDuration(sum?.registeredMinutes ?? 0)} icon={Clock} hint={`${sum?.sessions ?? 0} pass`} />
-        <StatCard label="Godkänt av admin" value={formatDuration(sum?.approvedMinutes ?? 0)} />
-        <StatCard label="Väntar på granskning" value={formatDuration(sum?.pendingMinutes ?? 0)} />
+        <StatCard label="Du har jobbat" value={formatDuration(sum?.registeredMinutes ?? 0)} icon={Clock} hint={`${sum?.sessions ?? 0} pass`} />
+        <StatCard label="Godkänt av admin" value={formatDuration(sum?.approvedMinutes ?? 0)} hint="Det här får du betalt för" />
+        <StatCard label="Väntar på admin" value={formatDuration(sum?.pendingMinutes ?? 0)} hint="Admin har inte kollat än" />
       </section>
       {rows.length === 0 ? (
         <Card><EmptyState icon={Clock} title="Inga arbetspass den här månaden" /></Card>
       ) : (
         <TableWrap>
           <Table>
-            <thead><tr><Th>Datum</Th><Th>In</Th><Th>Ut</Th><Th align="right">Paus</Th><Th align="right">Registrerad tid</Th><Th>Status</Th></tr></thead>
+            <thead><tr><Th>Dag</Th><Th>Tid</Th><Th align="right">Jobbat</Th><Th>Läge</Th></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.entryId}>
-                  <Td className="font-medium">{r.workDate}</Td>
-                  <Td className="tabular-nums">{r.startedAt ? hhmm(r.startedAt.toISOString()) : "–"}</Td>
-                  <Td className="tabular-nums">{r.endedAt ? hhmm(r.endedAt.toISOString()) : "Pågår"}</Td>
-                  <Td align="right">{r.pausedMinutes ? `${r.pausedMinutes} min` : "–"}</Td>
+                  <Td className="font-medium first-letter:uppercase">{formatDateLong(localToInstant(r.workDate, "12:00"))}</Td>
+                  <Td className="tabular-nums">{r.startedAt ? hhmm(r.startedAt.toISOString()) : "–"}–{r.endedAt ? hhmm(r.endedAt.toISOString()) : "pågår"}</Td>
                   <Td align="right" className="font-medium">{formatDuration(r.registeredMinutes)}</Td>
                   <Td>
-                    {r.open ? <Badge tone="info">Pågår</Badge> : r.approvedMinutes !== null ? <Badge tone="success">{r.corrected ? "Korrigerad och godkänd" : "Godkänd"}</Badge> : <Badge tone="warning">Väntar på granskning</Badge>}
+                    {r.open ? <Badge tone="info">Pågår</Badge> : r.approvedMinutes !== null ? <Badge tone="success">Godkänt</Badge> : <Badge tone="warning">Väntar på admin</Badge>}
                   </Td>
                 </tr>
               ))}
@@ -56,7 +54,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
           </Table>
         </TableWrap>
       )}
-      <p className="mt-4 text-xs text-ink-muted">Registrerad tid är preliminär tills admin har granskat och godkänt den. Du ser bara dina egna timmar.</p>
+      <p className="mt-4 text-xs text-ink-muted">&quot;Du har jobbat&quot; är tiden du checkat in. &quot;Godkänt&quot; betyder att admin har kollat den och att den räknas till din lön. Du ser bara dina egna timmar.</p>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { type HourShift, type HoursSummary, estimateCompensation, shiftMinutes, shiftPhase, summarizeShifts, type ShiftPhase } from "@/domain/hours";
 import { can, type WorkCategory } from "@/domain/roles";
-import { dbDateToString, monthBounds } from "@/domain/time";
+import { dateStringToDbDate, dbDateToString, monthBounds } from "@/domain/time";
 import type { DbClient } from "@/server/db-client";
 import { ForbiddenError } from "@/server/errors";
 import { type Actor, assertCan, toHourShift, toRatePeriods } from "./mappers";
@@ -24,8 +24,12 @@ export type MyMonth = {
   summary: HoursSummary;
   shifts: MyShift[];
   next: MyShift | null;
-  /** Publicerade framtida pass som väntar på mitt godkännande. */
+  /** Publicerade framtida pass som väntar på att jag bekräftar dem (alla månader). */
   pendingApprovals: number;
+  /** Samma pass som en lista (högst 60), oavsett månad. */
+  pendingShifts: MyShift[];
+  /** Admins godkända tid i den visade månaden (bara mina egna registreringar). */
+  approvedMinutes: number;
   /** Bara om Admin slagit på visning av ersättning för den anställde, annars null. */
   estimatedCompensationOre: number | null;
 };
@@ -52,7 +56,8 @@ export async function getMyMonth(
 
   const published = { publicationStatus: "PUBLISHED" as const };
   const select = { id: true, startsAt: true, endsAt: true, localDate: true, workStatus: true, approvalStatus: true, notes: true, openEnded: true };
-  const [rows, upcoming, pendingApprovals] = await Promise.all([
+  const pendingWhere = { assignedEmployeeId: employee.id, approvalStatus: "PENDING" as const, startsAt: { gt: now }, workStatus: { notIn: ["CANCELLED", "ABSENT"] as ("CANCELLED" | "ABSENT")[] }, ...published };
+  const [rows, upcoming, pendingRows, approvedAgg] = await Promise.all([
     db.shift.findMany({
       where: { assignedEmployeeId: employee.id, startsAt: { gte: start, lt: end }, ...published },
       select,
@@ -64,8 +69,11 @@ export async function getMyMonth(
       orderBy: { startsAt: "asc" },
       take: 1,
     }),
-    db.shift.count({
-      where: { assignedEmployeeId: employee.id, approvalStatus: "PENDING", endsAt: { gt: now }, workStatus: { notIn: ["CANCELLED", "ABSENT"] }, ...published },
+    db.shift.findMany({ where: pendingWhere, select, orderBy: { startsAt: "asc" }, take: 60 }),
+    // workDate är en DATUM-kolumn: jämför med datum, inte med månadsgränsens tidpunkter.
+    db.workTimeEntry.aggregate({
+      where: { employeeId: employee.id, status: { in: ["APPROVED", "CORRECTED"] }, workDate: { gte: dateStringToDbDate(`${input.year}-${String(input.month).padStart(2, "0")}-01`), lt: dateStringToDbDate(`${input.month === 12 ? input.year + 1 : input.year}-${String(input.month === 12 ? 1 : input.month + 1).padStart(2, "0")}-01`) } },
+      _sum: { approvedMinutes: true },
     }),
   ]);
 
@@ -97,7 +105,9 @@ export async function getMyMonth(
     summary: summarizeShifts(hourShifts, now),
     shifts: rows.map(toMy),
     next: upcoming[0] ? toMy(upcoming[0]) : null,
-    pendingApprovals,
+    pendingApprovals: pendingRows.length,
+    pendingShifts: pendingRows.map(toMy),
+    approvedMinutes: approvedAgg._sum.approvedMinutes ?? 0,
     estimatedCompensationOre: earnings,
   };
 }

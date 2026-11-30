@@ -13,8 +13,9 @@ export const buttonVariants = cva(
         danger: "bg-danger-600 text-white shadow-card hover:bg-danger-700",
       },
       size: {
-        sm: "h-8 px-3",
-        md: "h-10 px-4",
+        // På telefon/surfplatta (max-lg) minst 44 px höga: tryckytor ska vara lätta att träffa, även utomhus.
+        sm: "h-8 px-3 max-lg:min-h-11 max-lg:px-4",
+        md: "h-10 px-4 max-lg:min-h-11",
         lg: "h-12 px-5 text-base",
       },
     },

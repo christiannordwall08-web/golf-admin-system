@@ -1,4 +1,4 @@
-import { can } from "@/domain/roles";
+import { type WorkCategory, can } from "@/domain/roles";
 import { writeAudit } from "@/server/audit";
 import type { PrismaClient } from "@/server/db-client";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
@@ -25,4 +25,28 @@ export async function approveMyShift(db: PrismaClient, actor: Actor, shiftId: st
     await tx.shiftApproval.create({ data: { shiftId: shift.id, employeeId: shift.assignedEmployee.id, shiftVersion: shift.version, decision: "APPROVED" } });
     await writeAudit(tx, { actorId: actor.id, action: "SHIFT_APPROVED_BY_EMPLOYEE", entityType: "Shift", entityId: shift.id, after: { version: shift.version } });
   });
+}
+
+/**
+ * Bekräftar alla mina publicerade kommande pass som väntar på bekräftelse (alla månader). Pass som inte går att bekräfta just nu
+ * (ändrade eller inställda under tiden) hoppas över. Returnerar antalet bekräftade.
+ */
+export async function approveAllMyShifts(db: PrismaClient, actor: Actor, category: WorkCategory, now = new Date()): Promise<number> {
+  if (!can(actor.role, "shift:respond:own")) throw new ForbiddenError();
+  const shifts = await db.shift.findMany({
+    where: { category, assignedEmployee: { userId: actor.id }, publicationStatus: "PUBLISHED", approvalStatus: "PENDING", endsAt: { gt: now }, workStatus: { notIn: ["CANCELLED", "ABSENT"] } },
+    select: { id: true },
+    orderBy: { startsAt: "asc" },
+    take: 100,
+  });
+  let approved = 0;
+  for (const s of shifts) {
+    try {
+      await approveMyShift(db, actor, s.id, now);
+      approved++;
+    } catch (e) {
+      if (!(e instanceof ConflictError || e instanceof ValidationError || e instanceof NotFoundError)) throw e;
+    }
+  }
+  return approved;
 }

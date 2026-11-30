@@ -27,10 +27,17 @@ som delas (databasschema, `src/domain`, `src/server`, `src/components/ui`).
 12. **Ingen riktig personal- eller schemadata i git** (repot är publikt). Egen data ligger i `.local/` (ignoreras) och importeras med `npm run db:import`.
 13. **Förhandsvisningsläget** (`DEV_PREVIEW`, `src/server/dev-preview.ts`, `/dev/**`) får aldrig utökas så att det kan nå riktiga användare eller köras utanför lokal utveckling.
     Lägg aldrig `DEV_PREVIEW` i `.env`. Rör inte spärrarna utan att uppdatera `tests/unit/dev-preview.test.ts`.
-14. **GPS och bollplockare** (se docs/BOLLPLOCKARE-GPS.md): serverns klocka är enda tidskällan; en enskild eller osäker mätning pausar aldrig tid;
-    positioner sparas bara under ett pågående pass (bara senaste, rensas vid utcheckning); GPS-simuleringen (`/dev/gps`, `GpsSimulator`, `getSimulationPoints`) får
-    aldrig nå drift (samma spärrar som förhandsvisningen); en GPS-paus är aldrig ett automatiskt löneavdrag.
-15. Påstå inte att något fungerar förrän det är testat. Kör `npm run typecheck && npm run lint && npm test` innan du säger "klart".
+14. **GPS och bollplockare** (se docs/BOLLPLOCKARE-GPS.md): positionen läses bara EN gång vid incheckning och EN gång vid utcheckning (ingen löpande spårning, inga pauser, inga koordinater sparas);
+    serverns klocka är enda tidskällan; en osäker mätning är aldrig "utanför"; utcheckning utanför området kräver angiven sluttid och förklaring och märks för granskning;
+    ett glömt pass stängs vid längsta pass (aldrig senare); GPS-simuleringen (`/dev/gps`, `GpsSimulator`, `getSimulationPoints`) får
+    aldrig nå drift (samma spärrar som förhandsvisningen); en positionsavvikelse är aldrig ett automatiskt löneavdrag eller en automatisk utbetalning.
+15. **Löneunderlag:** bara godkänd tid (`approvedMinutes`) ger ersättning. Golfshops tid är schemat (`WorkTimeEntry` med källa `SCHEDULE`, bara anställda med timlön). En låst månad
+    (`MonthlyPayrollReport`, `payroll.ts`) kan inte godkännas eller korrigeras; öppna den igen med anledning. Rörelser i personal, löner och behörighet går via `employee-admin.ts`/`accounts.ts`
+    (revisionslogg utan personuppgifter, inloggningar avslutas när behörighet eller e-post ändras, minst en administratör måste alltid finnas).
+16. **Rangens koordinater och riktiga tider hör hemma i databasen** (Admin ritar eller klistrar in området), aldrig i koden. `npm run db:import-area` är bara för lokal utveckling.
+17. **Tvåfaktor** (`src/server/auth/totp.ts`, `services/two-factor.ts`): hemligheter lagras bara krypterade och visas aldrig igen, aldrig i loggar; sessionen skapas först efter andra steget;
+    saknas `APP_SECRET` i drift vägras inloggning för konton med tvåfaktor (hoppa aldrig över den). Ändra inte kryptering eller utmaning utan att uppdatera `tests/unit/totp.test.ts` och `tests/db/two-factor.test.ts`.
+18. Påstå inte att något fungerar förrän det är testat. Kör `npm run typecheck && npm run lint && npm test` innan du säger "klart".
 
 ## Next.js 16 är inte den Next.js du känner till
 

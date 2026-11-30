@@ -1,11 +1,13 @@
 import { MAX_SHIFT_MINUTES } from "@/domain/shifts";
+import { isWeekendOrHoliday } from "@/domain/swedish-holidays";
 import { addDaysToDateString, localToInstant } from "@/domain/time";
 
 /**
  * Rangens dag: stängningstid, tidigaste incheckning och arbetsdygnets slut.
  * Alla tider beräknas i Stockholm-tid (sommar-/vintertid hanteras av localToInstant) och aldrig av klientens klocka.
  */
-export type RangeSettingsLike = { defaultCloseTime: string; checkInMarginMinutes: number };
+/** `weekendCloseTime`: stängningstid lördag, söndag och allmän helgdag. Utan värde gäller `defaultCloseTime` alla dagar. */
+export type RangeSettingsLike = { defaultCloseTime: string; checkInMarginMinutes: number; weekendCloseTime?: string | null };
 export type DayOverrideLike = { closeTime: string | null; isClosed: boolean } | null | undefined;
 
 /** Arbetsdygnet för en schemadag slutar 06.00 nästa morgon. Ett pass som passerar midnatt hör till startdagen. */
@@ -19,7 +21,7 @@ export type RangeDay = {
   closeAt: Date | null;
   /** Tidigaste tillåtna incheckning = stängning − marginalen. */
   earliestCheckIn: Date | null;
-  /** Slutet på arbetsdygnet. Efter detta kan man inte längre klocka in för dagen (utcheckning går alltid). */
+  /** Slutet på arbetsdygnet. Efter detta kan man inte längre checka in för dagen (utcheckning går alltid). */
   windowEnd: Date;
   isOverride: boolean;
 };
@@ -29,7 +31,7 @@ export function rangeDay(date: string, settings: RangeSettingsLike, override?: D
   if (override?.isClosed) {
     return { date, closed: true, closeTime: null, closeAt: null, earliestCheckIn: null, windowEnd: dayEnd, isOverride: true };
   }
-  const closeTime = override?.closeTime ?? settings.defaultCloseTime;
+  const closeTime = override?.closeTime ?? (settings.weekendCloseTime && isWeekendOrHoliday(date) ? settings.weekendCloseTime : settings.defaultCloseTime);
   const closeAt = localToInstant(date, closeTime);
   const earliestCheckIn = new Date(closeAt.getTime() - settings.checkInMarginMinutes * 60_000);
   // Fönstret får aldrig bli längre än längsta tillåtna pass (databasen och schemakontrollerna kräver det).
@@ -79,5 +81,5 @@ export const CLOCK_IN_MESSAGE: Record<Exclude<ClockInAvailability["status"], "AV
   NOT_PUBLISHED: "Passet är inte publicerat än.",
   ALREADY_ACTIVE: "Du är redan incheckad.",
   ALREADY_DONE: "Du har redan arbetat klart den här dagen.",
-  NO_SHIFT: "Du har inget arbetspass att klocka in på just nu.",
+  NO_SHIFT: "Du har inget arbetspass att checka in på just nu.",
 };

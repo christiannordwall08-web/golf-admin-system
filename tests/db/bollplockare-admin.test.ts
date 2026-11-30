@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { localToInstant } from "@/domain/time";
 import { type Pt, interiorPoint, offsetPoint } from "@/modules/bollplockare/domain/geo";
-import { clockIn, clockOut, getMyClockState, reportPosition } from "@/modules/bollplockare/server/clock";
+import { clockIn, clockOut, getMyClockState } from "@/modules/bollplockare/server/clock";
 import { getBollplockareLive } from "@/modules/bollplockare/server/live";
 import {
   approveWorkEntry,
@@ -55,12 +55,16 @@ async function world() {
   return { adminUser, admin, erik, olle, lisa, eAct, oAct, shiftId: r.shiftId };
 }
 
+/**
+ * Ett avslutat pass 19.45–21.32. Passet har en äldre geografisk paus 20.30–20.35 (från tiden före ändringen, då GPS-kontrollen var löpande),
+ * som skapas direkt i databasen: admin kan fortfarande granska och ogiltigförklara dem, och tiden räknas rätt med dem.
+ */
 async function finishedShift(w: Awaited<ReturnType<typeof world>>, out = "21:32") {
   await clockIn(db, w.eAct, { sample: pos(inside), now: at(D, "19:45") });
-  for (const [t, s, p] of [["20:30", 0, east(60)], ["20:30", 15, east(60)], ["20:30", 30, east(60)], ["20:35", 0, inside], ["20:35", 15, inside]] as const) {
-    await reportPosition(db, w.eAct, { sample: pos(p), now: at(D, t, s) });
-  }
-  const r = await clockOut(db, w.eAct, { now: at(D, out) });
+  const session = await db.bollplockareSession.findFirstOrThrow();
+  await db.gpsPause.create({ data: { sessionId: session.id, startedAt: at(D, "20:30"), endedAt: at(D, "20:35"), endedBy: "RETURNED", distanceM: 20, lat: east(60)[0], lng: east(60)[1], accuracyM: 8 } });
+  await db.bollplockareSession.update({ where: { id: session.id }, data: { needsReview: true, reviewReasons: ["Geografisk paus"] } });
+  const r = await clockOut(db, w.eAct, { sample: pos(inside), now: at(D, out) });
   if (!r.ok) throw new Error("clockout");
   return r.entryId;
 }
@@ -84,7 +88,7 @@ describe("påminnelser och kontroller (sweeps)", () => {
     expect((await runBollplockareSweeps(db, at(D, "20:35"))).noShows).toBe(1);
     expect((await runBollplockareSweeps(db, at(D, "21:00"))).noShows).toBe(0);
     const n = (await listMyNotifications(db, w.adminUser.id)).find((x) => x.type === "NO_SHOW");
-    expect(n?.title).toBe("Erik Andersson har inte klockat in");
+    expect(n?.title).toBe("Erik Andersson har inte checkat in");
 
     await resetDb(db);
     const w2 = await world();
@@ -92,31 +96,32 @@ describe("påminnelser och kontroller (sweeps)", () => {
     expect((await runBollplockareSweeps(db, at(D, "20:35"))).noShows).toBe(0);
   });
 
-  it("glömd utcheckning: påminnelse till bollplockaren och admin, men passet och tiden ändras ALDRIG", async () => {
+  it("glömd utcheckning: påminnelse efter 2 timmar till bollplockaren och admin (en gång), passet ändras inte av påminnelsen", async () => {
     const w = await world();
     await clockIn(db, w.eAct, { sample: pos(inside), now: at(D, "19:45") });
-    expect((await runBollplockareSweeps(db, at(D, "22:00"))).clockOutReminders).toBe(0); // 2 h 15 min < 4 h
-    const r = await runBollplockareSweeps(db, at(D, "23:50"));
+    expect((await runBollplockareSweeps(db, at(D, "21:30"))).clockOutReminders).toBe(0); // 105 min < 120
+    const r = await runBollplockareSweeps(db, at(D, "21:50"));
     expect(r.clockOutReminders).toBe(1);
-    expect((await runBollplockareSweeps(db, at(D, "23:55"))).clockOutReminders).toBe(0);
-    expect((await listMyNotifications(db, w.erik.user!.id)).filter((n) => n.type === "CLOCK_OUT_REMINDER")).toHaveLength(1);
+    expect((await runBollplockareSweeps(db, at(D, "21:55"))).clockOutReminders).toBe(0);
+    const forgot = (await listMyNotifications(db, w.erik.user!.id)).filter((n) => n.type === "CLOCK_OUT_REMINDER");
+    expect(forgot).toHaveLength(1);
+    expect(forgot[0].title).toBe("Du är fortfarande incheckad");
     expect((await listMyNotifications(db, w.adminUser.id)).filter((n) => n.type === "CLOCK_OUT_REMINDER")).toHaveLength(1);
     const entry = await db.workTimeEntry.findFirstOrThrow();
-    expect([entry.registeredEndsAt, entry.registeredMinutes, entry.status]).toEqual([null, 0, "PRELIMINARY"]); // inget avslutat
-    // utcheckning efteråt: tiden blir den verkliga och passet flaggas för granskning
-    const out = await clockOut(db, w.eAct, { now: at("2026-11-11", "00:30") });
-    expect(out).toMatchObject({ ok: true, registeredMinutes: 4 * 60 + 45 });
+    expect([entry.registeredEndsAt, entry.registeredMinutes, entry.status]).toEqual([null, 0, "PRELIMINARY"]); // inget avslutat av påminnelsen
+    const out = await clockOut(db, w.eAct, { sample: pos(inside), now: at(D, "22:00") });
+    expect(out).toMatchObject({ ok: true, registeredMinutes: 135 });
     expect((await db.bollplockareSession.findFirstOrThrow()).reviewReasons).toContain("Påmind om utcheckning");
   });
 
-  it("GPS som inte kunnat verifieras på länge: admin uppmärksammas (ingen avvikelse, ingen paus), högst en gång i timmen", async () => {
+  it("glömmer man helt stänger servern passet vid längsta pass (inte längre) och märker det för granskning", async () => {
     const w = await world();
     await clockIn(db, w.eAct, { sample: pos(inside), now: at(D, "19:45") });
-    expect((await runBollplockareSweeps(db, at(D, "19:50"))).gpsAlerts).toBe(0);
-    expect((await runBollplockareSweeps(db, at(D, "20:00"))).gpsAlerts).toBe(1);
-    expect((await runBollplockareSweeps(db, at(D, "20:20"))).gpsAlerts).toBe(0);
-    expect(await db.gpsPause.count()).toBe(0);
-    expect((await listMyNotifications(db, w.adminUser.id)).filter((n) => n.type === "GPS_UNVERIFIED")).toHaveLength(1);
+    const r = await runBollplockareSweeps(db, at(D, "23:50"));
+    expect(r.autoClosed).toBe(1);
+    const entry = await db.workTimeEntry.findFirstOrThrow({ include: { bollplockareSession: true } });
+    expect([entry.registeredEndsAt, entry.registeredMinutes, entry.status]).toEqual([at(D, "22:45"), 180, "PRELIMINARY"]);
+    expect(entry.bollplockareSession?.needsReview).toBe(true);
   });
 
   it("koordinater i gamla pauser rensas efter lagringstiden, avstånd och tider finns kvar", async () => {
@@ -223,7 +228,7 @@ describe("historik, filter, månadsrapport och löneunderlag", () => {
     const id1 = await finishedShift(w);
     await createShift(db, w.admin, { employeeId: w.olle.employee.id, date: "2026-11-11", from: "11:00", to: "15:00", publish: true, now: SETUP });
     await clockIn(db, w.oAct, { sample: pos(inside), now: at("2026-11-11", "19:50") });
-    await clockOut(db, w.oAct, { now: at("2026-11-11", "21:20") });
+    await clockOut(db, w.oAct, { sample: pos(inside), now: at("2026-11-11", "21:20") });
     const id2 = (await db.workTimeEntry.findFirstOrThrow({ where: { employeeId: w.olle.employee.id } })).id;
     return { w, id1, id2 };
   }
@@ -283,8 +288,8 @@ describe("historik, filter, månadsrapport och löneunderlag", () => {
   });
 });
 
-describe("adminens realtidsöversikt", () => {
-  it("visar vem som ska arbeta, inte klockat in, arbetar, är pausad, har GPS-problem och är klar. Gammal position märks som gammal", async () => {
+describe("adminens översikt", () => {
+  it("visar vem som ska arbeta, inte checkat in, är incheckad, har kanske glömt och är klar. Inga positioner finns att visa", async () => {
     const w = await world();
     await createShift(db, w.admin, { employeeId: w.olle.employee.id, date: D, from: "11:00", to: "15:00", publish: true, now: SETUP });
     const states = async (t: Date) => Object.fromEntries((await getBollplockareLive(db, w.admin, t)).people.map((p) => [p.name, p.state]));
@@ -294,25 +299,24 @@ describe("adminens realtidsöversikt", () => {
 
     await clockIn(db, w.eAct, { sample: pos(inside), now: at(D, "19:45") });
     await clockIn(db, w.oAct, { sample: pos(inside), now: at(D, "19:46") });
-    for (const s of [0, 15, 30]) await reportPosition(db, w.oAct, { sample: pos(east(90)), now: at(D, "20:00", s) });
-    await reportPosition(db, w.eAct, { sample: pos(inside), now: at(D, "20:00", 40) });
     const live = await getBollplockareLive(db, w.admin, at(D, "20:00", 50));
-    expect(await states(at(D, "20:00", 50))).toEqual({ "Erik Andersson": "ACTIVE", "Olle Berg": "PAUSED" });
+    expect(await states(at(D, "20:00", 50))).toEqual({ "Erik Andersson": "ACTIVE", "Olle Berg": "ACTIVE" });
     const erik = live.people.find((p) => p.name === "Erik Andersson")!;
-    expect(erik).toMatchObject({ gps: "INSIDE", workedSeconds: 15 * 60 + 50 });
-    expect(erik.position).toMatchObject({ stale: false });
-    expect(live.deviations).toHaveLength(1);
-    expect(live.deviations[0]).toMatchObject({ name: "Olle Berg", endedAt: null });
+    expect(erik).toMatchObject({ workedSeconds: 15 * 60 + 50, overdue: false });
+    expect(JSON.stringify(live)).not.toMatch(/"lat"|"lng"|position/); // ingen realtidsposition i översikten
 
-    // 10 minuter utan uppdatering: positionen är gammal och får inte visas som aktuell
-    const later = (await getBollplockareLive(db, w.admin, at(D, "20:10"))).people.find((p) => p.name === "Erik Andersson")!;
-    expect(later.gps).toBe("STALE");
-    expect(later.position?.stale).toBe(true);
+    // efter påminnelsetiden (2 h) märks de som kanske glömt att checka ut
+    const late = (await getBollplockareLive(db, w.admin, at(D, "21:50"))).people.find((p) => p.name === "Erik Andersson")!;
+    expect(late.overdue).toBe(true);
+    expect(late.autoCloseAt).toEqual(at(D, "22:45"));
 
-    // efter utcheckning finns ingen position kvar att visa
-    await clockOut(db, w.eAct, { now: at(D, "21:00") });
-    const done = (await getBollplockareLive(db, w.admin, at(D, "21:01"))).people.find((p) => p.name === "Erik Andersson")!;
-    expect(done).toMatchObject({ state: "COMPLETED", position: null, gps: "NONE", registeredMinutes: 75 });
+    // utcheckat utanför området: klart men kräver granskning, med anledningen synlig
+    await clockOut(db, w.eAct, { sample: pos(east(150)), now: at(D, "22:00"), away: { endedAtTime: "21.30", note: "Åkte hem" } });
+    await clockOut(db, w.oAct, { sample: pos(inside), now: at(D, "21:00") });
+    const done = (await getBollplockareLive(db, w.admin, at(D, "22:01"))).people;
+    expect(done.find((p) => p.name === "Olle Berg")).toMatchObject({ state: "COMPLETED", registeredMinutes: 74, needsReview: false });
+    expect(done.find((p) => p.name === "Erik Andersson")).toMatchObject({ registeredMinutes: 105, needsReview: true });
+    expect(done.find((p) => p.name === "Erik Andersson")!.reviewReasons.some((r) => r.includes("Förklaring: Åkte hem"))).toBe(true);
   });
 });
 

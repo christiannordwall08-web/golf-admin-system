@@ -1,0 +1,45 @@
+import type { Metadata } from "next";
+import { ChangePasswordForm } from "@/components/account/change-password-form";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-header";
+import { Notice } from "@/components/ui/notice";
+import { mustSetUpTwoFactor, requireAdminArea } from "@/server/auth/current-user";
+import { getDb } from "@/server/db";
+import { formatDateShort } from "@/domain/time";
+import { getPendingSetup, getTwoFactorStatus } from "@/server/services/two-factor";
+import { TwoFactorPanel } from "./two-factor-panel";
+
+export const metadata: Metadata = { title: "Mitt konto" };
+
+export default async function Page() {
+  const session = await requireAdminArea();
+  const status = await getTwoFactorStatus(getDb(), session.user.id);
+  // Pågående uppsättning kan bara visas om servern har sin hemliga nyckel; annars visas bara knappen (och ett begripligt fel vid klick).
+  const pending = await getPendingSetup(getDb(), session.user.id).catch(() => null);
+  return (
+    <>
+      <PageHeader title="Mitt konto" description={`Inloggad som ${session.user.displayName} (${session.user.email}).`} />
+      {mustSetUpTwoFactor(session) ? (
+        <Notice tone="warning" title="Slå på tvåfaktor först" className="mb-6">
+          Av säkerhetsskäl måste alla administratörer ha tvåfaktor. Slå på den längre ner på sidan, så kan du fortsätta.
+        </Notice>
+      ) : null}
+      <Card>
+        <CardHeader><CardTitle>Byt lösenord</CardTitle><CardDescription>Du loggas inte ut här, men alla dina andra inloggningar avslutas.</CardDescription></CardHeader>
+        <CardContent><ChangePasswordForm /></CardContent>
+      </Card>
+      <Card className="mt-6">
+        <CardHeader><CardTitle>Tvåfaktorsinloggning</CardTitle><CardDescription>Extra skydd för administratörer: en kod från telefonen utöver lösenordet.</CardDescription></CardHeader>
+        <CardContent>
+          <TwoFactorPanel
+            enabled={status.enabled}
+            enabledAt={status.enabledAt ? formatDateShort(status.enabledAt) : null}
+            recoveryCodesLeft={status.recoveryCodesLeft}
+            pending={pending ? { secretGrouped: pending.secretGrouped, uri: pending.uri } : null}
+            accountEmail={session.user.email}
+          />
+        </CardContent>
+      </Card>
+    </>
+  );
+}

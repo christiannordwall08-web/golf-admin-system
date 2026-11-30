@@ -99,7 +99,7 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
         )}
       </div>
 
-      <p className="mt-6 text-xs text-ink-muted">Dagens summa är den senast inskickade för dagen. Bilderna ligger i skyddad lagring (mappen .storage/dagsavslut/år/månad/dag) och visas bara för administratörer. Månad: {monthParam(ym)}.</p>
+      <p className="mt-6 text-xs text-ink-muted">Dagens summa är den senast inskickade för dagen. Bilderna ligger i skyddad lagring och visas bara för administratörer. Månad: {monthParam(ym)}.</p>
     </>
   );
 }

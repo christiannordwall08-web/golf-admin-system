@@ -1,0 +1,118 @@
+# Drift: så får du systemet ut på riktigt
+
+Den här guiden beskriver vad som behövs för att köra Golf Admin System för riktig personal. Allt här är **skrivet utifrån koden** och provat där det står. Det som kräver ett val av dig (hosting, budget) är markerat **Beslut**.
+
+## 1. Vad som krävs
+
+| Del | Krav |
+|---|---|
+| Server | Något som kör Node.js 22 eller Docker. Appen är en vanlig Next.js-server (`npm run build`, `npm start`). |
+| Databas | PostgreSQL 15 eller nyare (provad mot 17). Hanterad databas rekommenderas (automatiska backuper). |
+| **HTTPS** | **Obligatoriskt.** Webbläsaren ger bara GPS-position till sidor över https (undantaget localhost). Utan https fungerar inte bollplockarnas klocka. |
+| Fillagring | En mapp som överlever omstarter (`STORAGE_DIR`) för dagsavslutsbilder. På en hanterad plattform: en monterad disk/volym. |
+| Schemalagt anrop | En cron-tjänst som anropar appen (se punkt 5). |
+
+**Beslut: hosting och budget.** Det finns ingen vald leverantör. Två vägar som båda fungerar:
+- **Egen liten server (VPS) med Docker:** använd `docker-compose.yml` i repot. Billigt och enkelt, men du sköter backup och uppdateringar själv.
+- **Hanterad plattform** (en app-tjänst + en hanterad PostgreSQL): minst underhåll, högre kostnad. Kräver en persistent disk för filerna.
+
+Välj region i EU/Sverige (personuppgifter, se docs/BOLLPLOCKARE-GPS.md avsnitt om integritet).
+
+## 2. Miljövariabler
+
+| Variabel | Värde |
+|---|---|
+| `DATABASE_URL` | `postgresql://användare:lösenord@värd:5432/golf_admin` |
+| `APP_URL` | Appens publika adress, t.ex. `https://golf.example.se` |
+| `SWEEP_SECRET` | Minst 24 slumpade tecken. Utan värde är den schemalagda vägen avstängd (404). |
+| `APP_SECRET` | Minst 32 slumpade tecken (`openssl rand -base64 48`). Krypterar tvåfaktorshemligheter och signerar inloggningssteget. **Krävs för tvåfaktor. Byt den aldrig efter att någon slagit på tvåfaktor** (då måste alla nollställas). Spara den på ett säkert ställe, med backupen. |
+| `TRUST_PROXY` | `true` när appen står bakom en omvänd proxy som sätter `X-Forwarded-For` (Caddy gör det). Slår på begränsning av felaktiga inloggningar per anslutning (20 per 15 minuter). Utan proxy: lämna av. |
+| `REQUIRE_ADMIN_2FA` | `true` kräver tvåfaktor av alla administratörer: den som saknar den når bara Mitt konto tills den är påslagen. Rekommenderas när alla administratörer har satt upp den. |
+| `STORAGE_DIR` | Mapp för uppladdade bilder (standard `.storage`; i Docker `/data/storage`). |
+| `SEED_ADMIN_*` | Bara första gången, se punkt 3. Ta bort efteråt. |
+
+Sätt **aldrig** `DEV_PREVIEW`. Förhandsvisningen och `/dev/**` är avstängda i drift (ger 404) och ska vara det.
+
+## 3. Första start
+
+```bash
+npm ci
+npm run build
+npx prisma migrate deploy          # skapar alla tabeller och integritetsregler
+SEED_ADMIN_EMAIL=… SEED_ADMIN_PASSWORD=… SEED_ADMIN_FIRST_NAME=… SEED_ADMIN_LAST_NAME=… npm run db:seed
+npm start                           # lyssnar på PORT (standard 3000)
+```
+
+Med Docker: `docker compose --env-file .env.drift up -d --build` gör migreringen automatiskt vid start. Kör sedan `db:seed` en gång, eller skapa första administratören på valfritt sätt.
+
+Därefter loggar du in som administratör och gör allt i gränssnittet:
+1. **Personal → Ny anställd:** skapa de andra administratörerna (kryssa Administratör) och all personal. Varje person får en personlig kod som visas en gång. De byter lösenord under *Mitt konto*.
+2. **Rangens område:** rita eller **klistra in koordinater** för rangen (se punkt 6).
+3. **Rangens tider:** stängningstider (vardag och helg), marginaler, lagringstid för positioner.
+
+## 4. Uppdatera systemet
+
+1. Ta backup (punkt 7).
+2. Hämta ny kod, `npm ci`, `npm run build`, `npx prisma migrate deploy`, starta om.
+3. Kontrollera `GET /api/health` (ska svara `{"status":"ok"}`).
+
+Migrationer ändras aldrig i efterhand och raderar aldrig data (se docs/COLLABORATION.md).
+
+## 5. Schemalagda kontroller (cron)
+
+Påminnelser, uteblivna incheckningar, **automatisk stängning av glömda pass**, rensning av gamla positioner och **Golfshops tid från schemat** körs av ett anrop som du schemalägger, till exempel varje kvart:
+
+```bash
+curl -fsS -X POST -H "Authorization: Bearer $SWEEP_SECRET" https://golf.example.se/api/internal/sweeps
+```
+
+Kontrollerna körs även när någon öppnar sin panel, men utan cron händer ingenting en natt då ingen öppnar något.
+
+## 6. Rangens arbetsområde (GPS)
+
+Området lagras i databasen, inte i koden. I drift gör Admin det under **Rangens område**: rita hörnen på kartan, eller **Klistra in koordinater** (en lista med `[lat, lng]`-par, filformatet `{ "polygons": [...] }` eller GeoJSON).
+
+Golf Center Danderyds range finns som en inritad yta i OpenStreetMap (way 81657070, taggad `golf=driving_range`, ca 275 m lång, 59 platser). I utveckling hämtar `npm run db:import-area -- --osm-way 81657070` den. Den är inritad av frivilliga efter flygbild och är en **utgångspunkt**: kontrollera den på kartan och på plats, och rita om vid behov. Bollplockarnas faktiska arbetsyta kan skilja sig från rangens inritade yta.
+
+Rangens öppettider enligt anläggningens webbplats (golfcenterdanderyd.se/pages/oppettider) är mån–fre 10–20 och lör/sön/helgdag 10–19. Tolkningen av tabellen är inte bekräftad: **kontrollera** och ställ in rätt tider under *Rangens tider* (svenska helgdagar räknas ut automatiskt, enstaka avvikande dagar läggs in separat).
+
+## 7. Backup och återställning
+
+**Databasen** är det viktiga. Ta en dump varje natt och spara den på en annan plats än servern:
+
+Färdiga skript finns: `scripts/backup.sh` (databas och filer, rensar gamla, kontrollerar dumpen) och `scripts/restore.sh` (återställer till en tom databas, kräver bekräftelse). De är skrivna men **inte provkörda** (verktyget `pg_dump` saknades där de skrevs): prova både backup och återställning en gång.
+
+```bash
+DATABASE_URL=… STORAGE_DIR=/data/storage BACKUP_DIR=/backup KEEP_DAYS=30 scripts/backup.sh
+```
+
+Återställ i en tom databas: `pg_restore --clean --if-exists --dbname="$DATABASE_URL" golf-2026-11-25.dump`. **Prova en återställning minst en gång innan du litar på backupen.** Hanterade databaser har ofta automatiska backuper, kontrollera hur länge de sparas.
+
+**Filer** (`STORAGE_DIR`, dagsavslutsbilder): kopiera mappen (till exempel `rsync` eller diskens egna ögonblicksbilder). Utan filerna finns summorna kvar i databasen men bilderna är borta.
+
+Revisionsloggen och korrigeringar ligger i databasen och följer med backupen.
+
+## 8. Säkerhet i drift (det som finns och det som du ansvarar för)
+
+Kontrollerat mot ett produktionsbygge (se docs/SAKERHET.md): `/dev` ger 404, cookie är `httpOnly` och `secure`, säkerhetsrubrikerna skickas, interna vägar kräver token, filer och exporter kräver inloggning.
+
+Finns i koden: Argon2id-lösenord, spärr efter fem felaktiga inloggningar, serverkontroll av roll och behörighet vid varje anrop, revisionslogg som inte kan ändras, begränsade cookie-sessioner, säkerhetsrubriker (CSP, HSTS, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`) i drift, och GPS-simuleringen avstängd.
+
+Du ansvarar för: HTTPS-certifikat, brandvägg (databasen ska inte nås från internet), operativsystemets och Docker-bildens uppdateringar, backuper, och vem som har administratörskonto.
+
+**Tvåfaktor (2FA) för administratörer finns** (engångskoder i en autentiseringsapp, 10 återställningskoder, en annan admin kan nollställa). Varje admin slår på den själv under *Mitt konto*. Det är inte tvingande: be alla administratörer slå på den innan skarp drift.
+
+**Inte gjort:** e-post för "glömt lösenord" (en admin skapar en ny kod under personens profil), extern övervakning, och en oberoende säkerhetsgranskning eller penetrationstest. Det senare bör göras före skarp drift.
+
+## 9. Övervakning
+
+`GET /api/health` svarar `ok` när databasen nås (503 annars). Peka en enkel uppetidsövervakare (till exempel en gratistjänst) på den och på startsidan. Loggar skrivs till standardutdata (`docker compose logs app`).
+
+## Beslut som kräver konto, kostnad eller extern tjänst (inte gjorda)
+
+Dessa är medvetet inte byggda, eftersom de kräver en extern tjänst, ett konto eller en kostnad som projektets ägare måste godkänna:
+
+- **Påminnelser före passet utanför appen** (SMS, e-post eller push). Idag finns notiser i appen. SMS kostar per meddelande. Webbpush är gratis men kräver HTTPS i drift och att personalen installerar appen (PWA).
+- **E-post vid glömt lösenord.** Kräver en avsändare (SMTP-konto eller e-posttjänst) och en domän. Tills dess återställer en administratör koden (Personal, Ny personlig kod).
+- **GPS i bakgrunden.** Behövs inte längre: positionen kontrolleras bara vid in- och utcheckning, med skärmen tänd. Kontinuerlig spårning med släckt skärm skulle kräva en inbyggd app (iOS/Android) och är inte planerad.
+- **Excel och PDF.** Löneunderlaget exporteras som CSV för svensk Excel (semikolon, decimalkomma, UTF-8). PDF görs med "Skriv ut / PDF" i Godkänn tid & lön. En riktig .xlsx-fil kräver ett extra bibliotek.

@@ -63,3 +63,11 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Utskrift (Spara som PDF): ingen sidopanel eller meny, full bredd, inga skuggor. */
+@media print {
+  body { background: #fff; }
+  main { padding: 0 !important; }
+  * { box-shadow: none !important; }
+  a[href^="/"]::after { content: none !important; }
+}

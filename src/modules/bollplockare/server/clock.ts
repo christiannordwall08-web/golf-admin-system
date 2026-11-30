@@ -1,35 +1,30 @@
 import { can } from "@/domain/roles";
-import { addDaysToDateString, dateStringToDbDate, dbDateToString, formatTime, stockholmDateOf } from "@/domain/time";
+import { addDaysToDateString, dateStringToDbDate, dbDateToString, formatTime, localToInstant, stockholmDateOf } from "@/domain/time";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
 import { ForbiddenError } from "@/server/errors";
 import { fullName } from "@/server/queries/mappers";
 import { adminUserIds, notify } from "@/server/services/notifications";
 import type { Actor } from "@/server/services/pay-rates";
-import { classifyPosition } from "../domain/geo";
+import { autoCloseForgottenEntries } from "./forgotten";
 import { CLOCK_IN_MESSAGE, type ClockInAvailability, type RangeDay, clockInAvailability } from "../domain/range-time";
-import {
-  INITIAL_TRACK_STATE,
-  type GpsStatus,
-  type PositionSample,
-  type TrackAction,
-  type TrackConfig,
-  type TrackState,
-  evaluateSample,
-} from "../domain/tracking";
-import { liveWorkedSeconds, sessionTotals } from "../domain/worktime";
+import { type PositionConfig, type PositionSample, assessPosition } from "../domain/tracking";
+import { sessionTotals } from "../domain/worktime";
 import { type BollplockareSettingsData, type WorkAreaData, getRangeDay, getSettings, getWorkArea } from "./settings";
 
 /**
- * Klocka in/ut och GPS-kontroll för bollplockare. ALLA regler avgörs här på servern; gränssnittet visar bara resultatet.
+ * Klocka in/ut för bollplockare. ALLA regler avgörs här på servern; gränssnittet visar bara resultatet.
+ *  - Positionen läses EN gång vid incheckning och EN gång vid utcheckning. Ingen löpande spårning, inga pauser.
+ *  - Incheckning kräver att man är på golfanläggningen. Utcheckning utanför området (eller utan pålitlig position) går att göra
+ *    men kräver en angiven sluttid och förklaring, och passet märks "Kräver granskning". Bara godkänd tid ger ersättning.
  *  - Serverns klocka är den enda tidskällan. Klientens position kan bara göra en mätning "äldre", aldrig ändra tiden.
  *  - Allt som kan ske samtidigt från flera flikar/enheter serialiseras med en radlåsning på sessionen plus unika index i databasen.
- *  - Positioner sparas bara under ett pågående pass (senaste mätningen), och koordinaterna rensas vid utcheckning.
+ *  - Inga koordinater sparas: bara avstånd från områdets gräns och noggrannhet.
  */
 
 export type ClockErrorCode =
   | "NO_SHIFT" | "TOO_EARLY" | "CLOSED_DAY" | "WINDOW_ENDED" | "CANCELLED" | "NOT_PUBLISHED" | "ALREADY_ACTIVE" | "ALREADY_DONE"
-  | "AREA_NOT_CONFIGURED" | "GPS_UNRELIABLE" | "OUTSIDE_AREA" | "GPS_REQUIRED" | "NOT_ACTIVE" | "CONFLICT";
+  | "AREA_NOT_CONFIGURED" | "GPS_UNRELIABLE" | "OUTSIDE_AREA" | "GPS_REQUIRED" | "NOT_ACTIVE" | "CONFLICT" | "END_TIME_REQUIRED" | "INVALID_END_TIME" | "NOTE_REQUIRED";
 
 export type ClockFailure = { ok: false; code: ClockErrorCode; message: string; secondsUntil?: number; opensAt?: Date; distanceM?: number };
 
@@ -45,15 +40,8 @@ async function bollplockareOf(db: DbClient, actor: Actor) {
   return e;
 }
 
-function trackConfig(settings: BollplockareSettingsData, area: WorkAreaData): TrackConfig {
-  return {
-    rings: area.rings,
-    marginM: area.marginMeters,
-    verificationSeconds: settings.verificationSeconds,
-    maxAccuracyM: settings.maxAccuracyMeters,
-    staleAfterSeconds: settings.staleAfterSeconds,
-    returnHysteresisM: settings.returnHysteresisMeters,
-  };
+function positionConfig(settings: BollplockareSettingsData, area: WorkAreaData): PositionConfig {
+  return { rings: area.rings, marginM: area.marginMeters, maxAccuracyM: settings.maxAccuracyMeters, staleAfterSeconds: settings.staleAfterSeconds };
 }
 
 /** Passet som gäller just nu: ett pågående, annars dagens, annars gårdagens om arbetsdygnet inte tagit slut. */
@@ -88,15 +76,12 @@ export type ActiveSnapshot = {
   entryId: string;
   shiftId: string;
   startedAt: Date;
-  /** Arbetad tid just nu enligt serverns klocka (pausad tid ingår inte). */
+  /** Tid sedan incheckning enligt serverns klocka. */
   workedSeconds: number;
-  pausedSeconds: number;
-  pauseOpenSince: Date | null;
-  pauseCount: number;
-  gpsStatus: GpsStatus;
-  lastPositionAt: Date | null;
-  lastDistanceM: number | null;
-  lastContactAt: Date | null;
+  /** Har personen varit incheckad längre än påminnelsetiden? Då visas "Du är fortfarande incheckad". */
+  overdue: boolean;
+  /** När passet stängs automatiskt om ingen checkar ut. */
+  autoCloseAt: Date;
   serverNow: Date;
 };
 
@@ -107,13 +92,16 @@ export type FinishedSummary = {
   totalMinutes: number;
   pausedMinutes: number;
   registeredMinutes: number;
+  /** Märkt för granskning (utcheckat utanför området, glömd utcheckning m.m.). */
+  needsReview: boolean;
+  reviewReasons: string[];
   status: "PRELIMINARY" | "APPROVED" | "CORRECTED" | "ABSENT" | "VOID";
 };
 
 export type MyClockState = {
   employee: { id: string; firstName: string };
   serverNow: Date;
-  settings: Pick<BollplockareSettingsData, "verificationSeconds" | "staleAfterSeconds" | "maxAccuracyMeters" | "checkInMarginMinutes">;
+  settings: Pick<BollplockareSettingsData, "maxAccuracyMeters" | "checkInMarginMinutes" | "clockOutReminderMinutes" | "maxShiftMinutes">;
   areaConfigured: boolean;
   /** Dagens (eller pågående) pass, eller null. */
   shift: { id: string; date: string; approvalStatus: "PENDING" | "APPROVED" | "CHANGE_REQUESTED" | "APPROVED_AFTER_SWAP"; day: RangeDay } | null;
@@ -121,32 +109,6 @@ export type MyClockState = {
   active: ActiveSnapshot | null;
   finished: FinishedSummary | null;
 };
-
-function toActive(
-  shiftId: string,
-  entry: { id: string; registeredStartsAt: Date | null },
-  session: { gpsStatus: GpsStatus; lastPositionAt: Date | null; lastDistanceM: number | null; gpsStatusAt: Date | null; pauses: { startedAt: Date; endedAt: Date | null; voidedAt: Date | null }[] },
-  now: Date,
-): ActiveSnapshot {
-  const startedAt = entry.registeredStartsAt!;
-  const pauses = session.pauses.map((p) => ({ startedAt: p.startedAt, endedAt: p.endedAt, voided: p.voidedAt !== null }));
-  const worked = liveWorkedSeconds(startedAt, pauses, now);
-  const open = session.pauses.find((p) => !p.endedAt && !p.voidedAt) ?? null;
-  return {
-    entryId: entry.id,
-    shiftId,
-    startedAt,
-    workedSeconds: worked,
-    pausedSeconds: Math.max(0, (now.getTime() - startedAt.getTime()) / 1000 - worked),
-    pauseOpenSince: open?.startedAt ?? null,
-    pauseCount: session.pauses.filter((p) => !p.voidedAt).length,
-    gpsStatus: session.gpsStatus,
-    lastPositionAt: session.lastPositionAt,
-    lastDistanceM: session.lastDistanceM,
-    lastContactAt: session.gpsStatusAt,
-    serverNow: now,
-  };
-}
 
 /** Allt panelen behöver för att visa rätt läge direkt vid sidladdning (ingen JavaScript-timer är källa till sanning). */
 export async function getMyClockState(db: DbClient, actor: Actor, now = new Date()): Promise<MyClockState> {
@@ -163,28 +125,42 @@ export async function getMyClockState(db: DbClient, actor: Actor, now = new Date
     hasActiveEntry: Boolean(open),
     hasFinishedEntry: Boolean(entry?.registeredEndsAt),
   });
+  const started = entry?.registeredStartsAt ?? null;
   return {
     employee: { id: employee.id, firstName: employee.firstName },
     serverNow: now,
     settings: {
-      verificationSeconds: settings.verificationSeconds,
-      staleAfterSeconds: settings.staleAfterSeconds,
       maxAccuracyMeters: settings.maxAccuracyMeters,
       checkInMarginMinutes: settings.checkInMarginMinutes,
+      clockOutReminderMinutes: settings.clockOutReminderMinutes,
+      maxShiftMinutes: settings.maxShiftMinutes,
     },
     areaConfigured: area.configured,
     shift: current ? { id: current.shift.id, date: dbDateToString(current.shift.localDate), approvalStatus: current.shift.approvalStatus, day: current.day } : null,
     availability,
-    active: open && entry && session ? toActive(current!.shift.id, entry, session, now) : null,
-    finished:
-      entry?.registeredEndsAt && entry.registeredStartsAt
+    active:
+      open && entry && started
         ? {
             entryId: entry.id,
-            startedAt: entry.registeredStartsAt,
+            shiftId: current!.shift.id,
+            startedAt: started,
+            workedSeconds: Math.max(0, (now.getTime() - started.getTime()) / 1000),
+            overdue: now.getTime() - started.getTime() >= settings.clockOutReminderMinutes * 60_000,
+            autoCloseAt: new Date(started.getTime() + settings.maxShiftMinutes * 60_000),
+            serverNow: now,
+          }
+        : null,
+    finished:
+      entry?.registeredEndsAt && started
+        ? {
+            entryId: entry.id,
+            startedAt: started,
             endedAt: entry.registeredEndsAt,
-            totalMinutes: Math.round((entry.registeredEndsAt.getTime() - entry.registeredStartsAt.getTime()) / 60_000),
+            totalMinutes: Math.round((entry.registeredEndsAt.getTime() - started.getTime()) / 60_000),
             pausedMinutes: session?.pausedMinutes ?? 0,
             registeredMinutes: entry.registeredMinutes,
+            needsReview: Boolean(session?.needsReview),
+            reviewReasons: session?.reviewReasons ?? [],
             status: entry.status,
           }
         : null,
@@ -197,6 +173,8 @@ export async function getMyClockState(db: DbClient, actor: Actor, now = new Date
 
 const looksLikeUniqueViolation = (e: unknown) => /one_open_gps_per_employee|WorkTimeEntry_shiftId_key|23505|Unique constraint/i.test(e instanceof Error ? e.message : String(e));
 
+const meters = (n: number) => `${Math.round(n)} m`;
+
 export async function clockIn(
   db: PrismaClient,
   actor: Actor,
@@ -204,6 +182,8 @@ export async function clockIn(
 ): Promise<({ ok: true; entryId: string; zone: "INSIDE" | "MARGIN"; startedAt: Date }) | ClockFailure> {
   const employee = await bollplockareOf(db, actor);
   const now = input.now ?? new Date();
+  // Ett pass som glömdes från en tidigare dag avslutas först (preliminärt, flaggat för Admin), så att det aldrig hindrar den här incheckningen.
+  await autoCloseForgottenEntries(db, now, { employeeId: employee.id });
   const [settings, area] = await Promise.all([getSettings(db), getWorkArea(db)]);
   const current = await findCurrentShift(db, employee.id, now, settings);
 
@@ -220,19 +200,17 @@ export async function clockIn(
   if (availability.status !== "AVAILABLE") return fail(availability.status, CLOCK_IN_MESSAGE[availability.status]);
   const { shift, day } = current!;
 
-  // GPS: krävs, måste vara pålitlig och inom området (zon 1) eller säkerhetsmarginalen (zon 2).
+  // Positionen krävs, måste vara pålitlig och inom området (zon 1) eller säkerhetsmarginalen (zon 2).
   if (!area.configured) return fail("AREA_NOT_CONFIGURED", "Arbetsområdet är inte inställt än. Kontakta admin.");
-  if (input.sample.kind !== "position") {
-    return fail("GPS_REQUIRED", input.sample.problem === "DENIED" ? "Du måste tillåta platsåtkomst för att kunna klocka in." : "Din position kunde inte hämtas. Kontrollera GPS och försök igen.");
+  const verdict = assessPosition(input.sample, now, positionConfig(settings, area));
+  if (verdict.status === "NO_POSITION") {
+    return fail("GPS_REQUIRED", verdict.problem === "DENIED" ? "Du måste tillåta platsåtkomst för att kunna checka in." : "Din position kunde inte hämtas. Kontrollera GPS och försök igen.");
   }
-  const cfg = trackConfig(settings, area);
-  const evaluated = evaluateSample({ ...INITIAL_TRACK_STATE }, input.sample, now, cfg);
-  if (evaluated.next.gpsStatus === "UNRELIABLE") {
-    return fail("GPS_UNRELIABLE", `GPS-positionen är för osäker (${evaluated.reason === "ACCURACY" ? `±${Math.round(input.sample.accuracyM)} m` : "gammal eller ogiltig mätning"}). Gå till en plats med bättre mottagning och försök igen.`);
+  if (verdict.status === "UNRELIABLE") {
+    return fail("GPS_UNRELIABLE", `Appen kan inte avgöra var du är just nu (${verdict.reason === "ACCURACY" ? `osäkerhet ±${Math.round(verdict.accuracyM ?? 0)} m` : "gammal eller ogiltig mätning"}). Gå till en plats med bättre mottagning och försök igen.`);
   }
-  const zone = classifyPosition([input.sample.lat, input.sample.lng], area.rings, area.marginMeters, input.sample.accuracyM);
-  if (zone.zone === "OUTSIDE") {
-    return fail("OUTSIDE_AREA", `Du befinner dig ${Math.round(zone.distanceM)} m utanför arbetsområdet (tillåten marginal ${area.marginMeters} m). Du kan bara klocka in på golfanläggningen.`, { distanceM: zone.distanceM });
+  if (verdict.status === "OUTSIDE") {
+    return fail("OUTSIDE_AREA", `Du befinner dig ${meters(verdict.distanceM)} utanför arbetsområdet (tillåten marginal ${area.marginMeters} m). Du kan bara checka in på golfanläggningen.`, { distanceM: verdict.distanceM });
   }
 
   const earliest = day.earliestCheckIn!;
@@ -253,38 +231,37 @@ export async function clockIn(
           registeredMinutes: 0,
         },
       });
+      // Bara avstånd och noggrannhet sparas, aldrig koordinater.
       const session = await tx.bollplockareSession.create({
         data: {
           entryId: entry.id,
-          gpsStatus: zone.zone === "INSIDE" ? "INSIDE" : "MARGIN",
+          gpsStatus: verdict.status,
           gpsStatusAt: now,
           lastPositionAt: now,
-          lastLat: input.sample.kind === "position" ? input.sample.lat : null,
-          lastLng: input.sample.kind === "position" ? input.sample.lng : null,
-          lastAccuracyM: input.sample.kind === "position" ? input.sample.accuracyM : null,
-          lastDistanceM: zone.distanceM,
+          lastAccuracyM: verdict.accuracyM,
+          lastDistanceM: verdict.distanceM,
         },
       });
       await tx.gpsEvent.create({
-        data: { sessionId: session.id, type: "CLOCK_IN", at: now, actorId: actor.id, data: { zone: zone.zone, distanceM: Math.round(zone.distanceM), accuracyM: Math.round(input.sample.kind === "position" ? input.sample.accuracyM : 0) } },
+        data: { sessionId: session.id, type: "CLOCK_IN", at: now, actorId: actor.id, data: { zone: verdict.status, distanceM: Math.round(verdict.distanceM), accuracyM: Math.round(verdict.accuracyM) } },
       });
       await writeAudit(tx, {
         actorId: actor.id,
         action: "BOLLPLOCKARE_CLOCK_IN",
         entityType: "WorkTimeEntry",
         entityId: entry.id,
-        after: { shiftId: shift.id, startedAt: now.toISOString(), zone: zone.zone },
+        after: { shiftId: shift.id, startedAt: now.toISOString(), zone: verdict.status },
       });
       await notify(tx, {
         userIds: await adminUserIds(tx),
         type: "WORK_CLOCKED_IN",
-        title: `${fullName(employee)} klockade in`,
-        body: `Incheckning ${formatTime(now)} (rangen stänger ${day.closeTime?.replace(":", ".")}). Status: ${zone.zone === "INSIDE" ? "inom området" : "inom säkerhetsmarginalen"}.`,
+        title: `${fullName(employee)} checkade in`,
+        body: `Incheckning ${formatTime(now)} (rangen stänger ${day.closeTime?.replace(":", ".")}). Position: ${verdict.status === "INSIDE" ? "inom området" : "inom säkerhetsmarginalen"}.`,
         linkPath: `/admin/bollplockare/pass/${entry.id}`,
         entityType: "WorkTimeEntry",
         entityId: entry.id,
       });
-      return { ok: true as const, entryId: entry.id, zone: (zone.zone === "INSIDE" ? "INSIDE" : "MARGIN") as "INSIDE" | "MARGIN", startedAt: now };
+      return { ok: true as const, entryId: entry.id, zone: verdict.status, startedAt: now };
     });
   } catch (e) {
     if (looksLikeUniqueViolation(e)) return fail("ALREADY_ACTIVE", "Du är redan incheckad (på en annan flik eller enhet).");
@@ -293,146 +270,77 @@ export async function clockIn(
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Positionsrapport under ett pågående pass
-// ---------------------------------------------------------------------------------------------------------------------
-
-export type PositionReportResult =
-  | { ok: true; snapshot: ActiveSnapshot; zone: string | null; reason?: string }
-  | ClockFailure;
-
-async function openSessionFor(db: DbClient, employeeId: string) {
-  return db.workTimeEntry.findFirst({
-    where: { employeeId, source: "GPS", registeredEndsAt: null },
-    include: { bollplockareSession: { include: { pauses: true } }, shift: { select: { id: true } } },
-  });
-}
-
-const sv = (n: number) => `${Math.round(n)} meter`;
-
-/**
- * Tar emot en mätning (eller ett GPS-problem) från bollplockarens webbläsare. Utan pågående pass avvisas den
- * (klienten slutar då följa positionen): ingen position registreras någonsin utanför ett pass.
- */
-export async function reportPosition(db: PrismaClient, actor: Actor, input: { sample: PositionSample; now?: Date }): Promise<PositionReportResult> {
-  const employee = await bollplockareOf(db, actor);
-  const now = input.now ?? new Date();
-  const [settings, area] = await Promise.all([getSettings(db), getWorkArea(db)]);
-  const cfg = trackConfig(settings, area);
-
-  const open = await openSessionFor(db, employee.id);
-  if (!open?.bollplockareSession) return fail("NOT_ACTIVE", "Du har inget pågående arbetspass. Positionen följs inte.");
-  const sessionId = open.bollplockareSession.id;
-
-  return db.$transaction(async (tx) => {
-    // Serialisera samtidiga rapporter (flera flikar/enheter): bara en i taget bearbetar sessionen.
-    await tx.$queryRaw`SELECT id FROM "BollplockareSession" WHERE id = ${sessionId} FOR UPDATE`;
-    const session = await tx.bollplockareSession.findUniqueOrThrow({ where: { id: sessionId }, include: { pauses: true, entry: true } });
-    if (session.entry.registeredEndsAt) return fail("NOT_ACTIVE", "Arbetspasset är redan avslutat.");
-
-    const openPause = session.pauses.find((p) => !p.endedAt && !p.voidedAt) ?? null;
-    const state: TrackState = {
-      gpsStatus: session.gpsStatus,
-      lastPositionAt: session.lastPositionAt,
-      lastLat: session.lastLat,
-      lastLng: session.lastLng,
-      lastAccuracyM: session.lastAccuracyM,
-      lastDistanceM: session.lastDistanceM,
-      trackSince: session.trackSince,
-      trackSamples: session.trackSamples,
-      paused: Boolean(openPause),
-    };
-
-    // Utan arbetsområde kan inget avgöras: registrera bara kontakten, aldrig en avvikelse.
-    const result = area.configured ? evaluateSample(state, input.sample, now, cfg) : { next: { ...state, gpsStatus: "UNRELIABLE" as GpsStatus }, actions: [] as TrackAction[], zone: null };
-
-    const n = result.next;
-    await tx.bollplockareSession.update({
-      where: { id: sessionId },
-      data: {
-        gpsStatus: n.gpsStatus,
-        gpsStatusAt: now,
-        lastPositionAt: n.lastPositionAt,
-        lastLat: n.lastLat,
-        lastLng: n.lastLng,
-        lastAccuracyM: n.lastAccuracyM,
-        lastDistanceM: n.lastDistanceM,
-        trackSince: n.trackSince,
-        trackSamples: n.trackSamples,
-      },
-    });
-
-    const admins = await adminUserIds(tx);
-    const name = fullName(employee);
-    const link = `/admin/bollplockare/pass/${session.entryId}`;
-    for (const a of result.actions) {
-      if (a.type === "PAUSE_START") {
-        await tx.gpsPause.create({ data: { sessionId, startedAt: a.at, distanceM: a.distanceM, lat: a.lat, lng: a.lng, accuracyM: a.accuracyM } });
-        await tx.gpsEvent.create({ data: { sessionId, type: "PAUSE_STARTED", at: a.at, data: { distanceM: Math.round(a.distanceM), accuracyM: Math.round(a.accuracyM), marginM: area.marginMeters } } });
-        await tx.bollplockareSession.update({ where: { id: sessionId }, data: { needsReview: true, reviewReasons: { set: [...new Set([...session.reviewReasons, "Geografisk paus"])] } } });
-        await notify(tx, {
-          userIds: [actor.id],
-          type: "WORK_PAUSED",
-          title: "Din arbetstid är pausad",
-          body: `Du befinner dig utanför golfanläggningen (${sv(a.distanceM)} från gränsen). Tiden fortsätter automatiskt när du är tillbaka.`,
-          linkPath: "/bollplockare",
-          entityType: "WorkTimeEntry",
-          entityId: session.entryId,
-        });
-        await notify(tx, {
-          userIds: admins,
-          type: "WORK_PAUSED",
-          title: "Bollplockare har lämnat arbetsområdet",
-          body: `Anställd: ${name} · Tidpunkt: ${formatTime(a.at)} · Avstånd från golfanläggningens gräns: ${sv(a.distanceM)} · Tillåten säkerhetsmarginal: ${area.marginMeters} meter · Status: Arbetstid pausad`,
-          linkPath: link,
-          entityType: "WorkTimeEntry",
-          entityId: session.entryId,
-        });
-      } else if (a.type === "RESUME" && openPause) {
-        const endedAt = a.at.getTime() > openPause.startedAt.getTime() ? a.at : new Date(openPause.startedAt.getTime() + 1);
-        await tx.gpsPause.update({ where: { id: openPause.id }, data: { endedAt, endedBy: "RETURNED" } });
-        const minutes = Math.round((endedAt.getTime() - openPause.startedAt.getTime()) / 60_000);
-        await tx.gpsEvent.create({ data: { sessionId, type: "PAUSE_ENDED", at: endedAt, data: { pauseMinutes: minutes } } });
-        await notify(tx, {
-          userIds: [actor.id],
-          type: "WORK_RESUMED",
-          title: "Din arbetstid fortsätter",
-          body: `Du är tillbaka inom området. Pausen varade ${minutes} min.`,
-          linkPath: "/bollplockare",
-          entityType: "WorkTimeEntry",
-          entityId: session.entryId,
-        });
-        await notify(tx, {
-          userIds: admins,
-          type: "WORK_RESUMED",
-          title: "Bollplockare har återvänt till arbetsområdet",
-          body: `Anställd: ${name} · Tidpunkt: ${formatTime(endedAt)} · Paus: ${minutes} min · Status: Arbetstid återupptagen`,
-          linkPath: link,
-          entityType: "WorkTimeEntry",
-          entityId: session.entryId,
-        });
-      } else if (a.type === "EVENT") {
-        await tx.gpsEvent.create({ data: { sessionId, type: a.event, at: now, data: a.reason ? { reason: a.reason } : undefined } });
-      }
-    }
-
-    const fresh = await tx.bollplockareSession.findUniqueOrThrow({ where: { id: sessionId }, include: { pauses: true, entry: true } });
-    return { ok: true as const, snapshot: toActive(session.entry.shiftId, fresh.entry, fresh, now), zone: result.zone, reason: result.reason };
-  });
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
 // Klocka ut
 // ---------------------------------------------------------------------------------------------------------------------
 
 export type ClockOutResult = ({ ok: true } & FinishedSummary) | ClockFailure;
 
-/** Avslutar passet. Går alltid att göra, även utan GPS och under en paus. GPS-spårningen upphör direkt. */
-export async function clockOut(db: PrismaClient, actor: Actor, input: { now?: Date } = {}): Promise<ClockOutResult> {
+async function openEntryFor(db: DbClient, employeeId: string) {
+  return db.workTimeEntry.findFirst({
+    where: { employeeId, source: "GPS", registeredEndsAt: null },
+    include: { bollplockareSession: { include: { pauses: true } } },
+  });
+}
+
+/** "21.15" eller "21:15" till "21:15", annars null. */
+function parseClockTime(raw: string): string | null {
+  const m = /^(\d{1,2})[.:](\d{2})$/.exec(raw.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  return h <= 23 && min <= 59 ? `${String(h).padStart(2, "0")}:${m[2]}` : null;
+}
+
+/**
+ * Avslutar passet. Positionen läses en gång:
+ *  - På plats (inom området eller säkerhetsmarginalen): passet avslutas nu.
+ *  - Utanför området, osäker eller saknad position: utcheckningen går ändå att göra, men personen måste ange NÄR hen
+ *    slutade och en kort förklaring. Passet märks då "Kräver granskning" och ingen tid betalas ut förrän admin godkänt den.
+ */
+export async function clockOut(
+  db: PrismaClient,
+  actor: Actor,
+  input: { sample: PositionSample; now?: Date; away?: { endedAtTime: string; note: string } },
+): Promise<ClockOutResult> {
   const employee = await bollplockareOf(db, actor);
   const now = input.now ?? new Date();
-  const open = await openSessionFor(db, employee.id);
-  if (!open?.bollplockareSession) return fail("NOT_ACTIVE", "Du är inte incheckad (kanske har du redan klockat ut på en annan flik eller enhet).");
+  const open = await openEntryFor(db, employee.id);
+  if (!open?.bollplockareSession) return fail("NOT_ACTIVE", "Du är inte incheckad (kanske har du redan checkat ut på en annan flik eller enhet).");
   const sessionId = open.bollplockareSession.id;
+  const [settings, area] = await Promise.all([getSettings(db), getWorkArea(db)]);
+  const verdict = area.configured
+    ? assessPosition(input.sample, now, positionConfig(settings, area))
+    : ({ status: "NO_POSITION", problem: "UNAVAILABLE" } as const);
+  const onSite = verdict.status === "INSIDE" || verdict.status === "MARGIN";
+
+  // Bestäm sluttid. På plats: nu. Annars: den angivna tiden (kräver förklaring).
+  let claimedEnd: Date | null = null;
+  let awayReasons: string[] = [];
+  if (!onSite) {
+    const why =
+      verdict.status === "OUTSIDE" ? `Utcheckad utanför området (${meters(verdict.distanceM)} från gränsen)`
+      : verdict.status === "UNRELIABLE" ? "Utcheckad med osäker position"
+      : "Utcheckad utan position";
+    if (!input.away) {
+      const message =
+        verdict.status === "OUTSIDE"
+          ? `Du är ${meters(verdict.distanceM)} utanför arbetsområdet. Har du redan slutat och åkt hem? Ange när du slutade och en kort förklaring, så skickas passet till admin för granskning.`
+          : verdict.status === "UNRELIABLE"
+            ? "Appen kan inte avgöra var du är just nu. Gå ut på rangen och försök igen, eller ange när du slutade och en kort förklaring."
+            : "Din position kunde inte hämtas. Försök igen, eller ange när du slutade och en kort förklaring.";
+      return fail("END_TIME_REQUIRED", message, verdict.status === "OUTSIDE" ? { distanceM: verdict.distanceM } : {});
+    }
+    const time = parseClockTime(input.away.endedAtTime);
+    if (!time) return fail("INVALID_END_TIME", "Ange sluttiden som klockslag, till exempel 21.15.");
+    const note = input.away.note.trim();
+    if (note.length < 3) return fail("NOTE_REQUIRED", "Skriv en kort förklaring (minst 3 tecken), till exempel \"glömde checka ut, åkte hem\".");
+    const started = open.registeredStartsAt!;
+    const today = stockholmDateOf(now);
+    const candidates = [today, addDaysToDateString(today, -1)].map((d) => localToInstant(d, time)).filter((d) => d.getTime() <= now.getTime() && d.getTime() >= started.getTime());
+    if (candidates.length === 0) return fail("INVALID_END_TIME", `Sluttiden ${time.replace(":", ".")} måste ligga efter incheckningen (${formatTime(started)}) och inte vara i framtiden.`);
+    claimedEnd = new Date(Math.max(...candidates.map((c) => c.getTime())));
+    awayReasons = [why, `Angiven sluttid ${formatTime(claimedEnd)}, utcheckning gjord ${formatTime(now)}`, `Förklaring: ${note.slice(0, 300)}`];
+  }
 
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "BollplockareSession" WHERE id = ${sessionId} FOR UPDATE`;
@@ -440,10 +348,20 @@ export async function clockOut(db: PrismaClient, actor: Actor, input: { now?: Da
     const entry = session.entry;
     if (entry.registeredEndsAt || !entry.registeredStartsAt) return fail("NOT_ACTIVE", "Arbetspasset är redan avslutat.");
 
-    // Utcheckning kan aldrig ligga före incheckning, även om klockan skulle gå fel.
-    const endedAt = now.getTime() > entry.registeredStartsAt.getTime() ? now : new Date(entry.registeredStartsAt.getTime());
+    // Utcheckning kan aldrig ligga före incheckning, även om klockan skulle gå fel. Ett för långt pass kapas aldrig för den som är på plats
+    // (det märks i stället för granskning), men en angiven sluttid kapas vid längsta pass.
+    const reasons = new Set(session.reviewReasons);
+    let endedAt = claimedEnd ?? now;
+    const cap = new Date(entry.registeredStartsAt.getTime() + settings.maxShiftMinutes * 60_000);
+    if (claimedEnd && claimedEnd.getTime() > cap.getTime()) {
+      endedAt = cap;
+      reasons.add(`Angiven sluttid kapad vid längsta pass (${settings.maxShiftMinutes} min)`);
+    }
+    if (endedAt.getTime() < entry.registeredStartsAt.getTime()) endedAt = new Date(entry.registeredStartsAt.getTime());
+    for (const r of awayReasons) reasons.add(r);
+    if (!claimedEnd && now.getTime() - entry.registeredStartsAt.getTime() > settings.maxShiftMinutes * 60_000) reasons.add("Längre än längsta pass");
 
-    // Pågående paus avslutas vid utcheckning.
+    // Tidigare pauser (från tiden före ändringen) avslutas vid utcheckning så att gamla pass fortfarande räknas rätt.
     const openPause = session.pauses.find((p) => !p.endedAt && !p.voidedAt);
     if (openPause) {
       const pauseEnd = endedAt.getTime() > openPause.startedAt.getTime() ? endedAt : new Date(openPause.startedAt.getTime() + 1);
@@ -463,43 +381,54 @@ export async function clockOut(db: PrismaClient, actor: Actor, input: { now?: Da
     if (count === 0) return fail("CONFLICT", "Passet avslutades just nu på en annan flik eller enhet.");
     await tx.shift.update({ where: { id: entry.shiftId }, data: { workStatus: "COMPLETED", version: { increment: 1 } } });
 
-    const reasons = new Set(session.reviewReasons);
-    if (totals.pausedMinutes > 0 || session.pauses.some((p) => !p.voidedAt)) reasons.add("Geografisk paus");
     if (session.clockOutReminderSentAt) reasons.add("Påmind om utcheckning");
     if (totals.registeredMinutes < 10) reasons.add("Mycket kort tid");
     if (totals.registeredMinutes > 12 * 60) reasons.add("Mycket lång tid");
+    const reviewList = [...reasons];
     await tx.bollplockareSession.update({
       where: { id: sessionId },
       data: {
         pausedMinutes: totals.pausedMinutes,
-        needsReview: reasons.size > 0,
-        reviewReasons: { set: [...reasons] },
-        // GPS-spårningen avslutas direkt: inga koordinater eller zonstatus sparas efter utcheckning.
-        gpsStatus: "NONE",
+        needsReview: reviewList.length > 0,
+        reviewReasons: { set: reviewList },
+        gpsStatus: verdict.status === "INSIDE" || verdict.status === "MARGIN" || verdict.status === "OUTSIDE" ? verdict.status : verdict.status === "UNRELIABLE" ? "UNRELIABLE" : "MISSING",
+        gpsStatusAt: now,
         lastLat: null,
         lastLng: null,
-        lastAccuracyM: null,
-        lastDistanceM: null,
+        lastAccuracyM: "accuracyM" in verdict ? verdict.accuracyM : null,
+        lastDistanceM: "distanceM" in verdict ? verdict.distanceM : null,
         trackSince: null,
         trackSamples: 0,
       },
     });
     await tx.gpsEvent.create({
-      data: { sessionId, type: "CLOCK_OUT", at: endedAt, actorId: actor.id, data: { totalMinutes: totals.totalMinutes, pausedMinutes: totals.pausedMinutes, registeredMinutes: totals.registeredMinutes } },
+      data: {
+        sessionId,
+        type: "CLOCK_OUT",
+        at: endedAt,
+        actorId: actor.id,
+        data: {
+          totalMinutes: totals.totalMinutes,
+          registeredMinutes: totals.registeredMinutes,
+          position: verdict.status,
+          ...("distanceM" in verdict ? { distanceM: Math.round(verdict.distanceM) } : {}),
+          ...(claimedEnd ? { claimedEndedAt: claimedEnd.toISOString(), pressedAt: now.toISOString(), away: true } : {}),
+        },
+      },
     });
     await writeAudit(tx, {
       actorId: actor.id,
       action: "BOLLPLOCKARE_CLOCK_OUT",
       entityType: "WorkTimeEntry",
       entityId: entry.id,
-      after: { endedAt: endedAt.toISOString(), registeredMinutes: totals.registeredMinutes, pausedMinutes: totals.pausedMinutes },
+      after: { endedAt: endedAt.toISOString(), registeredMinutes: totals.registeredMinutes, position: verdict.status, away: Boolean(claimedEnd) },
     });
     const h = Math.floor(totals.registeredMinutes / 60);
     await notify(tx, {
       userIds: await adminUserIds(tx),
       type: "WORK_CLOCKED_OUT",
-      title: `${fullName(employee)} klockade ut`,
-      body: `${formatTime(entry.registeredStartsAt)}–${formatTime(endedAt)} · registrerad tid ${h} h ${totals.registeredMinutes % 60} min${totals.pausedMinutes ? ` (paus ${totals.pausedMinutes} min)` : ""}.`,
+      title: claimedEnd ? `${fullName(employee)} checkade ut utanför området` : `${fullName(employee)} checkade ut`,
+      body: `${formatTime(entry.registeredStartsAt)}–${formatTime(endedAt)} · registrerad tid ${h} h ${totals.registeredMinutes % 60} min${claimedEnd ? `. ${awayReasons[0]}. Kräver granskning.` : "."}`,
       linkPath: `/admin/bollplockare/pass/${entry.id}`,
       entityType: "WorkTimeEntry",
       entityId: entry.id,
@@ -512,6 +441,8 @@ export async function clockOut(db: PrismaClient, actor: Actor, input: { now?: Da
       totalMinutes: totals.totalMinutes,
       pausedMinutes: totals.pausedMinutes,
       registeredMinutes: totals.registeredMinutes,
+      needsReview: reviewList.length > 0,
+      reviewReasons: reviewList,
       status: entry.status,
     };
   });

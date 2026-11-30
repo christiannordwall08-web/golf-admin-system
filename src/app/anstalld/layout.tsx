@@ -21,6 +21,7 @@ export default async function Layout({ children }: { children: ReactNode }) {
       nav={NAV_COMBINED}
       previewCurrent="alla"
       areaLinks={areaLinks}
+      bottomNav
     >
       {children}
     </AppShell>

@@ -24,7 +24,7 @@ function fail(e: unknown): SwapFormState {
 const createSchema = z.object({
   shiftId: z.string().min(1, "Välj ett pass."),
   kind: z.enum(["DIRECT", "OPEN", "EXCHANGE", "CHANGE"]),
-  reason: z.string().trim().min(3, "Skriv en kort anledning.").max(500),
+  reason: z.string().trim().min(3, "Skriv ett kort meddelande (minst 3 tecken).").max(500),
   proposedEmployeeId: z.string().optional(),
   counterShiftId: z.string().optional(),
   category: z.enum(["GOLFSHOP", "BOLLPLOCKARE"]),
@@ -94,5 +94,7 @@ export async function decideSwapAction(formData: FormData): Promise<void> {
     message = e.message;
   }
   revalidatePath("/admin/passbyten");
+  // Snabbgodkännande från listan: stanna kvar i listan så att man kan ta nästa direkt.
+  if (text(formData, "back") === "list") redirect(`/admin/passbyten${message ? `?fel=${encodeURIComponent(message)}` : "?klart=1"}`);
   redirect(`/admin/passbyten/${id}${message ? `?fel=${encodeURIComponent(message)}` : "?klart=1"}`);
 }

@@ -1,9 +1,9 @@
-import { Search } from "lucide-react";
+import { Search, UserPlus } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { MonthNav } from "@/components/layout/month-nav";
 import { CategoryBadge } from "@/components/schedule/shift-badges";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
@@ -18,7 +18,7 @@ import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { type PersonnelRow, getPersonnelOverview } from "@/server/queries/personnel";
 
-export const metadata: Metadata = { title: "Personal & löner" };
+export const metadata: Metadata = { title: "Personal" };
 
 const CATEGORY_PARAM: Record<string, WorkCategory | null> = { golfshop: "GOLFSHOP", bollplockare: "BOLLPLOCKARE" };
 
@@ -57,9 +57,14 @@ export default async function PersonnelPage({ searchParams }: { searchParams: Pr
   return (
     <>
       <PageHeader
-        title="Personal & löner"
+        title="Personal"
         description={`Alla anställda med timlön, arbetade och kommande timmar · ${formatMonthYear(ym.year, ym.month)}`}
-        actions={<MonthNav basePath="/admin/personal" params={filters} ym={ym} now={now} />}
+        actions={
+          <>
+            <Link href="/admin/personal/ny" className={buttonVariants({ variant: "primary", size: "md" })}><UserPlus className="size-4" aria-hidden />Ny anställd</Link>
+            <MonthNav basePath="/admin/personal" params={filters} ym={ym} now={now} />
+          </>
+        }
       />
 
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -85,7 +90,7 @@ export default async function PersonnelPage({ searchParams }: { searchParams: Pr
             {staff.length === 0 ? (
               <Card><EmptyState title="Inga anställda hittades" /></Card>
             ) : (
-              <PersonnelTable rows={staff} ym={ym} totalsLabel={`Totalt (${staff.length} anställda)`} />
+              <PersonnelTable rows={staff} ym={ym} totalsLabel={`Totalt (${staff.length} anställningar)`} />
             )}
           </section>
 
@@ -102,7 +107,7 @@ export default async function PersonnelPage({ searchParams }: { searchParams: Pr
       <Notice tone="info" title="Så läses tabellen" className="mt-6">
         <b>Genomfört</b> = pass vars sluttid passerat, <b>Kommande</b> = återstående schemalagt i månaden (inkl. pågående).
         Det är tid enligt schema, inte godkänd arbetstid. <b>Prel. ersättning</b> räknas bara på genomförda pass med lönen som gällde
-        respektive dag. Godkännande och löneunderlag byggs i Etapp 4.
+        respektive dag. Godkännande och löneunderlag finns under Godkänn tid & lön.
         {missingRate > 0 ? (
           <>
             {" "}
@@ -133,6 +138,7 @@ function PersonnelTable({ rows, ym, totalsLabel }: { rows: PersonnelRow[]; ym: Y
             <tr key={r.employeeId} className="hover:bg-brand-50/40">
               <Td className="font-medium">
                 <Link href={`/admin/personal/${r.employeeId}?m=${monthParam(ym)}`} className="text-brand-800 hover:underline">{r.fullName}</Link>
+                {r.status === "INACTIVE" ? <span className="ml-2 rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-normal text-ink-muted">Inaktiv</span> : null}
               </Td>
               <Td><CategoryBadge category={r.category} /></Td>
               <Td align="right">

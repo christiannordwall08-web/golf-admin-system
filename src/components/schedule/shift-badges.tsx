@@ -11,10 +11,11 @@ export function CategoryBadge({ category }: { category: WorkCategory }) {
 }
 
 const APPROVAL = {
-  PENDING: { tone: "warning", text: "Väntar på godkännande" },
-  APPROVED: { tone: "success", text: "Godkänt" },
+  // "Bekräftat" = personen har sagt att hen kan jobba passet. Adminens godkända TID är något annat (Godkänn tid & lön).
+  PENDING: { tone: "warning", text: "Ej bekräftat" },
+  APPROVED: { tone: "success", text: "Bekräftat" },
   CHANGE_REQUESTED: { tone: "warning", text: "Ändringsförfrågan" },
-  APPROVED_AFTER_SWAP: { tone: "brand", text: "Godkänt efter passbyte" },
+  APPROVED_AFTER_SWAP: { tone: "brand", text: "Bekräftat efter passbyte" },
 } as const;
 
 export function ApprovalBadge({ status }: { status: keyof typeof APPROVAL }) {
@@ -24,8 +25,8 @@ export function ApprovalBadge({ status }: { status: keyof typeof APPROVAL }) {
 
 /** Fas enligt SCHEMAT (inte verifierad incheckning). */
 const PHASE: Record<ShiftPhase, { tone: "success" | "info" | "neutral" | "danger" | "warning"; text: string }> = {
-  COMPLETED: { tone: "success", text: "Genomfört enligt schema" },
-  ONGOING: { tone: "info", text: "Pågår enligt schema" },
+  COMPLETED: { tone: "success", text: "Klart" },
+  ONGOING: { tone: "info", text: "Pågår" },
   UPCOMING: { tone: "neutral", text: "Kommande" },
   CANCELLED: { tone: "danger", text: "Inställt" },
   ABSENT: { tone: "danger", text: "Frånvaro" },

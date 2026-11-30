@@ -6,18 +6,26 @@ import { SubmitButton } from "@/components/ui/submit-button";
 import { formatDateShort, formatTime } from "@/domain/time";
 import { cn } from "@/lib/utils";
 import { getDb } from "@/server/db";
-import { listMyNotifications } from "@/server/services/notifications";
+import { countMyUnread, listMyNotifications } from "@/server/services/notifications";
+import Link from "next/link";
 import { markAllReadAction } from "./actions";
 
 /** Mina notiser. `userId` kommer från den inloggade sessionen (anroparen har redan kontrollerat inloggningen). */
-export async function NotificationsPage({ userId }: { userId: string }) {
-  const items = await listMyNotifications(getDb(), userId);
-  const unread = items.filter((n) => !n.readAt).length;
+export async function NotificationsPage({ userId, basePath, important = false }: { userId: string; basePath?: string; important?: boolean }) {
+  const items = await listMyNotifications(getDb(), userId, 50, { hideRoutine: important });
+  const unread = await countMyUnread(getDb(), userId); // alla olästa, inte bara de som ryms på sidan
+  const chip = (active: boolean) => (active ? "rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white" : "rounded-full border border-line bg-white px-3.5 py-1.5 text-sm font-medium text-ink-muted hover:bg-brand-50");
   return (
     <>
+      {basePath ? (
+        <div className="mb-3 flex gap-2" role="navigation" aria-label="Filter">
+          <Link href={basePath} className={chip(!important)} aria-current={!important ? "page" : undefined}>Alla</Link>
+          <Link href={`${basePath}?visa=viktiga`} className={chip(important)} aria-current={important ? "page" : undefined}>Utan in- och utklockningar</Link>
+        </div>
+      ) : null}
       <PageHeader
         title="Notiser"
-        description={unread > 0 ? `${unread} olästa` : "Du har läst allt"}
+        description={unread > 0 ? `${unread} olästa${important ? " (alla slag)" : ""}` : "Du har läst allt"}
         actions={
           unread > 0 ? (
             <form action={markAllReadAction}>

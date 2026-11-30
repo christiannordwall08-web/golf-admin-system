@@ -3,20 +3,18 @@ import { writeAudit } from "@/server/audit";
 import type { PrismaClient } from "@/server/db-client";
 import { fullName } from "@/server/queries/mappers";
 import { adminUserIds, notify } from "@/server/services/notifications";
+import { autoCloseForgottenEntries } from "./forgotten";
 import { getRangeDay, getSettings } from "./settings";
 
 /**
- * Periodiska kontroller. Allt här är IDEMPOTENT (samma händelse ger aldrig dubbla notiser) och ändrar ALDRIG en arbetstid:
- * en bollplockare som glömt klocka ut får en påminnelse och admin uppmärksammas, men passet avslutas inte automatiskt.
+ * Periodiska kontroller. Allt här är IDEMPOTENT (samma händelse ger aldrig dubbla notiser). En bollplockare som glömt checka ut
+ * får en påminnelse och admin uppmärksammas; passet stängs först när det varat längre än längsta pass (se forgotten.ts).
  *
  * Körs (a) av en schemalagd anropare mot /api/internal/sweeps (se docs/BOLLPLOCKARE-GPS.md) och (b) lojalt när admin eller
  * bollplockare öppnar sin panel (`maybeRunSweeps`), så att det fungerar även utan cron.
  */
-export type SweepResult = { clockOutReminders: number; noShows: number; shiftReminders: number; gpsAlerts: number; purgedPositions: number };
+export type SweepResult = { clockOutReminders: number; noShows: number; shiftReminders: number; purgedPositions: number; autoClosed: number };
 
-/** Hur länge en pågående bollplockare får sakna verifierad position innan admin uppmärksammas (minuter). */
-export const GPS_UNVERIFIED_ALERT_MINUTES = 10;
-const GPS_ALERT_REPEAT_MINUTES = 60;
 /** Påminnelse om kommande pass skickas så här många minuter före tidigaste incheckning. */
 export const SHIFT_REMINDER_LEAD_MINUTES = 120;
 
@@ -25,7 +23,10 @@ const minutesAgo = (now: Date, m: number) => new Date(now.getTime() - m * 60_000
 export async function runBollplockareSweeps(db: PrismaClient, now = new Date()): Promise<SweepResult> {
   const settings = await getSettings(db);
   const admins = await adminUserIds(db);
-  const result: SweepResult = { clockOutReminders: 0, noShows: 0, shiftReminders: 0, gpsAlerts: 0, purgedPositions: 0 };
+  const result: SweepResult = { clockOutReminders: 0, noShows: 0, shiftReminders: 0, purgedPositions: 0, autoClosed: 0 };
+
+  // 0. Pass som varat längre än längsta pass (eller vars arbetsdygn är slut) utan utcheckning stängs och flaggas för granskning.
+  result.autoClosed = await autoCloseForgottenEntries(db, now);
 
   // 1. Glömd utcheckning: en påminnelse per pass, aldrig en ändrad tid.
   const open = await db.bollplockareSession.findMany({
@@ -42,8 +43,8 @@ export async function runBollplockareSweeps(db: PrismaClient, now = new Date()):
         await notify(tx, {
           userIds: [s.entry.employee.userId],
           type: "CLOCK_OUT_REMINDER",
-          title: "Glömt klocka ut?",
-          body: `Du har varit incheckad sedan ${formatTime(s.entry.registeredStartsAt!)}. Är du klar? Klocka ut i appen.`,
+          title: "Du är fortfarande incheckad",
+          body: `Du checkade in ${formatTime(s.entry.registeredStartsAt!)}. Är du klar? Checka ut i appen. Glömmer du det stängs passet automatiskt efter ${settings.maxShiftMinutes} min och admin måste granska tiden.`,
           linkPath: "/bollplockare",
           entityType: "WorkTimeEntry",
           entityId: s.entryId,
@@ -52,8 +53,8 @@ export async function runBollplockareSweeps(db: PrismaClient, now = new Date()):
       await notify(tx, {
         userIds: admins,
         type: "CLOCK_OUT_REMINDER",
-        title: `${fullName(s.entry.employee)} har inte klockat ut`,
-        body: `Incheckad ${formatTime(s.entry.registeredStartsAt!)} (${hours} h sedan). Arbetstiden avslutas inte automatiskt.`,
+        title: `${fullName(s.entry.employee)} är fortfarande incheckad`,
+        body: `Incheckad ${formatTime(s.entry.registeredStartsAt!)} (${hours} h sedan). Passet stängs automatiskt efter ${settings.maxShiftMinutes} min.`,
         linkPath: `/admin/bollplockare/pass/${s.entryId}`,
         entityType: "WorkTimeEntry",
         entityId: s.entryId,
@@ -63,32 +64,7 @@ export async function runBollplockareSweeps(db: PrismaClient, now = new Date()):
     if (done) result.clockOutReminders++;
   }
 
-  // 2. GPS-position som inte kunnat verifieras på länge (ingen avvikelse, bara en uppmärksammad lucka).
-  const stale = await db.bollplockareSession.findMany({
-    where: { entry: { registeredEndsAt: null } },
-    include: { entry: { include: { employee: { select: { firstName: true, lastName: true } } } } },
-  });
-  for (const s of stale) {
-    const last = s.lastPositionAt ?? s.entry.registeredStartsAt!;
-    if (last > minutesAgo(now, GPS_UNVERIFIED_ALERT_MINUTES)) continue;
-    const recent = await db.notification.findFirst({
-      where: { type: "GPS_UNVERIFIED", entityId: s.entryId, createdAt: { gt: minutesAgo(now, GPS_ALERT_REPEAT_MINUTES) } },
-      select: { id: true },
-    });
-    if (recent) continue;
-    await notify(db, {
-      userIds: admins,
-      type: "GPS_UNVERIFIED",
-      title: `GPS-positionen för ${fullName(s.entry.employee)} kan inte verifieras`,
-      body: `Senast verifierad position: ${formatTime(last)}. Arbetstiden räknas som vanligt tills positionen är tillbaka.`,
-      linkPath: `/admin/bollplockare/pass/${s.entryId}`,
-      entityType: "WorkTimeEntry",
-      entityId: s.entryId,
-    });
-    result.gpsAlerts++;
-  }
-
-  // 3. Uteblivna incheckningar och påminnelser om kommande pass.
+  // 2. Uteblivna incheckningar och påminnelser om kommande pass.
   const today = stockholmDateOf(now);
   const dates = [addDaysToDateString(today, -1), today];
   const shifts = await db.shift.findMany({
@@ -104,7 +80,7 @@ export async function runBollplockareSweeps(db: PrismaClient, now = new Date()):
         await notify(db, {
           userIds: admins,
           type: "NO_SHOW",
-          title: `${name} har inte klockat in`,
+          title: `${name} har inte checkat in`,
           body: `Rangen stängde ${day.closeTime?.replace(":", ".")}. Ingen incheckning ${settings.noShowAfterMinutes} minuter efter stängning.`,
           linkPath: "/admin/bollplockare",
           entityType: "Shift",
@@ -119,7 +95,7 @@ export async function runBollplockareSweeps(db: PrismaClient, now = new Date()):
           userIds: [shift.assignedEmployee.userId],
           type: "SHIFT_REMINDER",
           title: "Du jobbar i kväll",
-          body: `Rangen stänger ${day.closeTime?.replace(":", ".")}. Du kan klocka in från ${formatTime(day.earliestCheckIn)}.`,
+          body: `Rangen stänger ${day.closeTime?.replace(":", ".")}. Du kan checka in från ${formatTime(day.earliestCheckIn)}.`,
           linkPath: "/bollplockare",
           entityType: "Shift",
           entityId: shift.id,

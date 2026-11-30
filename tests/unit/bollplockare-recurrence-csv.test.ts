@@ -35,6 +35,10 @@ describe("CSV för svensk Excel", () => {
   it("skyddar mot formelinjektion i fri text", () => {
     for (const bad of ["=SUM(A1)", "+1", "-1+1", "@cmd", "\tx"]) expect(csvCell(bad).replace(/^"/, "")).toMatch(/^'/);
     expect(csvCell(-5)).toBe("-5"); // tal från appen prefixas inte
+    // negativa belopp skrivna som text av appen (justeringar) är tal och prefixas inte, men formler som börjar med minus gör det
+    expect(csvCell("-75,00")).toBe("-75,00");
+    expect(csvCell("-0,50")).toBe("-0,50");
+    for (const bad of ["-1+1", "-SUM(A1)", "-75,00+1", "-1;2"]) expect(csvCell(bad).replace(/^"/, "")).toMatch(/^'/);
   });
   it("BOM, CRLF och rubrikrad", () => {
     const csv = toCsv(["Anställd", "Tid"], [["Åsa", 1.25]]);

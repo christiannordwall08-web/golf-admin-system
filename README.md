@@ -3,13 +3,13 @@
 Administrationssystem för golfanläggningens personal: scheman, passbyten, arbetstid, löneunderlag och dagsavslut.
 En gemensam webbapplikation för tre roller: **Admin**, **Golfshop** och **Bollplockare**.
 
-> **Status:** Etapp 1 (grundstruktur) är klar och Admin har fått sina första riktiga sidor. Det finns **två separata inloggningar**
-> (Admin och Anställd), en adminöversikt, personal med löner och timmar, och hela scheman för Golfshop och Bollplockare (visning).
-> Anställd ser sin egen start, sitt schema och sina timmar. **Admin kan skapa, ändra, ställa in, återställa och publicera pass** (`/admin/schema`).
-> **Nytt:** inloggningsvalet Admin/Anställd följt av arbetsplatsval (golfshop, bollplockare eller båda), notiser, dagsavslut med bilduppladdning, passbyten
-> (Golfshop och Bollplockare) och **hela bollplockarmodulen**: pass utan fast sluttid, klocka in/ut, GPS-geofencing med säkerhetsmarginal, automatiska pauser,
-> Admins realtidsöversikt med karta, arbetstidsrapporter, korrigeringar och CSV-export. Se [docs/BOLLPLOCKARE-GPS.md](docs/BOLLPLOCKARE-GPS.md).
-> Golfshops automatiska tidsregistrering från schemat och månadsrapportens låsning byggs fortfarande. Se [Etapper och status](#etapper-och-status).
+> **Status:** Admin, Golfshop och Bollplockare är byggda och provade lokalt: två separata inloggningar (Admin och Anställd), personalhantering (skapa och
+> hantera konton, administratörer, timlön, lönetyp, avsluta anställning), scheman med kopiering, passbyten, ledighet och tillgänglighet, kollegors schema, justering i låst månad, tvåfaktor för administratörer, dagsavslut med bild, notiser, revisionslogg, eget
+> lösenord och **hela bollplockarmodulen** (pass utan fast sluttid, checka in/ut med positionskontroll (en gång vid in- och en gång vid utcheckning, säkerhetsmarginal), automatisk stängning av glömda pass, översikt över incheckade,
+> rangens arbetsområde, stängningstider för vardag och helg). Arbetstid godkänns (Golfshop från schemat, bollplockare från klockan), korrigeras och **låses per månad**
+> med CSV-export. Se [docs/BOLLPLOCKARE-GPS.md](docs/BOLLPLOCKARE-GPS.md) och [docs/DRIFT.md](docs/DRIFT.md).
+> **Inte klart för skarp drift än:** hosting och HTTPS, backup som provats, oberoende säkerhetsgranskning, test på riktig telefon, integritetsdokument (GDPR, MBL),
+> Excel/PDF-export, OB/raster. Se [Etapper och status](#etapper-och-status).
 
 ## Två inloggningar
 
@@ -103,6 +103,7 @@ från schemat (t.ex. "öppnar") och visas vid passet.
 | `npm run db:migrate` | Skapa och applicera en ny migration efter schemaändring (utveckling) |
 | `npm run db:deploy` | Applicera befintliga migrationer (utveckling och produktion) |
 | `npm run db:import -- <fil>` | Importera schema/personal från en JSON-fil i `.local/` (lokalt, se ovan) |
+| `npm run db:import-area -- --osm-way <id>` | Lägg in rangens arbetsområde (GPS) i den lokala databasen, från OpenStreetMap eller en fil (se docs/BOLLPLOCKARE-GPS.md) |
 | `npm run db:generate` | Generera Prisma-klienten (körs även vid `npm install`) |
 
 ## Teknik
@@ -127,6 +128,8 @@ docs/                 Arkitektur, datamodell, API-kontrakt, samarbetsregler, Bol
 ## Dokumentation
 
 - [**Kom igång på din egen dator** (egen localhost, steg för steg)](docs/KOM-IGANG.md)
+- [**Drift: hosting, HTTPS, backup, cron, Docker**](docs/DRIFT.md)
+- [Testmånaden: en hel arbetsmånad som körs på sekunder](docs/TESTMANAD.md)
 - [Arkitektur och teknikval](docs/ARCHITECTURE.md)
 - [Datamodell: hur personal, pass, lön och tid hänger ihop](docs/DATA-MODEL.md)
 - [API- och tjänstekontrakt](docs/API-CONTRACTS.md)
@@ -139,8 +142,8 @@ docs/                 Arkitektur, datamodell, API-kontrakt, samarbetsregler, Bol
 | Etapp | Innehåll | Status |
 |---|---|---|
 | 1 | Grundstruktur, databas, roller, inloggning, designsystem, dokumentation | **Klar** |
-| 2 | Admin: dashboard, personalregister, profiler, scheman, publicering | **Delvis:** dashboard, personal & löner, profil och schema (visning) klara. Skapa, ändra, ställ in/återställ och publicera pass klart. Kopiera vecka/månad, personhantering, lösenord och notiser återstår |
-| 3 | Golfshop: startsida, schema, godkännande, passbyten | **Delvis:** start, mitt schema och mina timmar klara. Godkänna pass och passbyten återstår |
-| 4 | Automatisk tidsregistrering, timlön, månadsrapporter, export | **Delvis:** bollplockarnas registrerade tid, granskning, godkännande, korrigering och CSV klara. Golfshops automatiska registrering från schema och månadslåsning återstår |
+| 2 | Admin: dashboard, personalregister, profiler, scheman, publicering | **Klar:** dashboard, personal & löner, profil, schema (skapa, ändra, ställ in/återställ, publicera, **kopiera vecka/månad**), **skapa och hantera personal** (konton, administratörer, timlön, lönetyp, uppgifter, avsluta anställning, fler arbetsplatser), eget lösenord, notiser och **revisionslogg** |
+| 3 | Golfshop: startsida, schema, godkännande, passbyten | **Klar:** start, mitt schema, mina timmar, godkänna pass, passbyten, dagsavslut och eget lösenord |
+| 4 | Automatisk tidsregistrering, timlön, månadsrapporter, export | **Delvis:** bollplockarnas registrerade tid, **Golfshops tid från schemat**, granskning, godkännande (ett och ett eller alla utan avvikelser), korrigering, **månadslåsning** och CSV klara. Excel/PDF-export, OB/raster/tillägg och justeringar i en låst månad (`PayrollAdjustment`) återstår |
 | 5 | Dagsavslut (bilduppladdning, lagring, notiser) | **Klar** (lokal lagring `STORAGE_DIR`) |
-| 6 | Kvalitet, säkerhetstest, integration med Bollplockare, driftsättning | Ej påbörjad |
+| 6 | Kvalitet, säkerhetstest, integration med Bollplockare, driftsättning | **Delvis:** produktionsbygge provat med CSP/HSTS, driftguide, Dockerfile (ej provad), revisionslogg. Återstår: hosting, backup/återställning provad, oberoende säkerhetsgranskning, test på riktig telefon, integritetsdokument |

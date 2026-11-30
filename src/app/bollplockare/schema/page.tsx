@@ -44,7 +44,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
     <div className="mx-auto w-full max-w-2xl">
       <PageHeader title="Mitt schema" description={formatMonthYear(ym.year, ym.month)} actions={<MonthNav basePath="/bollplockare/schema" ym={ym} now={now} />} />
       {shifts.some((s) => s.approvalStatus === "PENDING" && dbDateToString(s.localDate) >= today) ? (
-        <Notice tone="warning" title="Du har pass att godkänna" className="mb-4">Godkänn passen nedan så vet admin att du kan jobba.</Notice>
+        <Notice tone="warning" title="Du har pass att bekräfta" className="mb-4">Bekräfta passen nedan så vet admin att du kan jobba.</Notice>
       ) : null}
       <Card>
         <CardContent className="p-0">
@@ -74,7 +74,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                     {future ? (
                       <div className="flex flex-wrap gap-2">
                         {s.approvalStatus === "PENDING" ? (
-                          <form action={approveShiftAction}><input type="hidden" name="shiftId" value={s.id} /><Button type="submit" size="sm">Godkänn passet</Button></form>
+                          <form action={approveShiftAction}><input type="hidden" name="shiftId" value={s.id} /><Button type="submit" size="sm">Bekräfta passet</Button></form>
                         ) : null}
                         <Link href={`/bollplockare/byten/ny?pass=${s.id}`} className={buttonVariants({ variant: "secondary", size: "sm" })}>Byt pass / begär ändring</Link>
                       </div>
@@ -86,7 +86,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
           )}
         </CardContent>
       </Card>
-      <Notice tone="info" className="mt-4">Bollplockare arbetar tills alla bollar är plockade, så passen har ingen fast sluttid. Tiden registreras när du klockar in och ut.</Notice>
+      <Notice tone="info" className="mt-4">Bollplockare arbetar tills alla bollar är plockade, så passen har ingen fast sluttid. Tiden registreras när du checkar in och ut.</Notice>
     </div>
   );
 }

@@ -16,12 +16,11 @@ import { getDb } from "@/server/db";
 import { NotFoundError } from "@/server/errors";
 import { approveEntryAction } from "../../actions";
 import { CorrectionForm } from "../../_components/forms";
-import { GpsBadge } from "../../_components/status";
 
 export const metadata: Metadata = { title: "Arbetspass" };
 
 const EVENT_LABEL: Record<string, string> = {
-  CLOCK_IN: "Klockade in", CLOCK_OUT: "Klockade ut", PAUSE_STARTED: "Tiden pausades (utanför området)", PAUSE_ENDED: "Tiden återupptogs",
+  CLOCK_IN: "Checkade in", CLOCK_OUT: "Checkade ut", PAUSE_STARTED: "Tiden pausades (utanför området)", PAUSE_ENDED: "Tiden återupptogs",
   GPS_UNRELIABLE: "GPS-signal osäker", GPS_MISSING: "GPS-signal saknas", GPS_DENIED: "Platsåtkomst nekad", GPS_RESTORED: "GPS-signal tillbaka",
   CLOCK_OUT_REMINDER: "Påminnelse om utcheckning skickad", ADMIN_CORRECTION: "Admin korrigerade tiden", PAUSE_VOIDED: "Admin rättade en paus",
 };
@@ -53,14 +52,13 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
 
       <Card className="mb-6">
         <CardContent className="grid gap-3 p-5 text-sm sm:grid-cols-3">
-          <p><span className="text-ink-muted">Incheckning</span><br /><b className="text-base tabular-nums">{e.registeredStartsAt ? formatTime(e.registeredStartsAt) : "–"}</b></p>
-          <p><span className="text-ink-muted">Utcheckning</span><br /><b className="text-base tabular-nums">{e.registeredEndsAt ? formatTime(e.registeredEndsAt) : "Pågår"}</b></p>
+          <p><span className="text-ink-muted">Incheckning</span><br /><b className="text-base tabular-nums">{e.registeredStartsAt ? `${formatDateShort(e.registeredStartsAt)} ${formatTime(e.registeredStartsAt)}` : "–"}</b></p>
+          <p><span className="text-ink-muted">Utcheckning</span><br /><b className="text-base tabular-nums">{e.registeredEndsAt ? `${formatDateShort(e.registeredEndsAt)} ${formatTime(e.registeredEndsAt)}` : "Pågår"}</b></p>
           <p><span className="text-ink-muted">Total tid</span><br /><b className="text-base">{row.totalMinutes !== null ? formatDuration(row.totalMinutes) : "–"}</b></p>
-          <p><span className="text-ink-muted">Registrerade pauser</span><br /><b className="text-base">{row.pausedMinutes} min ({row.pauseCount})</b></p>
+          {pauses.length > 0 ? <p><span className="text-ink-muted">Pauser (äldre pass)</span><br /><b className="text-base">{row.pausedMinutes} min ({row.pauseCount})</b></p> : null}
           <p><span className="text-ink-muted">Registrerad arbetstid</span><br /><b className="text-base">{formatDuration(e.registeredMinutes)}</b></p>
           <p><span className="text-ink-muted">Godkänd tid</span><br /><b className="text-base">{e.approvedMinutes !== null ? formatDuration(e.approvedMinutes) : "Ej godkänd"}</b>{e.approvedBy ? <span className="block text-xs text-ink-muted">av {person(e.approvedBy)}</span> : null}</p>
           {s?.reviewReasons.length && !approved ? <p className="sm:col-span-3"><span className="text-ink-muted">Därför granskas passet:</span> {s.reviewReasons.join(", ")}</p> : null}
-          {!ended && s ? <p className="sm:col-span-3"><span className="text-ink-muted">GPS just nu:</span> <GpsBadge status={s.gpsStatus === "NONE" ? "NONE" : s.gpsStatus} /> {s.lastPositionAt ? <span className="text-ink-muted">senast verifierad {formatTime(s.lastPositionAt)}</span> : null}</p> : null}
         </CardContent>
       </Card>
 
@@ -86,10 +84,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           </CardContent>
         </Card>
       ) : null}
-      {ended && approved ? <Notice tone="success" className="mb-6">Tiden är {statusLabel(e.status).toLowerCase()}. Ändringar görs i den låsta/avstämda rapporten.</Notice> : null}
+      {ended && approved ? <Notice tone="success" className="mb-6">Tiden är {statusLabel(e.status).toLowerCase()}. Behöver den ändras gör du det under Godkänn tid & lön (om månaden är stängd för lön: som en justering).</Notice> : null}
 
+      {pauses.length > 0 ? (
       <Card className="mb-6">
-        <CardHeader><CardTitle>Pauser (geografiska avvikelser)</CardTitle></CardHeader>
+        <CardHeader><CardTitle>Pauser (äldre pass)</CardTitle><CardDescription>Pass före ändringen hade löpande GPS-kontroll. Nya pass har inga pauser.</CardDescription></CardHeader>
         <CardContent className="p-0">
           {pauses.length === 0 ? <EmptyState title="Inga pauser" /> : (
             <TableWrap className="rounded-none border-0 shadow-none">
@@ -110,6 +109,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           )}
         </CardContent>
       </Card>
+      ) : null}
 
       <Card className="mb-6">
         <CardHeader><CardTitle>Historik för passet</CardTitle><CardDescription>Händelser i tidsordning. Innehåller aldrig koordinater.</CardDescription></CardHeader>
@@ -117,8 +117,9 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <ul className="divide-y divide-line">
             {(s?.events ?? []).map((ev) => (
               <li key={ev.id} className="flex flex-wrap gap-x-3 px-5 py-2 text-sm">
-                <span className="w-14 tabular-nums text-ink-muted">{formatTime(ev.at)}</span><span>{EVENT_LABEL[ev.type] ?? ev.type}</span>
+                <span className="w-28 shrink-0 tabular-nums text-ink-muted">{formatDateShort(ev.at)} {formatTime(ev.at)}</span><span>{EVENT_LABEL[ev.type] ?? ev.type}</span>
                 {ev.data && typeof ev.data === "object" && "distanceM" in ev.data ? <span className="text-ink-muted">({String((ev.data as { distanceM: number }).distanceM)} m från gränsen)</span> : null}
+                {ev.data && typeof ev.data === "object" && "claimedEndedAt" in ev.data ? <span className="text-ink-muted">Angiven sluttid {formatTime(new Date(String((ev.data as { claimedEndedAt: string }).claimedEndedAt)))}, utcheckning gjord {formatTime(new Date(String((ev.data as { pressedAt: string }).pressedAt)))}</span> : null}
               </li>
             ))}
           </ul>

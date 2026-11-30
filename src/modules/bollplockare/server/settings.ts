@@ -15,13 +15,16 @@ import { type RangeDay, type RangeSettingsLike, openEndedWindow, rangeDay } from
  */
 export type BollplockareSettingsData = {
   defaultCloseTime: string;
+  /** Lördag, söndag och allmän helgdag. Null = samma tid som övriga dagar. */
+  weekendCloseTime: string | null;
   checkInMarginMinutes: number;
-  verificationSeconds: number;
   maxAccuracyMeters: number;
   staleAfterSeconds: number;
-  returnHysteresisMeters: number;
   gpsRetentionDays: number;
+  /** "Du är fortfarande incheckad": påminnelse så här många minuter efter incheckning. */
   clockOutReminderMinutes: number;
+  /** Längsta pass: ett pass utan utcheckning stängs automatiskt efter så här många minuter och märks för granskning. */
+  maxShiftMinutes: number;
   noShowAfterMinutes: number;
 };
 
@@ -31,37 +34,37 @@ const int = (min: number, max: number, label: string) =>
 
 export const settingsSchema = z.object({
   defaultCloseTime: timeStr,
+  weekendCloseTime: z.preprocess((v) => (v === "" || v === undefined ? null : v), timeStr.nullable()),
   checkInMarginMinutes: int(0, 180, "Incheckningsmarginal"),
-  verificationSeconds: int(5, 600, "Verifieringstid"),
   maxAccuracyMeters: int(5, 500, "Högsta GPS-osäkerhet"),
   staleAfterSeconds: int(30, 3600, "Gammal position efter"),
-  returnHysteresisMeters: int(0, 100, "Återupptagningsmarginal"),
   gpsRetentionDays: int(1, 365, "Lagringstid för positioner"),
   clockOutReminderMinutes: int(30, 1440, "Påminnelse om utcheckning"),
+  maxShiftMinutes: int(60, 1440, "Längsta pass"),
   noShowAfterMinutes: int(5, 480, "Utebliven incheckning efter"),
 });
 
 export const DEFAULT_SETTINGS: BollplockareSettingsData = {
   defaultCloseTime: "20:00",
+  weekendCloseTime: null,
   checkInMarginMinutes: 20,
-  verificationSeconds: 30,
   maxAccuracyMeters: 50,
   staleAfterSeconds: 120,
-  returnHysteresisMeters: 10,
   gpsRetentionDays: 30,
-  clockOutReminderMinutes: 240,
+  clockOutReminderMinutes: 120,
+  maxShiftMinutes: 180,
   noShowAfterMinutes: 30,
 };
 
 const settingsFields = (r: BollplockareSettingsData): BollplockareSettingsData => ({
   defaultCloseTime: r.defaultCloseTime,
+  weekendCloseTime: r.weekendCloseTime,
   checkInMarginMinutes: r.checkInMarginMinutes,
-  verificationSeconds: r.verificationSeconds,
   maxAccuracyMeters: r.maxAccuracyMeters,
   staleAfterSeconds: r.staleAfterSeconds,
-  returnHysteresisMeters: r.returnHysteresisMeters,
   gpsRetentionDays: r.gpsRetentionDays,
   clockOutReminderMinutes: r.clockOutReminderMinutes,
+  maxShiftMinutes: r.maxShiftMinutes,
   noShowAfterMinutes: r.noShowAfterMinutes,
 });
 
@@ -82,7 +85,7 @@ export async function updateSettings(db: PrismaClient, actor: Actor, raw: unknow
     await writeAudit(tx, { actorId: actor.id, action: "BOLLPLOCKARE_SETTINGS_CHANGED", entityType: "BollplockareSettings", entityId: "default", before, after: data });
   });
   // Ändrad stängningstid eller marginal flyttar tidigaste incheckning för alla kommande pass.
-  if (before.defaultCloseTime !== data.defaultCloseTime || before.checkInMarginMinutes !== data.checkInMarginMinutes) {
+  if (before.defaultCloseTime !== data.defaultCloseTime || before.weekendCloseTime !== data.weekendCloseTime || before.checkInMarginMinutes !== data.checkInMarginMinutes) {
     await resyncOpenEndedShifts(db, actor, now);
   }
   return data;
@@ -225,7 +228,8 @@ export async function resyncOpenEndedShifts(db: PrismaClient, actor: Actor | nul
   let changed = 0;
   for (const s of shifts) {
     const date = dbDateToString(s.localDate);
-    const window = openEndedWindow(rangeDay(date, settings, byDate.get(date)));
+    const day = rangeDay(date, settings, byDate.get(date));
+    const window = openEndedWindow(day);
     if (!window) continue;
     if (window.startsAt.getTime() === s.startsAt.getTime() && window.endsAt.getTime() === s.endsAt.getTime()) continue;
     await db.$transaction(async (tx) => {
@@ -236,7 +240,7 @@ export async function resyncOpenEndedShifts(db: PrismaClient, actor: Actor | nul
           userIds: [s.assignedEmployee.userId],
           type: "SHIFT_CHANGED",
           title: `Ändrad incheckningstid ${formatDateLong(localToInstant(date, "12:00"))}`,
-          body: `Rangen stänger ${(byDate.get(date)?.closeTime ?? settings.defaultCloseTime).replace(":", ".")}. Du kan klocka in från ${formatTime(earliest)}.`,
+          body: `Rangen stänger ${(day.closeTime ?? settings.defaultCloseTime).replace(":", ".")}. Du kan klocka in från ${formatTime(earliest)}.`,
           linkPath: "/bollplockare/schema",
           entityType: "Shift",
           entityId: s.id,

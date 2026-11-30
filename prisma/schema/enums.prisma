@@ -111,6 +111,21 @@ enum NotificationType {
   NO_SHOW
   WORKTIME_CORRECTED
   SHIFT_REMINDER
+  TIME_OFF_REQUESTED
+  TIME_OFF_DECIDED
+  TIME_OFF_CANCELLED
+}
+
+enum TimeOffKind {
+  UNAVAILABLE
+  VACATION
+}
+
+enum TimeOffStatus {
+  PENDING
+  APPROVED
+  DENIED
+  CANCELLED
 }
 
 enum SwapKind {

@@ -7,7 +7,12 @@ import { SESSION_COOKIE_NAME } from "@/server/auth/constants";
  * sessionen och rollen mot databasen via src/server/auth/current-user.ts.
  */
 export function proxy(request: NextRequest) {
-  if (request.cookies.has(SESSION_COOKIE_NAME)) return NextResponse.next();
+  if (request.cookies.has(SESSION_COOKIE_NAME)) {
+    // Sökvägen skickas vidare så att layouts kan veta var man är (används för att leda administratörer utan tvåfaktor till Mitt konto).
+    const headers = new Headers(request.headers);
+    headers.set("x-pathname", request.nextUrl.pathname);
+    return NextResponse.next({ request: { headers } });
+  }
 
   const login = new URL("/login", request.url);
   login.searchParams.set("next", request.nextUrl.pathname + request.nextUrl.search);

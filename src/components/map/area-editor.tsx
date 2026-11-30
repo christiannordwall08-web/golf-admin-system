@@ -1,11 +1,12 @@
 "use client";
 
 import type * as Leaflet from "leaflet";
-import { Crosshair, Eraser, FlaskConical, LocateFixed, MousePointerClick, Plus, Save, Undo2 } from "lucide-react";
+import { ClipboardPaste, Crosshair, Eraser, FlaskConical, LocateFixed, MousePointerClick, Plus, Save, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Notice } from "@/components/ui/notice";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { parseAreaInput } from "@/modules/bollplockare/domain/area-input";
 import { type Ring, bufferRingPreview, classifyPosition, parseRings } from "@/modules/bollplockare/domain/geo";
 import { saveWorkAreaAction } from "@/app/admin/bollplockare/actions";
 import { COLORS, createMap, loadLeaflet } from "./leaflet-base";
@@ -30,6 +31,8 @@ export function AreaEditor({ initialRings, initialMargin, version }: { initialRi
   const [mode, setMode] = useState<Mode>("draw");
   const [info, setInfo] = useState<{ tone: "success" | "danger" | "info" | "warning"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
   const [currentVersion, setCurrentVersion] = useState(version);
   const [counts, setCounts] = useState(ringsRef.current.map((r) => r.length));
   const stateRef = useRef({ active, margin, mode });
@@ -153,6 +156,19 @@ export function AreaEditor({ initialRings, initialMargin, version }: { initialRi
       { enableHighAccuracy: true, timeout: 10_000 },
     );
   }
+  /** Läser in inklistrade koordinater som ett utkast på kartan. Inget sparas förrän Admin trycker Spara. */
+  function importPasted() {
+    const r = parseAreaInput(pasteText);
+    if (!r.ok) return setInfo({ tone: "danger", text: r.message });
+    ringsRef.current = r.rings.map((ring) => ring.map((p) => [p[0], p[1]] as [number, number]));
+    setActive(0);
+    refreshCounts();
+    redraw();
+    mapRef.current?.fitBounds(ringsRef.current.flat(), { padding: [30, 30] });
+    setPasteOpen(false);
+    setPasteText("");
+    setInfo({ tone: "info", text: `Området är inläst (${r.rings.length} delområde, ${r.rings.reduce((n, x) => n + x.length, 0)} hörn) men inte sparat. Kontrollera det på kartan och tryck Spara arbetsområdet.` });
+  }
   async function save() {
     const polygons = ringsRef.current.filter((r) => r.length > 0);
     const check = parseRings(polygons);
@@ -181,7 +197,16 @@ export function AreaEditor({ initialRings, initialMargin, version }: { initialRi
         <Button variant="secondary" size="sm" onClick={undo}><Undo2 className="size-4" aria-hidden /> Ångra punkt</Button>
         <Button variant="ghost" size="sm" onClick={clearAll}><Eraser className="size-4" aria-hidden /> Rensa</Button>
         <Button variant="ghost" size="sm" onClick={locate}><LocateFixed className="size-4" aria-hidden /> Min position</Button>
+        <Button variant="ghost" size="sm" onClick={() => setPasteOpen((o) => !o)} aria-expanded={pasteOpen}><ClipboardPaste className="size-4" aria-hidden /> Klistra in koordinater</Button>
       </div>
+      {pasteOpen ? (
+        <div className="flex flex-col gap-2 rounded-card border border-line bg-white p-3">
+          <label htmlFor="area-paste" className="text-sm font-medium">Klistra in koordinater (JSON)</label>
+          <textarea id="area-paste" value={pasteText} onChange={(e) => setPasteText(e.target.value)} rows={5} spellCheck={false} placeholder={'[[lat, lng], [lat, lng], [lat, lng]]'} className="w-full rounded-lg border border-line p-2 font-mono text-xs" />
+          <p className="text-xs text-ink-muted">Godtar en lista med [lat, lng]-par, filformatet {"{ \"polygons\": [...] }"} eller GeoJSON (Polygon). Det ersätter det som är ritat, men sparas inte förrän du trycker Spara.</p>
+          <div><Button size="sm" onClick={importPasted} disabled={!pasteText.trim()}>Läs in på kartan</Button></div>
+        </div>
+      ) : null}
       <div ref={el} className="h-[520px] w-full rounded-card border border-line" role="application" aria-label="Karta för att rita arbetsområdet" />
       <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
         <div className="flex flex-wrap items-end gap-4">

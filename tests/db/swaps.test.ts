@@ -109,7 +109,7 @@ describe("passbyte med utvald kollega (DIRECT)", () => {
     await expect(createSwapRequest(db, w.eAct, { shiftId: s, kind: "DIRECT", proposedEmployeeId: w.erik.employee.id, reason: "Mig själv", now: NOW })).rejects.toThrow();
     await expect(createSwapRequest(db, w.eAct, { shiftId: s, kind: "DIRECT", proposedEmployeeId: w.olle.employee.id, reason: "Krock", now: NOW })).rejects.toThrow(/krockar/);
     await expect(createSwapRequest(db, w.eAct, { shiftId: s, kind: "DIRECT", reason: "Ingen vald", now: NOW })).rejects.toThrow(/kollega/);
-    await expect(createSwapRequest(db, w.eAct, { shiftId: s, kind: "DIRECT", proposedEmployeeId: w.pia.employee.id, reason: "", now: NOW })).rejects.toThrow(/anledning/);
+    await expect(createSwapRequest(db, w.eAct, { shiftId: s, kind: "DIRECT", proposedEmployeeId: w.pia.employee.id, reason: "", now: NOW })).rejects.toThrow(/meddelande/);
     await createSwapRequest(db, w.eAct, { shiftId: s, kind: "DIRECT", proposedEmployeeId: w.pia.employee.id, reason: "Pia kan", now: NOW });
     await expect(createSwapRequest(db, w.eAct, { shiftId: s, kind: "OPEN", reason: "Dubbelt", now: NOW })).rejects.toBeInstanceOf(ConflictError);
   });
@@ -273,5 +273,77 @@ describe("den anställde godkänner sitt pass", () => {
     await expect(approveMyShift(db, w.eAct, s, NOW)).rejects.toThrow(/inställt/);
     const old = await w.shift(w.erik, "2026-11-22");
     await expect(approveMyShift(db, w.eAct, old, new Date("2026-11-23T12:00:00Z"))).rejects.toThrow(/redan varit/);
+  });
+});
+
+describe("lördagen jag inte kan jobba: fråga en kollega direkt", () => {
+  const SAT1 = "2026-11-28";
+  const SAT2 = "2026-12-05";
+
+  it("be Olle ta mitt pass: bara Olle får förfrågan, med datum och tid, och han kan acceptera", async () => {
+    const w = await world("GOLFSHOP");
+    const mine = await w.shift(w.erik, SAT1);
+    const { id } = await createSwapRequest(db, w.eAct, { shiftId: mine, kind: "DIRECT", proposedEmployeeId: w.olle.employee.id, reason: "Släktträff", now: NOW });
+    const toOlle = (await listMyNotifications(db, w.olle.user!.id)).find((n) => n.type === "SWAP_REQUESTED")!;
+    expect(toOlle.title).toBe("Erik X frågar om du kan ta passet lördag 28 november, 11.00–15.00");
+    expect(toOlle.body).toContain("Släktträff");
+    expect(toOlle.linkPath).toBe(`/golfshop/byten/${id}`);
+    // en kollega som inte frågats får ingenting och kan inte öppna förfrågan
+    expect(await listMyNotifications(db, w.pia.user!.id)).toHaveLength(0);
+    await expect(getSwapDetail(db, w.pAct, id)).rejects.toBeInstanceOf(NotFoundError);
+
+    const d = await getSwapDetail(db, w.oAct, id);
+    expect(d.canRespond).toBe(true);
+    expect(d.row).toMatchObject({ kind: "DIRECT", requester: "Erik X", colleague: "Olle X", shiftDate: SAT1, shiftTime: "11.00–15.00", counterDate: null, counterTime: null });
+    await respondToSwap(db, w.oAct, id, { accept: true, now: NOW });
+    await decideSwap(db, w.admin, id, { approve: true, now: NOW });
+    expect((await db.shift.findUniqueOrThrow({ where: { id: mine } })).assignedEmployeeId).toBe(w.olle.employee.id);
+  });
+
+  it("byta pass: Erik tar Olles lördag nästa vecka mot sin egen. Olle ser båda passen i notisen och i listan", async () => {
+    const w = await world("GOLFSHOP");
+    const mine = await w.shift(w.erik, SAT1);
+    const his = await w.shift(w.olle, SAT2);
+    await w.shift(w.pia, SAT2); // Pia jobbar också nästa lördag, men frågas inte
+
+    // kollegans pass kommer med person och tid, så att formuläret kan visa bara Olles
+    const theirs = await listColleagueShifts(db, w.eAct, "GOLFSHOP", NOW);
+    expect(theirs.filter((s) => s.employeeId === w.olle.employee.id).map((s) => [s.id, s.date, s.time])).toEqual([[his, SAT2, "11.00–15.00"]]);
+
+    const { id } = await createSwapRequest(db, w.eAct, { shiftId: mine, kind: "EXCHANGE", counterShiftId: his, reason: "Kan du byta?", now: NOW });
+    const toOlle = (await listMyNotifications(db, w.olle.user!.id)).find((n) => n.type === "SWAP_REQUESTED")!;
+    expect(toOlle.title).toBe("Erik X vill byta pass med dig");
+    expect(toOlle.body).toContain("Du tar lördag 28 november, 11.00–15.00.");
+    expect(toOlle.body).toContain("Erik X tar ditt pass lördag 5 december, 11.00–15.00.");
+    expect(await listMyNotifications(db, w.pia.user!.id)).toHaveLength(0);
+
+    const [row] = await listMySwaps(db, w.oAct, "GOLFSHOP");
+    expect(row).toMatchObject({ kind: "EXCHANGE", needsMyAnswer: true, shiftDate: SAT1, shiftTime: "11.00–15.00", counterDate: SAT2, counterTime: "11.00–15.00", colleague: "Olle X" });
+
+    await respondToSwap(db, w.oAct, id, { accept: true, now: NOW });
+    expect((await listMyNotifications(db, w.erik.user!.id)).find((n) => n.type === "SWAP_COLLEAGUE_ACCEPTED")!.title).toBe("Olle X kan byta pass med dig");
+    await decideSwap(db, w.admin, id, { approve: true, now: NOW });
+    const [a, b] = await Promise.all([db.shift.findUniqueOrThrow({ where: { id: mine } }), db.shift.findUniqueOrThrow({ where: { id: his } })]);
+    expect([a.assignedEmployeeId, b.assignedEmployeeId]).toEqual([w.olle.employee.id, w.erik.employee.id]);
+  });
+
+  it("bollplockare: tiden visas som incheckning från, eftersom passet saknar fast slut", async () => {
+    const w = await world("BOLLPLOCKARE");
+    const mine = await w.shift(w.erik, SAT1);
+    const { id } = await createSwapRequest(db, w.eAct, { shiftId: mine, kind: "DIRECT", proposedEmployeeId: w.olle.employee.id, reason: "Förhinder", now: NOW });
+    const d = await getSwapDetail(db, w.oAct, id);
+    expect(d.row.shiftTime).toMatch(/^incheckning från \d{2}\.\d{2}$/);
+  });
+});
+
+describe("kollega utan inloggning", () => {
+  it("visas inte som kollega och kan inte väljas (de kan aldrig svara)", async () => {
+    const w = await world();
+    const utan = await makeEmployee(db, { firstName: "Ulla", lastName: "Y", category: "BOLLPLOCKARE", withUser: false });
+    const s = await w.shift(w.erik, A);
+    await w.shift(utan, B);
+    expect((await listColleagues(db, w.eAct, "BOLLPLOCKARE")).map((c) => c.id)).not.toContain(utan.employee.id);
+    expect((await listColleagueShifts(db, w.eAct, "BOLLPLOCKARE", NOW)).some((c) => c.employeeId === utan.employee.id)).toBe(false);
+    await expect(createSwapRequest(db, w.eAct, { shiftId: s, kind: "DIRECT", proposedEmployeeId: utan.employee.id, reason: "Förhinder", now: NOW })).rejects.toThrow(/ingen inloggning/);
   });
 });
