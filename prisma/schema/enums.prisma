@@ -50,6 +50,8 @@ enum AssignmentChangeReason {
   INITIAL
   ADMIN_REASSIGNMENT
   SHIFT_SWAP
+  /// Passet skapades när någon fick ett ledigt pass (OpenShift).
+  OPEN_SHIFT
 }
 
 enum SwapRequestStatus {
@@ -114,6 +116,11 @@ enum NotificationType {
   TIME_OFF_REQUESTED
   TIME_OFF_DECIDED
   TIME_OFF_CANCELLED
+  OPEN_SHIFT_POSTED
+  OPEN_SHIFT_CLAIMED
+  OPEN_SHIFT_ASSIGNED
+  OPEN_SHIFT_NOT_ASSIGNED
+  OPEN_SHIFT_CANCELLED
 }
 
 enum TimeOffKind {

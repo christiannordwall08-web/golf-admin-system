@@ -3,6 +3,7 @@
 import {
   ArrowLeftRight,
   CalendarDays,
+  CalendarPlus,
   Camera,
   Clock,
   FileSpreadsheet,
@@ -34,6 +35,7 @@ export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   map: MapIcon,
   settings: Settings,
   user: User,
+  open: CalendarPlus,
 };
 
 export function NavLinks({ items, onNavigate }: { items: NavItem[]; onNavigate?: () => void }) {

@@ -146,6 +146,10 @@ const ALL_PERMISSIONS = [
   "timeoff:request",
   "timeoff:decide",
   "shift:read:team",
+  // Lediga pass: personal tar/anmäler intresse, Admin lägger ut, väljer och drar in. Schemainställningar (Admin).
+  "openshift:claim",
+  "openshift:manage",
+  "settings:scheduling",
   // Arbetstid och lön
   "worktime:read:own",
   "worktime:read:all",
@@ -173,6 +177,7 @@ const STAFF_COMMON: readonly Permission[] = [
   "swap:request",
   "timeoff:request",
   "shift:read:team",
+  "openshift:claim",
   "worktime:read:own",
   "worktime:clock",
   "notifications:read:own",
