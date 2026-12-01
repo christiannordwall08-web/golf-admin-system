@@ -19,7 +19,9 @@ import { formatDateLong, formatMonthYear, formatTimeRange, localToInstant, stock
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { NotFoundError } from "@/server/errors";
-import { getEmployeeProfile } from "@/server/queries/profile";
+import { getEmployeeProfile, getEmployeeYear } from "@/server/queries/profile";
+import { ScheduleCalendar } from "@/components/schedule/schedule-calendar";
+import type { YearSummary } from "@/domain/employee-year";
 
 export const metadata: Metadata = { title: "Personalprofil" };
 
@@ -36,8 +38,12 @@ export default async function EmployeeProfilePage({
   const ym = parseMonthParam(sp.m, now);
 
   let p;
+  let year: YearSummary;
   try {
-    p = await getEmployeeProfile(getDb(), toActor(session), id, { ...ym, now });
+    [p, year] = await Promise.all([
+      getEmployeeProfile(getDb(), toActor(session), id, { ...ym, now }),
+      getEmployeeYear(getDb(), toActor(session), id, { year: ym.year, now }),
+    ]);
   } catch (e) {
     if (e instanceof NotFoundError) notFound();
     throw e;
@@ -129,9 +135,38 @@ export default async function EmployeeProfilePage({
           </CardContent>
         </Card>
 
+        <YearCard year={year} hourlyPaid={p.hourlyPaid} />
+
         <Card className="mt-6">
           <CardHeader>
-            <CardTitle>Pass i {formatMonthYear(ym.year, ym.month)}</CardTitle>
+            <CardTitle>Kalender {formatMonthYear(ym.year, ym.month)}</CardTitle>
+            <CardDescription>Klicka på ett pass för att ändra det. Byt månad uppe till höger.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ScheduleCalendar
+              ym={ym}
+              now={now}
+              emptyText="Inga pass den här månaden."
+              shiftHref={(shiftId) => `/admin/schema/pass/${shiftId}`}
+              shifts={p.shifts.map((s) => ({
+                id: s.id,
+                localDate: s.localDate,
+                startsAt: s.startsAt,
+                endsAt: s.endsAt,
+                minutes: s.minutes,
+                category: p.category,
+                phase: s.phase,
+                approvalStatus: s.approvalStatus,
+                openEnded: s.openEnded,
+                note: s.note,
+              }))}
+            />
+          </CardContent>
+        </Card>
+
+        <Card className="mt-6">
+          <CardHeader>
+            <CardTitle>Pass i {formatMonthYear(ym.year, ym.month)} som lista</CardTitle>
             <CardDescription>Varje pass med timlön och preliminär ersättning (bara genomförda pass).</CardDescription>
           </CardHeader>
           <CardContent className="p-0">
@@ -172,5 +207,46 @@ export default async function EmployeeProfilePage({
           </CardContent>
         </Card>
     </>
+  );
+}
+
+const MONTH_SHORT = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+
+/** Året i siffror: totalt och en stapel per månad (godkända timmar). Bara godkänd tid ger ersättning. */
+function YearCard({ year, hourlyPaid }: { year: YearSummary; hourlyPaid: boolean }) {
+  const max = Math.max(...year.months.map((m) => m.approvedMinutes), 1);
+  return (
+    <Card className="mt-6">
+      <CardHeader>
+        <CardTitle>Hittills {year.year}</CardTitle>
+        <CardDescription>Godkänd tid och ersättning enligt timlönen som gällde varje dag. Preliminär tid räknas inte.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-6">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard label="Genomförda pass" value={String(year.shiftsDone)} hint={`${year.shiftsUpcoming} kommande`} />
+          <StatCard label="Godkänd tid" value={formatDuration(year.approvedMinutes)} />
+          <StatCard
+            label="Godkänd ersättning"
+            value={hourlyPaid ? formatSek(year.compensationOre) : "–"}
+            hint={!hourlyPaid ? "Ingår inte i timlön" : year.entriesMissingRate > 0 ? `Timlön saknas för ${year.entriesMissingRate} dagar` : "Före skatt, utan semesterersättning"}
+          />
+          <StatCard label="Inställda / frånvaro" value={`${year.shiftsCancelled} / ${year.shiftsAbsent}`} />
+        </div>
+        <figure>
+          <figcaption className="mb-2 text-sm font-medium">Godkända timmar per månad</figcaption>
+          <ul className="grid gap-1.5">
+            {year.months.map((m) => (
+              <li key={m.month} className="grid grid-cols-[2.5rem_minmax(0,1fr)_4.5rem] items-center gap-3 text-sm">
+                <span className="text-ink-muted">{MONTH_SHORT[m.month - 1]}</span>
+                <span className="h-3 overflow-hidden rounded-full bg-stone-100" aria-hidden>
+                  <span className="block h-full rounded-full bg-brand-600" style={{ width: `${(m.approvedMinutes / max) * 100}%` }} />
+                </span>
+                <span className="text-right tabular-nums whitespace-nowrap">{m.approvedMinutes ? formatDuration(m.approvedMinutes) : "–"}</span>
+              </li>
+            ))}
+          </ul>
+        </figure>
+      </CardContent>
+    </Card>
   );
 }

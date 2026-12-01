@@ -1,4 +1,5 @@
 import { type HourShift, type ShiftPhase, estimateCompensation, summarizeShifts, shiftMinutes, shiftPhase } from "@/domain/hours";
+import { type YearSummary, summarizeEmployeeYear } from "@/domain/employee-year";
 import { compensationOre } from "@/domain/money";
 import { type RatePeriod, resolveRateForDate } from "@/domain/pay-rates";
 import type { WorkCategory } from "@/domain/roles";
@@ -171,4 +172,28 @@ export async function getEmployeeProfile(
     shiftsMissingRate: scheduled.shiftsMissingRate,
     shifts,
   };
+}
+
+/**
+ * En anställds år (Admins personsida): pass, godkänd tid och godkänd ersättning, totalt och per månad.
+ * Uträkningen är en ren funktion (`summarizeEmployeeYear`); här hämtas bara data.
+ */
+export async function getEmployeeYear(db: DbClient, actor: Actor, employeeId: string, input: { year: number; now?: Date }): Promise<YearSummary> {
+  assertCan(actor, "employees:read:all", "payrates:read:all", "worktime:read:all");
+  const now = input.now ?? new Date();
+  const from = dateStringToDbDate(`${input.year}-01-01`);
+  const to = dateStringToDbDate(`${input.year + 1}-01-01`);
+  const [employee, shifts, entries] = await Promise.all([
+    db.employee.findUnique({ where: { id: employeeId }, select: { payRates: { orderBy: { validFrom: "asc" } } } }),
+    db.shift.findMany({ where: { assignedEmployeeId: employeeId, localDate: { gte: from, lt: to } }, select: { localDate: true, startsAt: true, workStatus: true } }),
+    db.workTimeEntry.findMany({ where: { employeeId, workDate: { gte: from, lt: to } }, select: { workDate: true, approvedMinutes: true } }),
+  ]);
+  if (!employee) throw new NotFoundError("Den anställde finns inte.");
+  return summarizeEmployeeYear({
+    year: input.year,
+    shifts: shifts.map((s) => ({ localDate: dbDateToString(s.localDate), startsAt: s.startsAt, workStatus: s.workStatus })),
+    entries: entries.map((e) => ({ workDate: dbDateToString(e.workDate), approvedMinutes: e.approvedMinutes })),
+    rates: toRatePeriods(employee.payRates),
+    now,
+  });
 }
