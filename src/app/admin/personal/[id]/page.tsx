@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { MonthNav } from "@/components/layout/month-nav";
 import { ResetCodeButton } from "@/app/admin/bollplockare/_components/forms";
-import { AdminForm, DetailsForm, PayTypeForm, RateForm, StatusForm, SuggestionForm, TwoFactorResetForm, WorkplaceForm } from "./_components/manage-forms";
+import { AdminForm, DetailsForm, PayTypeForm, PayrollNumberForm, RateForm, StatusForm, SuggestionForm, TwoFactorResetForm, WorkplaceForm } from "./_components/manage-forms";
 import { ApprovalBadge, CategoryBadge, PhaseBadge } from "@/components/schedule/shift-badges";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -115,6 +115,7 @@ export default async function EmployeeProfilePage({
           <CardContent className="flex flex-col gap-5">
             {p.hourlyPaid ? <RateForm employeeId={p.employeeId} currentRate={p.currentHourlyRateOre === null ? null : `${formatSek(p.currentHourlyRateOre)}/h`} today={stockholmDateOf(now)} /> : null}
             <PayTypeForm employeeId={p.employeeId} pay={p.pay} />
+            {p.hourlyPaid ? <PayrollNumberForm employeeId={p.employeeId} value={p.payrollEmployeeNumber} /> : null}
             <DetailsForm employeeId={p.employeeId} hasAccount={p.hasAccount} values={{ firstName: p.firstName, lastName: p.lastName, email: p.email ?? "", phone: p.phone ?? "" }} />
             <WorkplaceForm
               employeeId={p.employeeId}

@@ -5,6 +5,7 @@ import type { DbClient, PrismaClient } from "@/server/db-client";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { fullName } from "@/server/queries/mappers";
 import { type XlsxSheet, buildXlsx } from "@/server/xlsx";
+import { HOLIDAY_PAY_PERCENT, holidayPayOre } from "@/domain/payroll-export";
 import { adminUserIds, notify } from "./notifications";
 import type { Actor } from "./pay-rates";
 import { type AdjustmentRow, listPayrollAdjustments } from "./payroll-adjustments";
@@ -109,13 +110,20 @@ export function buildReportWorkbook(rows: readonly WorkEntryRow[], adjustments: 
     {
       name: "Summa per person",
       rows: [
-        ["Anställd", "Arbetskategori", "Antal pass", "Registrerad tid (tim)", "Godkänd tid (tim)", "Väntar på godkännande (tim)", "Justering (tim)", "Ersättning före skatt (kr)", "Justering (kr)", "Totalt (kr)"],
+        [
+          "Anställd", "Arbetskategori", "Antal pass", "Registrerad tid (tim)", "Godkänd tid (tim)", "Väntar på godkännande (tim)", "Justering (tim)", "Ersättning före skatt (kr)", "Justering (kr)", "Totalt (kr)",
+          `Semesterersättning ${HOLIDAY_PAY_PERCENT} % (kr)`, "Totalt inkl. semesterersättning (kr)",
+        ],
         ...summary.map((s) => {
           const a = adjBy.get(s.employeeId) ?? { minutes: 0, ore: 0 };
-          return [s.employeeName, s.category === "GOLFSHOP" ? "Golfshop" : "Bollplockare", s.sessions, hours(s.registeredMinutes), hours(s.approvedMinutes), hours(s.pendingMinutes), hours(a.minutes), s.compensationOre / 100, a.ore / 100, (s.compensationOre + a.ore) / 100];
+          const total = s.compensationOre + a.ore;
+          const holiday = holidayPayOre(total);
+          return [s.employeeName, s.category === "GOLFSHOP" ? "Golfshop" : "Bollplockare", s.sessions, hours(s.registeredMinutes), hours(s.approvedMinutes), hours(s.pendingMinutes), hours(a.minutes), s.compensationOre / 100, a.ore / 100, total / 100, holiday / 100, (total + holiday) / 100];
         }),
+        [],
+        [`Semesterersättningen (${HOLIDAY_PAY_PERCENT} %, procentregeln) visas som kontroll. Lönesystemet räknar den själv när timmarna läses in: lägg inte in den två gånger.`],
       ],
-      widths: [24, 16, 10, 18, 16, 24, 14, 22, 14, 12],
+      widths: [24, 16, 10, 18, 16, 24, 14, 22, 14, 12, 24, 30],
     },
   ];
   return buildXlsx(sheets);

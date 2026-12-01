@@ -45,6 +45,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   PAYRATE_CORRECTED_BY_IMPORT: "Timlön rättad via import",
   PAYROLL_ADJUSTED: "Justering i låst månad",
   PAYROLL_MONTH_LOCKED: "Månad låst",
+  PAYROLL_EXPORTED: "Löneunderlag exporterat (PAXml)",
   PAYROLL_MONTH_REOPENED: "Månad öppnad igen",
   PAY_TYPE_CHANGED: "Lönetyp ändrad",
   PERSONAL_CODE_RESET: "Ny personlig kod",

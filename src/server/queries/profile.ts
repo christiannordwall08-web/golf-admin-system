@@ -45,6 +45,8 @@ export type EmployeeProfile = {
   twoFactorEnabled: boolean;
   /** Ingår personen i Admins schemaförslag? (Bara golfshopens juniorer.) */
   inScheduleSuggestions: boolean;
+  /** Anställningsnummer i lönesystemet (för PAXml-exporten). Null om det inte är ifyllt. */
+  payrollEmployeeNumber: string | null;
   /** Kontots åtkomstnivå. ADMIN = administratör. Null om inget konto. */
   accountRole: "ADMIN" | "GOLFSHOP" | "BOLLPLOCKARE" | null;
   /** Hur personen får lön: timlön, fast månadslön eller ingår inte i timlön. */
@@ -153,6 +155,7 @@ export async function getEmployeeProfile(
     userId: employee.userId,
     twoFactorEnabled: employee.user?.totpEnabledAt != null,
     inScheduleSuggestions: employee.inScheduleSuggestions,
+    payrollEmployeeNumber: employee.payrollEmployeeNumber,
     accountRole: employee.user?.role ?? null,
     pay: employee.hourlyPaid ? "HOURLY" : employee.fixedSalary ? "FIXED" : "NONE",
     employmentEndDate: employee.employmentEndDate ? dbDateToString(employee.employmentEndDate) : null,

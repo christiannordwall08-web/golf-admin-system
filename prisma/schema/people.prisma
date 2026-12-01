@@ -130,6 +130,9 @@ model Employee {
   fixedSalary            Boolean          @default(false)
   /// true = ingår i Admins schemaförslag (golfshopens juniorer). Admin väljer vilka, aldrig automatiskt.
   inScheduleSuggestions  Boolean          @default(false)
+  /// Personens anställningsnummer i lönesystemet (Fortnox, Visma m.fl.). Behövs för PAXml-exporten (anstid).
+  /// Samma för alla anställningar hos samma person. Inte unikt i databasen: en person kan ha två anställningar.
+  payrollEmployeeNumber  String?
   isTestData             Boolean          @default(false)
   createdAt              DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt              DateTime         @updatedAt @db.Timestamptz(3)

@@ -43,6 +43,8 @@ export default async function ArchivePage() {
                           <a href={`/admin/rapporter/export?m=${m}&format=xlsx`} className="text-brand-700 hover:underline">Excel</a>
                           <span className="mx-2 text-ink-muted">·</span>
                           <a href={`/admin/rapporter/export?m=${m}`} className="text-brand-700 hover:underline">CSV</a>
+                          <span className="mx-2 text-ink-muted">·</span>
+                          <a href={`/admin/rapporter/export?m=${m}&format=paxml`} className="text-brand-700 hover:underline">PAXml</a>
                         </Td>
                       </tr>
                     );
