@@ -1,0 +1,41 @@
+# Golf Admin System: app + PostgreSQL för en egen server. Se docs/DRIFT.md. Provkörd? Nej, Docker saknades när den skrevs.
+#
+#   cp .env.example .env.drift   (sätt POSTGRES_PASSWORD, APP_URL, SWEEP_SECRET, APP_SECRET nedan)
+#   docker compose --env-file .env.drift up -d --build
+#
+# HTTPS: sätt en omvänd proxy (t.ex. Caddy eller nginx) framför appen. Webbläsaren ger bara GPS-position över https.
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: golf
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Sätt POSTGRES_PASSWORD}
+      POSTGRES_DB: golf_admin
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U golf -d golf_admin"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://golf:${POSTGRES_PASSWORD}@db:5432/golf_admin
+      APP_URL: ${APP_URL:?Sätt APP_URL, t.ex. https://golf.example.se}
+      SWEEP_SECRET: ${SWEEP_SECRET:?Sätt SWEEP_SECRET (minst 24 slumpade tecken)}
+      APP_SECRET: ${APP_SECRET:?Sätt APP_SECRET (minst 32 slumpade tecken, byt aldrig efteråt)}
+    ports:
+      - "127.0.0.1:3000:3000" # nås utifrån bara via den omvända proxyn
+    volumes:
+      - app-storage:/data/storage # uppladdade dagsavslutsbilder. Ta backup på den också.
+
+volumes:
+  db-data:
+  app-storage:
