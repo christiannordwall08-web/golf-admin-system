@@ -333,6 +333,182 @@ export async function assignOpenShift(db: PrismaClient, actor: Actor, openShiftI
   return fill(db, os, claim.employee, actor.id, now, false);
 }
 
+/** Varför en person inte kan få passet, i tredje person för Admin. */
+const ADMIN_BLOCK_MESSAGE: Record<string, string> = {
+  OVERLAP: "Har ett pass som krockar",
+  ON_LEAVE: "Har ansökt om eller fått ledigt",
+  INACTIVE: "Inte aktiv",
+  CATEGORY_MISMATCH: "Annan grupp",
+  NOT_OPEN: "Passet är inte ledigt",
+  ALREADY_STARTED: "Passet har börjat",
+  NO_EMPLOYMENT: "Ingen anställning",
+};
+
+export type OpenShiftCandidate = {
+  employeeId: string;
+  name: string;
+  /** Har ett konto och kan få notiser och bekräfta passet i appen. */
+  hasLogin: boolean;
+  /** Antal pass (ej inställda) samma månad, för en rättvis fördelning. */
+  shiftsThisMonth: number;
+  /** Har anmält intresse för just det här passet. */
+  claimed: boolean;
+  /** null = kan få passet. Annars varför inte. */
+  blockedBy: string | null;
+};
+
+/**
+ * Alla aktiva i passets grupp (butik eller bollplockare), med om de kan få passet. Sorterat: de som kan först, de som
+ * anmält intresse överst, sedan de med minst antal pass den månaden. Används när Admin vill välja själv ("Jag väljer").
+ */
+export async function listOpenShiftCandidates(db: DbClient, actor: Actor, openShiftId: string, now = new Date()): Promise<OpenShiftCandidate[]> {
+  if (!can(actor.role, "openshift:manage")) throw new ForbiddenError();
+  const os = await db.openShift.findUnique({ where: { id: openShiftId }, include: { claims: { where: { status: "PENDING" }, select: { employeeId: true } } } });
+  if (!os) throw new NotFoundError("Det lediga passet finns inte.");
+  const people = await db.employee.findMany({
+    where: { category: os.category, status: "ACTIVE" },
+    select: { id: true, firstName: true, lastName: true, category: true, status: true, userId: true },
+    orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+  });
+  const ids = people.map((p) => p.id);
+  const [clashes, onLeave] = await Promise.all([shiftsThatMayClash(db, ids, os.startsAt, os.endsAt), peopleOnLeave(db, ids, os.localDate)]);
+  const month = dbDateToString(os.localDate).slice(0, 7);
+  const [y, m] = month.split("-").map(Number);
+  const nextMonth = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
+  const counts = ids.length
+    ? await db.shift.groupBy({
+        by: ["assignedEmployeeId"],
+        where: { assignedEmployeeId: { in: ids }, workStatus: { not: "CANCELLED" }, localDate: { gte: dateStringToDbDate(`${month}-01`), lt: dateStringToDbDate(nextMonth) } },
+        _count: { _all: true },
+      })
+    : [];
+  const countOf = new Map(counts.map((c) => [c.assignedEmployeeId, c._count._all]));
+  const claimed = new Set(os.claims.map((c) => c.employeeId));
+  const rows = people.map((p) => {
+    const elig = openShiftEligibility({
+      openShift: os,
+      employee: p,
+      otherShifts: clashes.filter((c) => c.assignedEmployeeId === p.id),
+      onLeave: onLeave.has(p.id),
+      now,
+    });
+    return {
+      employeeId: p.id,
+      name: fullName(p),
+      hasLogin: p.userId !== null,
+      shiftsThisMonth: countOf.get(p.id) ?? 0,
+      claimed: claimed.has(p.id),
+      blockedBy: elig.eligible ? null : (ADMIN_BLOCK_MESSAGE[elig.reason] ?? elig.message),
+    };
+  });
+  return rows.sort(
+    (a, b) =>
+      Number(a.blockedBy !== null) - Number(b.blockedBy !== null) ||
+      Number(b.claimed) - Number(a.claimed) ||
+      a.shiftsThisMonth - b.shiftsThisMonth ||
+      a.name.localeCompare(b.name, "sv"),
+  );
+}
+
+/**
+ * Admin ger passet direkt till en person (även någon som inte anmält intresse). Samma regler och samma låsning som när
+ * någon tar passet. Har personen inte anmält sig själv måste hen bekräfta passet som vanligt.
+ */
+export async function assignOpenShiftTo(db: PrismaClient, actor: Actor, openShiftId: string, employeeId: string, now = new Date()): Promise<{ shiftId: string }> {
+  if (!can(actor.role, "openshift:manage")) throw new ForbiddenError("Endast Admin får tillsätta lediga pass.");
+  const os = await db.openShift.findUnique({ where: { id: openShiftId } });
+  if (!os) throw new NotFoundError("Det lediga passet finns inte.");
+  const employee = await db.employee.findUnique({
+    where: { id: employeeId },
+    select: { id: true, firstName: true, lastName: true, category: true, status: true, userId: true },
+  });
+  if (!employee) throw new NotFoundError("Personen finns inte.");
+  const elig = await eligibilityFor(db, os, employee, now);
+  if (!elig.eligible) throw new ValidationError(`${fullName(employee)}: ${ADMIN_BLOCK_MESSAGE[elig.reason] ?? elig.message}.`);
+  const claim = await db.openShiftClaim.findUnique({ where: { openShiftId_employeeId: { openShiftId: os.id, employeeId: employee.id } }, select: { status: true } });
+  return fill(db, os, employee, actor.id, now, false, claim?.status === "PENDING");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Ledighet: personens pass blir lediga pass
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Anropas i SAMMA transaktion som en ledighet godkänns (time-off.ts). Personens kommande pass under perioden ställs in.
+ * Publicerade pass (som andra räknar med) läggs ut som lediga pass med samma tider, och de som kan ta dem får en notis.
+ * Utkast ställs bara in: schemat är inte klart än och Admin planerar om dem. Pass som redan börjat eller har tid
+ * registrerad rörs aldrig (de syns som krock hos Admin som tidigare).
+ */
+export async function releaseShiftsForTimeOff(
+  tx: DbClient,
+  input: { employeeId: string; startDate: string; endDate: string; actorUserId: string; now: Date },
+): Promise<{ cancelled: number; released: number; notified: number }> {
+  const shifts = await tx.shift.findMany({
+    where: {
+      assignedEmployeeId: input.employeeId,
+      workStatus: { not: "CANCELLED" },
+      startsAt: { gt: input.now },
+      localDate: { gte: dateStringToDbDate(input.startDate), lte: dateStringToDbDate(input.endDate) },
+      workTimeEntry: null,
+    },
+    orderBy: { startsAt: "asc" },
+  });
+  if (shifts.length === 0) return { cancelled: 0, released: 0, notified: 0 };
+  const { openShiftAutoAssignDefault } = await getSchedulingSettings(tx);
+  let released = 0;
+  let notified = 0;
+  for (const shift of shifts) {
+    const { count } = await tx.shift.updateMany({
+      where: { id: shift.id, version: shift.version },
+      data: { workStatus: "CANCELLED", cancelledAt: input.now, version: { increment: 1 } },
+    });
+    if (count === 0) throw new ConflictError("Ett av personens pass ändrades just nu. Försök igen.");
+    await writeAudit(tx, {
+      actorId: input.actorUserId,
+      action: "SHIFT_CANCELLED",
+      entityType: "Shift",
+      entityId: shift.id,
+      before: { workStatus: shift.workStatus },
+      after: { workStatus: "CANCELLED" },
+      metadata: { reason: "Ledighet godkänd" },
+    });
+    if (shift.publicationStatus !== "PUBLISHED") continue;
+    const os = await tx.openShift.create({
+      data: {
+        category: shift.category,
+        startsAt: shift.startsAt,
+        endsAt: shift.endsAt,
+        localDate: shift.localDate,
+        openEnded: shift.openEnded,
+        notes: shift.notes,
+        autoAssign: openShiftAutoAssignDefault,
+        createdById: input.actorUserId,
+      },
+    });
+    released++;
+    await writeAudit(tx, {
+      actorId: input.actorUserId,
+      action: "OPEN_SHIFT_CREATED",
+      entityType: "OpenShift",
+      entityId: os.id,
+      after: { category: os.category, startsAt: os.startsAt.toISOString(), endsAt: os.endsAt.toISOString(), autoAssign: os.autoAssign },
+      metadata: { fromShiftId: shift.id, reason: "TIME_OFF" },
+    });
+    // Personen med ledighet räknas inte (hens ledighet är redan godkänd i samma transaktion).
+    const recipients = await eligibleRecipients(tx, os, input.now, [input.employeeId]);
+    notified += await notify(tx, {
+      userIds: recipients.flatMap((r) => (r.userId ? [r.userId] : [])),
+      type: "OPEN_SHIFT_POSTED",
+      title: `Ledigt pass: ${openShiftLabel(os)}`,
+      body: os.autoAssign ? "Först till kvarn." : "Anmäl intresse, admin väljer.",
+      linkPath: employeeLink(os.category),
+      entityType: "OpenShift",
+      entityId: os.id,
+    });
+  }
+  return { cancelled: shifts.length, released, notified };
+}
+
 export async function cancelOpenShift(db: PrismaClient, actor: Actor, openShiftId: string, reason: string, now = new Date()): Promise<void> {
   if (!can(actor.role, "openshift:manage")) throw new ForbiddenError("Endast Admin får dra in lediga pass.");
   const text = reason.trim();
@@ -473,7 +649,19 @@ type FillOpenShift = OpenShiftLike & {
   createdById: string;
 };
 
-async function fill(db: PrismaClient, os: FillOpenShift, employee: FillEmployee, actorUserId: string, now: Date, auto: boolean): Promise<{ shiftId: string }> {
+/**
+ * `employeeChose`: personen har själv tagit passet eller anmält intresse, så passet räknas som godkänt av hen direkt.
+ * Ger Admin passet till någon som inte anmält sig (`assignOpenShiftTo`) är det false: personen bekräftar passet som vanligt.
+ */
+async function fill(
+  db: PrismaClient,
+  os: FillOpenShift,
+  employee: FillEmployee,
+  actorUserId: string,
+  now: Date,
+  auto: boolean,
+  employeeChose = true,
+): Promise<{ shiftId: string }> {
   try {
     return await db.$transaction(async (tx) => {
       const schedule = await scheduleFor(tx, os.category, os.startsAt);
@@ -488,7 +676,7 @@ async function fill(db: PrismaClient, os: FillOpenShift, employee: FillEmployee,
           endsAt: os.endsAt,
           localDate: os.localDate,
           publicationStatus: "PUBLISHED",
-          approvalStatus: "APPROVED",
+          approvalStatus: employeeChose ? "APPROVED" : "PENDING",
           openEnded: os.openEnded,
           notes: os.notes,
           createdById: os.createdById,
@@ -500,18 +688,20 @@ async function fill(db: PrismaClient, os: FillOpenShift, employee: FillEmployee,
           toEmployeeId: employee.id,
           reason: "OPEN_SHIFT",
           changedById: actorUserId,
-          comment: auto ? "Tog ett ledigt pass (först till kvarn)" : "Valdes till ett ledigt pass",
+          comment: auto ? "Tog ett ledigt pass (först till kvarn)" : employeeChose ? "Valdes till ett ledigt pass" : "Admin gav personen ett ledigt pass",
         },
       });
-      await tx.shiftApproval.create({
-        data: {
-          shiftId: shift.id,
-          employeeId: employee.id,
-          shiftVersion: shift.version,
-          decision: "APPROVED",
-          comment: "Ledigt pass",
-        },
-      });
+      if (employeeChose) {
+        await tx.shiftApproval.create({
+          data: {
+            shiftId: shift.id,
+            employeeId: employee.id,
+            shiftVersion: shift.version,
+            decision: "APPROVED",
+            comment: "Ledigt pass",
+          },
+        });
+      }
 
       // Låset: bara om passet fortfarande är ledigt och oförändrat. Annars rullas allt ovan tillbaka.
       const { count } = await tx.openShift.updateMany({
@@ -569,7 +759,7 @@ async function fill(db: PrismaClient, os: FillOpenShift, employee: FillEmployee,
           userIds: [employee.userId],
           type: "OPEN_SHIFT_ASSIGNED",
           title: `Du har fått passet ${label}`,
-          body: "Passet ligger nu i ditt schema.",
+          body: employeeChose ? "Passet ligger nu i ditt schema." : "Admin har gett dig passet. Bekräfta det i ditt schema.",
           linkPath: schedulePath,
           entityType: "Shift",
           entityId: shift.id,

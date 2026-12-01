@@ -52,12 +52,21 @@ export type DecideState = { ok?: string; error?: string };
 /** Admin godkänner eller nekar. */
 export async function decideTimeOffAction(_prev: DecideState, formData: FormData): Promise<DecideState> {
   const s = await requirePermission("timeoff:decide");
+  const approve = formData.get("decision") === "approve";
+  let result: { cancelledShifts: number; releasedShifts: number };
   try {
-    await decideTimeOffRequest(getDb(), toActor(s), text(formData, "id", 60), { approve: formData.get("decision") === "approve", comment: text(formData, "comment", 300) });
+    result = await decideTimeOffRequest(getDb(), toActor(s), text(formData, "id", 60), {
+      approve,
+      comment: text(formData, "comment", 300),
+      // Kryssrutan visas bara när det finns pass som krockar. Saknas den finns inget att ta bort.
+      releaseShifts: formData.get("releaseShifts") === "on",
+    });
   } catch (e) {
     if (e instanceof AppError) return { error: e.message };
     throw e;
   }
-  for (const p of paths) revalidatePath(p);
-  return { ok: formData.get("decision") === "approve" ? "Godkänd." : "Nekad." };
+  for (const p of [...paths, "/admin/schema", "/admin/lediga-pass"]) revalidatePath(p);
+  if (!approve) return { ok: "Nekad." };
+  if (result.cancelledShifts === 0) return { ok: "Godkänd." };
+  return { ok: `Godkänd. ${result.cancelledShifts} pass togs bort ur schemat och ${result.releasedShifts} lades ut som lediga pass.` };
 }
