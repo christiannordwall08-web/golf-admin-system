@@ -14,6 +14,7 @@ import {
   resetTwoFactorAction,
   setAdminAction,
   setPayTypeAction,
+  setSuggestionAction,
   setStatusAction,
   updateDetailsAction,
 } from "../actions";
@@ -164,6 +165,22 @@ export function WorkplaceForm({ employeeId, missing, hasAccount }: { employeeId:
 }
 
 /** Nollställer tvåfaktor för någon som tappat telefon och återställningskoder. Bara för andra administratörers konton. */
+export function SuggestionForm({ employeeId, name, included, hasAccount }: { employeeId: string; name: string; included: boolean; hasAccount: boolean }) {
+  const [state, action] = useActionState<ManageState, FormData>(setSuggestionAction, {});
+  return (
+    <Section title="Schemaförslag" hint={included ? `${name} ingår i schemaförslag: systemet föreslår pass åt ${name} när du ber om ett förslag. Du bestämmer alltid själv vad som läggs in.` : `Låt systemet föreslå pass åt ${name} (för golfshopens juniorer). Förslaget är bara ett utkast som du granskar.`}>
+      <form action={action} className="flex flex-col gap-3">
+        <input type="hidden" name="employeeId" value={employeeId} />
+        <input type="hidden" name="include" value={included ? "false" : "true"} />
+        <Result state={state} />
+        {!included && !hasAccount ? <p className="text-sm text-ink-muted">{name} har inget konto än. Skapa ett konto först, så att {name} kan lämna önskemål.</p> : (
+          <div><Button type="submit" variant={included ? "secondary" : "primary"}>{included ? "Ta bort från schemaförslag" : "Låt ingå i schemaförslag"}</Button></div>
+        )}
+      </form>
+    </Section>
+  );
+}
+
 export function TwoFactorResetForm({ employeeId, name, enabled, isSelf }: { employeeId: string; name: string; enabled: boolean; isSelf: boolean }) {
   const [state, action] = useActionState<ManageState, FormData>(resetTwoFactorAction, {});
   if (!enabled || isSelf) return null;

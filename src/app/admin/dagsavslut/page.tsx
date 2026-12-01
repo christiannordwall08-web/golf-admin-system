@@ -9,23 +9,29 @@ import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { monthParam, parseMonthParam } from "@/domain/calendar";
+import Link from "next/link";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { formatSek } from "@/domain/money";
 import { formatDateLong, formatDateShort, formatMonthYear, formatTime, localToInstant } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
-import { getClosingsMonth } from "@/server/services/daily-closing";
+import { getClosingsArchive, getClosingsMonth } from "@/server/services/daily-closing";
 import { markReviewedAction } from "./actions";
 
 export const metadata: Metadata = { title: "Dagsavslut" };
 
-export default async function AdminClosingsPage({ searchParams }: { searchParams: Promise<{ m?: string; datum?: string }> }) {
+export default async function AdminClosingsPage({ searchParams }: { searchParams: Promise<{ m?: string; datum?: string; anstalld?: string }> }) {
   const session = await requireAdminArea();
   const sp = await searchParams;
   const now = new Date();
   // Kommer man från en notis (?datum=…) visas den dagens månad.
   const focus = sp.datum && /^\d{4}-\d{2}-\d{2}$/.test(sp.datum) ? sp.datum : undefined;
   const ym = parseMonthParam(sp.m ?? focus?.slice(0, 7), now);
-  const month = await getClosingsMonth(getDb(), toActor(session), { ...ym, now });
+  const archive = await getClosingsArchive(getDb(), toActor(session));
+  // Personfiltret får bara vara en av dem som verkligen skickat in något.
+  const person = archive.people.find((p) => p.id === sp.anstalld);
+  const month = await getClosingsMonth(getDb(), toActor(session), { ...ym, now, employeeId: person?.id });
   const latest = month.days[0];
 
   return (
@@ -33,8 +39,52 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
       <PageHeader
         title="Dagsavslut"
         description={`Bilder och dagens summa som personalen skickat in · ${formatMonthYear(ym.year, ym.month)}`}
-        actions={<MonthNav basePath="/admin/dagsavslut" ym={ym} now={now} />}
+        actions={<MonthNav basePath="/admin/dagsavslut" params={{ anstalld: person?.id }} ym={ym} now={now} />}
       />
+
+      <div className="mb-6 flex flex-col gap-4 rounded-card border border-line bg-white p-4 shadow-card">
+        <form method="get" className="flex flex-wrap items-end gap-3">
+          <input type="hidden" name="m" value={monthParam(ym)} />
+          <div className="w-full sm:w-56">
+            <Label htmlFor="ds-person">Person</Label>
+            <select id="ds-person" name="anstalld" defaultValue={person?.id ?? ""} className="h-11 w-full rounded-lg border border-line bg-white px-3 text-base sm:h-10 sm:text-sm">
+              <option value="">Alla</option>
+              {archive.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </div>
+          <div className="w-full sm:w-48">
+            <Label htmlFor="ds-datum">Gå till datum</Label>
+            <Input id="ds-datum" name="datum" type="date" defaultValue={focus ?? ""} />
+          </div>
+          <Button type="submit" variant="secondary">Visa</Button>
+          {person || focus ? <Link href={`/admin/dagsavslut?m=${monthParam(ym)}`} className="pb-2 text-sm text-ink-muted underline">Rensa</Link> : null}
+        </form>
+        {archive.years.length > 0 ? (
+          <details className="text-sm">
+            <summary className="cursor-pointer font-medium">Arkiv: alla år och månader</summary>
+            <ul className="mt-3 flex flex-col gap-3">
+              {archive.years.map((y) => (
+                <li key={y.year}>
+                  <p className="mb-1 font-semibold"><Folder className="mr-1 inline size-4 text-brand-700" aria-hidden />{y.year}</p>
+                  <ul className="flex flex-wrap gap-2 pl-5">
+                    {y.months.map((m) => {
+                      const key = `${y.year}-${String(m.month).padStart(2, "0")}`;
+                      const active = key === monthParam(ym);
+                      return (
+                        <li key={key}>
+                          <Link href={`/admin/dagsavslut?m=${key}${person ? `&anstalld=${person.id}` : ""}`} aria-current={active ? "page" : undefined} className={active ? "rounded-full bg-brand-700 px-3 py-1.5 text-white" : "rounded-full border border-line px-3 py-1.5 hover:bg-brand-50"}>
+                            <span className="first-letter:uppercase">{formatMonthYear(y.year, m.month).split(" ")[0]}</span> ({m.count}{m.newCount > 0 ? `, ${m.newCount} ogranskade` : ""})
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+      </div>
 
       <section aria-label="Sammanfattning" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
@@ -57,7 +107,7 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
 
       <div className="mt-6 flex flex-col gap-5">
         {month.days.length === 0 ? (
-          <Card><EmptyState icon={Folder} title="Inga dagsavslut den här månaden">När personalen skickar in ett avslut hamnar det här, en mapp per dag.</EmptyState></Card>
+          <Card><EmptyState icon={Folder} title={person ? `Inga dagsavslut från ${person.name} den här månaden` : "Inga dagsavslut den här månaden"}>När personalen skickar in ett avslut hamnar det här, en mapp per dag.</EmptyState></Card>
         ) : (
           month.days.map((day) => (
             <Card key={day.date} className={`overflow-hidden ${focus === day.date ? "border-brand-400 ring-2 ring-brand-200" : ""}`}>
@@ -89,6 +139,7 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
                           </form>
                         )}
                         <a href={`/api/dagsavslut/${c.id}/bild`} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-brand-700 hover:underline">Öppna bild</a>
+                        <a href={`/api/dagsavslut/${c.id}/bild?ladda=1`} className="text-sm font-medium text-brand-700 hover:underline">Ladda ner</a>
                       </div>
                     </div>
                   </li>

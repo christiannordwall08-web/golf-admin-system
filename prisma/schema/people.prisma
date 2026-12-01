@@ -23,6 +23,8 @@ model User {
   /// Får notis (och ser bilden direkt) när personalen skickar in ett dagsavslut. Gäller administratörer.
   receivesDailyClosings Boolean   @default(false)
   timeOffDecisions      TimeOffRequest[] @relation("TimeOffDecidedBy")
+  timeRulesUpdates      TimeRules[]      @relation("TimeRulesUpdatedBy")
+  overtimeDecisions     OvertimeRequest[] @relation("OvertimeDecidedBy")
   /// Tvåfaktorsinloggning (TOTP). Hemligheten är krypterad (AES-256-GCM) och visas aldrig efter aktivering.
   totpSecretEnc         String?
   /// Hemlighet under uppsättning, ännu inte bekräftad med en kod.
@@ -47,6 +49,7 @@ model User {
   shiftsCreated           Shift[]                  @relation("ShiftCreatedBy")
   assignmentChanges       ShiftAssignmentHistory[] @relation("AssignmentChangedBy")
   schedulePublications    SchedulePublication[]
+  schedulesFinalized      Schedule[] @relation("ScheduleFinalizedBy")
   swapDecisions           ShiftSwapRequest[]       @relation("SwapDecidedBy")
   swapMessages            ShiftSwapMessage[]
   workTimeApprovals       WorkTimeEntry[]          @relation("WorkTimeApprovedBy")
@@ -114,6 +117,8 @@ model Employee {
   /// true = har fast månadslön i stället för timlön (kräver hourlyPaid = false, se CHECK i databasen).
   /// Visas som "Fast lön" och ingår inte i timlönekostnaden.
   fixedSalary            Boolean          @default(false)
+  /// true = ingår i Admins schemaförslag (golfshopens juniorer). Admin väljer vilka, aldrig automatiskt.
+  inScheduleSuggestions  Boolean          @default(false)
   isTestData             Boolean          @default(false)
   createdAt              DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt              DateTime         @updatedAt @db.Timestamptz(3)
@@ -132,6 +137,8 @@ model Employee {
   payrollReportLines       PayrollReportLine[]
   payrollAdjustments       PayrollAdjustment[]
   timeOffRequests          TimeOffRequest[]
+  availabilitySubmissions  AvailabilitySubmission[]
+  overtimeRequests         OvertimeRequest[]
   dailyClosings            DailyClosing[]
   dailyClosingsResponsible DailyClosingAssignment[]
   openShiftClaims          OpenShiftClaim[]         @relation("OpenShiftClaimant")

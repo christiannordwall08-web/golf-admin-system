@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { AreaEditor } from "@/components/map/area-editor";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Notice } from "@/components/ui/notice";
+import { SectionTabs, adminRangeTabs } from "@/components/layout/section-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { getWorkArea } from "@/modules/bollplockare/server/settings";
 import { requireAdminArea } from "@/server/auth/current-user";
@@ -14,6 +15,7 @@ export default async function Page() {
   const area = await getWorkArea(getDb());
   return (
     <>
+      <SectionTabs tabs={adminRangeTabs} active="/admin/bollplockare/omrade" />
       <PageHeader title="Karta och arbetsområde" description="Rita golfanläggningens gränser. Bollplockare kan klocka in och arbeta fritt inom området och säkerhetsmarginalen." />
       <Notice tone="info" title="Så här gör du" className="mb-4">
         Zooma in på golfanläggningen. Klicka för att sätta hörn runt hela området (driving range, bana, golfshop, klubbhus, maskinhall, bolltvätt, förråd och parkering). Dra i ett hörn för att flytta det, dubbelklicka för att ta bort det.

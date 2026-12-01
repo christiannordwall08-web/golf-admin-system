@@ -56,6 +56,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <p><span className="text-ink-muted">Utcheckning</span><br /><b className="text-base tabular-nums">{e.registeredEndsAt ? `${formatDateShort(e.registeredEndsAt)} ${formatTime(e.registeredEndsAt)}` : "Pågår"}</b></p>
           <p><span className="text-ink-muted">Total tid</span><br /><b className="text-base">{row.totalMinutes !== null ? formatDuration(row.totalMinutes) : "–"}</b></p>
           {pauses.length > 0 ? <p><span className="text-ink-muted">Pauser (äldre pass)</span><br /><b className="text-base">{row.pausedMinutes} min ({row.pauseCount})</b></p> : null}
+          {pauses.length === 0 && row.pausedMinutes > 0 ? <p><span className="text-ink-muted">Obetald rast</span><br /><b className="text-base">{row.pausedMinutes} min</b></p> : null}
+          {row.overtimeMinutes > 0 ? <p><span className="text-ink-muted">Extra tid (utöver schemat)</span><br /><b className="text-base">{row.overtimeMinutes} min</b></p> : null}
           <p><span className="text-ink-muted">Registrerad arbetstid</span><br /><b className="text-base">{formatDuration(e.registeredMinutes)}</b></p>
           <p><span className="text-ink-muted">Godkänd tid</span><br /><b className="text-base">{e.approvedMinutes !== null ? formatDuration(e.approvedMinutes) : "Ej godkänd"}</b>{e.approvedBy ? <span className="block text-xs text-ink-muted">av {person(e.approvedBy)}</span> : null}</p>
           {s?.reviewReasons.length && !approved ? <p className="sm:col-span-3"><span className="text-ink-muted">Därför granskas passet:</span> {s.reviewReasons.join(", ")}</p> : null}

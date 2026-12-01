@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Notice } from "@/components/ui/notice";
+import { SectionTabs, adminRequestTabs } from "@/components/layout/section-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { OPEN_SHIFT_STATUS_LABEL } from "@/domain/open-shifts";
@@ -61,6 +62,7 @@ export default async function AdminOpenShiftsPage({ searchParams }: { searchPara
 
   return (
     <>
+      <SectionTabs tabs={adminRequestTabs()} active="/admin/lediga-pass" />
       <PageHeader title="Lediga pass" description="Lägg ut pass som personalen själv kan ta. Bara de som kan jobba då får en notis." />
       {flash ? (
         <Notice tone="success" className="mb-4">

@@ -66,7 +66,14 @@ Påminnelser, uteblivna incheckningar, **automatisk stängning av glömda pass**
 curl -fsS -X POST -H "Authorization: Bearer $SWEEP_SECRET" https://golf.example.se/api/internal/sweeps
 ```
 
-Kontrollerna körs även när någon öppnar sin panel, men utan cron händer ingenting en natt då ingen öppnar något.
+Samma anrop sköter också planeringen och rapporterna:
+
+- **Schemat ska ut:** från den 10:e i en månad påminns Admin om att nästa månads schema ska skickas ut omkring den 15:e (en notis per steg: snart, dags, försenat).
+- **Obesvarade pass:** personal som inte svarat på sitt publicerade schema påminns efter två dygn, därefter högst var 48:e timme och högst tre gånger.
+- **Önskemål:** personalen uppmanas lämna sina önskemål inför nästa månad (en gång per person och månad, till och med den 15:e).
+- **Månadsskiftet:** de första dagarna i en ny månad hämtas föregående månads schemabaserade tid, och Admin får en notis om att månadsrapporten är klar att granska. Inget godkänns eller låses automatiskt.
+
+Kontrollerna körs även när någon öppnar sin panel, men utan cron händer ingenting en natt då ingen öppnar något, och inga påminnelser skickas.
 
 ## 6. Rangens arbetsområde (GPS)
 

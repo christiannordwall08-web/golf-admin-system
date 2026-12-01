@@ -228,3 +228,27 @@ export async function addWorkplace(db: PrismaClient, actor: Actor, employeeId: s
   }
   return created;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Schemaförslag
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Admin väljer vilka av golfshopens anställda som ingår i schemaförslag (juniorerna). Personen måste ha ett konto, så att önskemål och
+ * notiser fungerar, och schemaförslag gäller bara golfshopen. Admin väljer alltid själv: ingen läggs till automatiskt.
+ */
+export async function setInScheduleSuggestions(db: PrismaClient, actor: Actor, employeeId: string, include: boolean): Promise<void> {
+  requireAdmin(actor);
+  const e = await db.employee.findUnique({ where: { id: employeeId }, select: { id: true, category: true, status: true, userId: true, inScheduleSuggestions: true } });
+  if (!e) throw new NotFoundError("Personen finns inte.");
+  if (e.inScheduleSuggestions === include) return;
+  if (include) {
+    if (e.category !== "GOLFSHOP") throw new ValidationError("Schemaförslag gäller bara golfshopens anställda.");
+    if (e.status !== "ACTIVE") throw new ValidationError("Personen är inte aktiv.");
+    if (!e.userId) throw new ValidationError("Personen har inget konto än. Skapa ett konto först, så att hen kan lämna önskemål.");
+  }
+  await db.$transaction(async (tx) => {
+    await tx.employee.update({ where: { id: e.id }, data: { inScheduleSuggestions: include } });
+    await writeAudit(tx, { actorId: actor.id, action: "SCHEDULE_SUGGESTION_MEMBERSHIP_CHANGED", entityType: "Employee", entityId: e.id, after: { included: include } });
+  });
+}

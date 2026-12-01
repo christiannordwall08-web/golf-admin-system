@@ -49,6 +49,10 @@ model WorkTimeEntry {
   registeredStartsAt DateTime?      @db.Timestamptz(3)
   registeredEndsAt   DateTime?      @db.Timestamptz(3)
   registeredMinutes  Int
+  /// Obetald rast som dragits av från registrerad tid (enligt regeln eller Admins korrigering).
+  unpaidBreakMinutes Int            @default(0)
+  /// Tid utöver schemat (godkänd extra tid eller korrigering). Räknas med i registrerad tid, visas separat i rapporten.
+  overtimeMinutes    Int            @default(0)
   /// Null tills Admin godkänt/korrigerat.
   approvedMinutes    Int?
   /// Lönenivå som användes vid godkännandet (fryser beräkningen).
@@ -189,5 +193,61 @@ model TimeOffRequest {
   decidedBy User?    @relation("TimeOffDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
 
   @@index([employeeId, startDate])
+  @@index([status])
+}
+
+/// Önskemål och tillgänglighet inför en månad: dagar personen inte kan jobba och dagar hen gärna jobbar, hur många pass hen vill ha
+/// och en fri kommentar. Underlag för Admins schemaläggning och för schemaförslaget. Ändrar inga pass av sig själv.
+model AvailabilitySubmission {
+  id           String     @id @default(cuid())
+  employeeId   String
+  year         Int
+  /// 1–12
+  month        Int
+  cannotDates  DateTime[] @db.Date
+  preferDates  DateTime[] @db.Date
+  wantedShifts Int?
+  note         String?
+  submittedAt  DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime   @updatedAt @db.Timestamptz(3)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@unique([employeeId, year, month])
+}
+
+/// Regler för tidsregistrering (en rad, id = "default"). Obetald rast: pass på minst `breakAfterMinutes` får `breakMinutes` avdraget
+/// när golfshopens tid registreras från schemat. 0 = ingen automatisk rast. Admin kan alltid ändra en enskild registrering.
+model TimeRules {
+  id                String   @id @default("default")
+  breakAfterMinutes Int      @default(0)
+  breakMinutes      Int      @default(0)
+  updatedById       String?
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  updatedBy User? @relation("TimeRulesUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+}
+
+/// Personen rapporterar att hen jobbat längre än passet (extra tid). Admin godkänner eller nekar. Först vid godkännande
+/// läggs tiden till i registreringen. Aldrig någon automatisk utbetalning.
+model OvertimeRequest {
+  id              String          @id @default(cuid())
+  employeeId      String
+  shiftId         String
+  workDate        DateTime        @db.Date
+  minutes         Int
+  note            String?
+  status          OvertimeStatus  @default(PENDING)
+  decidedById     String?
+  decidedAt       DateTime?       @db.Timestamptz(3)
+  decisionComment String?
+  createdAt       DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime        @updatedAt @db.Timestamptz(3)
+
+  employee  Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  shift     Shift    @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  decidedBy User?    @relation("OvertimeDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, workDate])
   @@index([status])
 }

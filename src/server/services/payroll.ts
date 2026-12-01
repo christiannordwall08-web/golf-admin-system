@@ -1,14 +1,17 @@
 import { compensationOre } from "@/domain/money";
 import { resolveRateForDate } from "@/domain/pay-rates";
 import { can } from "@/domain/roles";
-import { addDaysToDateString, dateStringToDbDate, dbDateToString, localToInstant, minutesBetween } from "@/domain/time";
+import { addDaysToDateString, dateStringToDbDate, dbDateToString, formatMonthYear, localToInstant, minutesBetween } from "@/domain/time";
 import { approveWorkEntry } from "@/modules/bollplockare/server/reports";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
 import { ConflictError, ForbiddenError, ValidationError } from "@/server/errors";
 import { fullName, toRatePeriods } from "@/server/queries/mappers";
+import { unpaidBreakFor } from "@/domain/time-rules";
 import { isMonthLocked } from "./month-lock";
+import { notify } from "./notifications";
 import type { Actor } from "./pay-rates";
+import { getTimeRules } from "./time-rules";
 
 /**
  * Löneunderlag: Golfshops tid från schemat, massgodkännande och månadslåsning.
@@ -64,6 +67,7 @@ export async function registerScheduledTime(
 
   let created = 0;
   let skippedLocked = 0;
+  const rules = await getTimeRules(db);
   const lockedCache = new Map<string, boolean>();
   for (const s of shifts) {
     const date = dbDateToString(s.localDate);
@@ -74,6 +78,7 @@ export async function registerScheduledTime(
       continue;
     }
     const minutes = minutesBetween(s.startsAt, s.endsAt);
+    const unpaidBreak = unpaidBreakFor(minutes, rules);
     try {
       await db.workTimeEntry.create({
         data: {
@@ -88,7 +93,8 @@ export async function registerScheduledTime(
           scheduledMinutes: minutes,
           registeredStartsAt: s.startsAt,
           registeredEndsAt: s.endsAt,
-          registeredMinutes: minutes,
+          registeredMinutes: minutes - unpaidBreak,
+          unpaidBreakMinutes: unpaidBreak,
         },
       });
       created++;
@@ -242,6 +248,26 @@ export async function lockPayrollMonth(db: PrismaClient, actor: Actor, input: { 
       });
     }
     await writeAudit(tx, { actorId: actor.id, action: "PAYROLL_MONTH_LOCKED", entityType: "MonthlyPayrollReport", entityId: report.id, after: { year, month, lines: lines.length, totalApprovedMinutes, totalCompensationOre } });
+    // Personalen får veta att månaden är klar: deras godkända tid är nu underlag för lön. Ingen utbetalning görs av systemet.
+    const perPerson = new Map<string, { category: "GOLFSHOP" | "BOLLPLOCKARE"; minutes: number }>();
+    for (const l of lines) {
+      if (!l.e.employee.userId) continue;
+      const p = perPerson.get(l.e.employee.userId + l.e.category) ?? { category: l.e.category, minutes: 0 };
+      p.minutes += l.e.approvedMinutes ?? 0;
+      perPerson.set(l.e.employee.userId + l.e.category, p);
+    }
+    for (const [key, p] of perPerson) {
+      await notify(tx, {
+        userIds: [key.slice(0, key.length - p.category.length)],
+        type: "PAYROLL_REPORT_READY",
+        title: `Din tid för ${formatMonthYear(year, month)} är klar`,
+        body: `Godkänd tid: ${Math.floor(p.minutes / 60)} h ${p.minutes % 60} min. Admin har stängt månaden för lön.`,
+        linkPath: `/${p.category === "BOLLPLOCKARE" ? "bollplockare" : "golfshop"}/timmar?m=${year}-${String(month).padStart(2, "0")}`,
+        entityType: "MonthlyPayrollReport",
+        entityId: report.id,
+        at: now,
+      });
+    }
   });
   return { lines: lines.length, totalApprovedMinutes, totalCompensationOre };
 }

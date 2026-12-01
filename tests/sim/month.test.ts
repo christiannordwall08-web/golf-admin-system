@@ -14,6 +14,12 @@ import { authenticate, completeSecondFactor } from "@/server/auth/login";
 import { stepOf, totpCode } from "@/server/auth/totp";
 import { getTeamMonth } from "@/server/queries/team";
 import { addPayrollAdjustment, listPayrollAdjustments } from "@/server/services/payroll-adjustments";
+import { saveMyAvailability } from "@/server/services/availability";
+import { setInScheduleSuggestions } from "@/server/services/employee-admin";
+import { buildReportWorkbook, getPersonReport, listReportArchive, runMonthEndSweeps } from "@/server/services/monthly-report";
+import { finalizeSchedule, getScheduleFlow, remindUnanswered, runScheduleSweeps } from "@/server/services/schedule-flow";
+import { applyScheduleSuggestion, getScheduleSuggestion } from "@/server/services/schedule-suggest";
+import { getClosingsArchive } from "@/server/services/daily-closing";
 import { cancelTimeOffRequest, createTimeOffRequest, decideTimeOffRequest, listMyTimeOff, listTimeOffForAdmin, timeOffOn } from "@/server/services/time-off";
 import { adminResetTwoFactor, confirmTwoFactorSetup, getTwoFactorStatus, startTwoFactorSetup } from "@/server/services/two-factor";
 import { getPersonnelOverview } from "@/server/queries/personnel";
@@ -263,6 +269,10 @@ describe("testmånad oktober 2026", () => {
 
   it("5b. efter månadsslut: Vem jobbar, ledighet, justering i låst månad och tvåfaktor", async () => {
     await afterMonthFeatures();
+  }, 120_000);
+
+  it("5c. nästa månad: schemaflöde, önskemål, schemaförslag och månadsrapporter", async () => {
+    await planningAndReports();
   }, 120_000);
 
   it("6. insyn och integritet: ingen ser mer än den ska, revisionsloggen är ren", async () => {
@@ -1021,4 +1031,85 @@ async function afterMonthFeatures() {
     check("Tvåfaktor", (await authenticate(db, { email: P.adam.email, password: P.adam.code, audience: "ADMIN" }, addMin(now, 4))).ok === true, "Adam loggar in med bara lösenord igen efter nollställning", "Adam kom inte in efter nollställning");
   }
   check("Tvåfaktor", !JSON.stringify(await db.auditLog.findMany()).includes(setup?.secret ?? "-----"), "hemligheten finns aldrig i revisionsloggen", "tvåfaktorhemligheten finns i revisionsloggen");
+}
+
+
+// =====================================================================================================================
+// Planering av nästa månad (december) och månadsrapporter
+// =====================================================================================================================
+
+async function planningAndReports() {
+  const now = at("2026-11-12", "10:00");
+  const juniors = ["elis", "filip", "greta"].map((k) => P[k]);
+  const DEC = { category: "GOLFSHOP" as const, year: 2026, month: 12 };
+
+  // ---- Juniorerna ingår i schemaförslag och lämnar önskemål för december
+  for (const j of juniors) await attempt("Schemaförslag", `${j.first} ingår`, () => setInScheduleSuggestions(db, adam(), j.shopId!, true));
+  await attempt("Önskemål", "Elis lämnar önskemål", () => saveMyAvailability(db, P.elis.shop!, { category: "GOLFSHOP", year: 2026, month: 12, cannot: ["2026-12-05", "2026-12-06"], prefer: ["2026-12-19", "2026-12-20"], wantedShifts: 3 }, now));
+  await attempt("Önskemål", "Greta lämnar önskemål", () => saveMyAvailability(db, P.greta.shop!, { category: "GOLFSHOP", year: 2026, month: 12, cannot: ["2026-12-12"], prefer: [], wantedShifts: null }, now));
+
+  // ---- Påminnelse till Admin när nästa månads schema ska ut (den 10:e), och uppmaning att lämna önskemål
+  const sweep = await attempt("Schemaflöde", "kontroller den 12 nov", () => runScheduleSweeps(db, now));
+  check("Schemaflöde", (sweep?.publishDueNotified ?? 0) >= 1, "Admin påmindes om att december-schemat ska ut omkring den 15:e", "ingen påminnelse till Admin om att schemat ska ut");
+  check("Önskemål", (await listMyNotifications(db, P.filip.userId)).some((n) => n.type === "AVAILABILITY_REQUESTED"), "den som inte lämnat önskemål fick en uppmaning (Filip)", "Filip fick ingen uppmaning att lämna önskemål");
+  check("Önskemål", !(await listMyNotifications(db, P.elis.userId)).some((n) => n.type === "AVAILABILITY_REQUESTED"), "den som redan lämnat (Elis) fick ingen uppmaning", "Elis fick en uppmaning trots att hen lämnat");
+
+  // ---- Förslag: rättvist, tar hänsyn till önskemål, och bara utkast
+  const view = await attempt("Schemaförslag", "ber om förslag", () => getScheduleSuggestion(db, adam(), { year: 2026, month: 12, weekdays: [6, 7], perDay: 2, from: "11:00", to: "15:00", includeHolidays: false }, now));
+  if (view) {
+    const added = view.people.map((p) => p.added);
+    check("Schemaförslag", view.suggestion.assignments.length === 16, "förslaget fyller 16 helgpass i december (4 helger × 2 dagar × 2 personer)", `förslaget fyllde ${view.suggestion.assignments.length} pass`);
+    check("Schemaförslag", Math.max(...added) - Math.min(...added) <= 2, `fördelningen är rimligt rättvis (${view.people.map((p) => `${p.name.split(" ")[0]} ${p.added}`).join(", ")})`, `orättvis fördelning: ${added.join(", ")}`);
+    const elisOn = view.suggestion.assignments.filter((a) => a.personId === P.elis.shopId).map((a) => a.date);
+    check("Schemaförslag", !elisOn.includes("2026-12-05") && !elisOn.includes("2026-12-06"), "Elis föreslås aldrig de dagar hen inte kan", "Elis föreslogs en dag hen inte kan");
+    check("Schemaförslag", view.suggestion.assignments.every((a) => [P.elis.shopId, P.filip.shopId, P.greta.shopId].includes(a.personId)), "bara juniorerna föreslås, aldrig bollplockare eller andra", "någon utanför juniorerna föreslogs");
+    check("Schemaförslag", view.people.every((p) => p.hasAccount), "alla som ingår är kopplade till riktiga konton", "någon som ingår saknar konto");
+  }
+  const before = await db.notification.count({ where: { type: "SCHEDULE_PUBLISHED" } });
+  const applied = await attempt("Schemaförslag", "lägger in förslaget", () => applyScheduleSuggestion(db, adam(), { year: 2026, month: 12, weekdays: [6, 7], perDay: 2, from: "11:00", to: "15:00", includeHolidays: false }, now));
+  check("Schemaförslag", applied?.created === 16 && applied.skipped.length === 0, "förslaget lades in som 16 utkast", `inlagt: ${applied?.created}, hoppade över: ${applied?.skipped.length}`);
+  check("Schemaförslag", (await db.shift.count({ where: { category: "GOLFSHOP", localDate: { gte: dateStringToDbDate("2026-12-01"), lte: dateStringToDbDate("2026-12-31") }, publicationStatus: "PUBLISHED" } })) === 0 && (await db.notification.count({ where: { type: "SCHEDULE_PUBLISHED" } })) === before, "inget publicerades och ingen i personalen fick någon notis", "förslaget publicerades eller notifierade personalen");
+
+  // ---- Schemaflödet: utkast → skickat → väntar → godkänt → slutgiltigt
+  const flow = (n = now) => getScheduleFlow(db, adam(), { ...DEC, now: n });
+  check("Schemaflöde", (await flow()).status === "DRAFT", "schemat står som Utkast tills Admin publicerar", "schemat hade fel läge före publicering");
+  await attempt("Schemaflöde", "publicerar december", () => publishShifts(db, adam(), { ...DEC, now }));
+  const sent = await flow();
+  check("Schemaflöde", sent.status === "SENT" && sent.notAnswered.length === 3, "efter publicering: Skickat för godkännande, tre personer har inte svarat", `läge efter publicering: ${sent.status}, ${sent.notAnswered.length} obesvarade`);
+  const firstShift = await db.shift.findFirst({ where: { assignedEmployeeId: P.elis.shopId!, publicationStatus: "PUBLISHED", localDate: { gte: dateStringToDbDate("2026-12-01") } } });
+  if (firstShift) await attempt("Schemaflöde", "Elis godkänner ett pass", () => approveMyShift(db, P.elis.shop!, firstShift.id, now));
+  check("Schemaflöde", (await flow()).status === "WAITING", "när någon svarat: Väntar på svar", "läget blev inte Väntar på svar");
+  const rem = await attempt("Schemaflöde", "Admin påminner", () => remindUnanswered(db, adam(), { ...DEC, now }));
+  check("Schemaflöde", (rem?.sent ?? 0) >= 2, `Admin kunde påminna dem som inte svarat (${rem?.sent} personer)`, "påminnelsen nådde inte de som inte svarat");
+  const later = at("2026-11-16", "10:00");
+  const sw2 = await attempt("Schemaflöde", "automatisk påminnelse", () => runScheduleSweeps(db, later));
+  check("Schemaflöde", (sw2?.remindersSent ?? 0) >= 2, "efter två dygn påminns de som fortfarande inte svarat automatiskt", "ingen automatisk påminnelse efter två dygn");
+  for (const j of juniors) {
+    const mine = await db.shift.findMany({ where: { assignedEmployeeId: j.shopId!, publicationStatus: "PUBLISHED", approvalStatus: "PENDING", localDate: { gte: dateStringToDbDate("2026-12-01") } } });
+    for (const sh of mine) await attempt("Schemaflöde", `${j.first} godkänner`, () => approveMyShift(db, j.shop!, sh.id, now));
+  }
+  check("Schemaflöde", (await flow()).status === "APPROVED", "när alla godkänt: Godkänt", "läget blev inte Godkänt");
+  await attempt("Schemaflöde", "Admin fastställer", () => finalizeSchedule(db, adam(), { ...DEC, now }));
+  check("Schemaflöde", (await flow()).status === "FINAL", "efter fastställandet: Slutgiltigt schema", "läget blev inte Slutgiltigt");
+  await mustReject("Schemaflöde", "golfshop-anställd fastställer schemat", () => finalizeSchedule(db, juniors[0].shop!, { ...DEC, now }), /./);
+
+  // ---- Månadsrapporter för oktober
+  const dan = P.dan;
+  const rep = await attempt("Månadsrapport", "Dans rapport", () => getPersonReport(db, adam(), { employeeId: dan.shopId!, year: 2026, month: 10 }));
+  if (rep) {
+    const rows = await listWorkEntries(db, adam(), { from: FIRST, to: LAST, employeeId: dan.shopId! });
+    const approved = rows.filter((r) => r.approvedMinutes !== null);
+    check("Månadsrapport", rep.totals.approvedMinutes === approved.reduce((n, r) => n + (r.approvedMinutes ?? 0), 0), `Dans individuella rapport: ${rep.totals.sessions} pass, ${rep.totals.approvedMinutes} godkända minuter`, "Dans rapport stämmer inte med hans registreringar");
+    check("Månadsrapport", rep.totals.ratesOre.length === 2 && rep.locked, "rapporten visar båda timlönerna (före och efter lönehöjningen) och att månaden är låst", `timlöner i rapporten: ${rep.totals.ratesOre.join(", ")}`);
+    check("Månadsrapport", rep.totals.totalOre === rep.totals.compensationOre + rep.totals.adjustmentOre && rep.adjustments.length === 2, "totalen är godkänd ersättning plus justeringar efter låsning", "totalen i rapporten stämmer inte");
+  }
+  const allRows = await listWorkEntries(db, adam(), { from: FIRST, to: LAST });
+  const wb = buildReportWorkbook(allRows, await listPayrollAdjustments(db, adam(), 2026, 10));
+  check("Månadsrapport", wb.length > 2000 && wb[0] === 0x50 && wb[1] === 0x4b, `Excel-fil för hela månaden skapades (${Math.round(wb.length / 1024)} kB)`, "Excel-filen blev tom eller ogiltig");
+  const archive = await listReportArchive(db, adam());
+  check("Månadsrapport", archive.length === 1 && archive[0].month === 10 && archive[0].adjustments === 2, "rapportarkivet innehåller den låsta oktober med sina justeringar", "arkivet har fel innehåll");
+  const dayArch = await getClosingsArchive(db, adam());
+  check("Dagsavslut", dayArch.years.length === 1 && dayArch.years[0].months[0].month === 10 && dayArch.people.length >= 2, `bildarkivet visar år och månader (${dayArch.years[0]?.months[0]?.count} avslut i oktober, ${dayArch.people.length} personer)`, "dagsavslutsarkivet har fel innehåll");
+  const monthEnd = await attempt("Månadsrapport", "månadsskifte", () => runMonthEndSweeps(db, at("2026-12-01", "08:00")));
+  check("Månadsrapport", (monthEnd?.notified ?? 0) >= 1, "vid månadsskiftet fick Admin en notis om att novemberrapporten är klar att granska", "ingen notis vid månadsskiftet");
 }

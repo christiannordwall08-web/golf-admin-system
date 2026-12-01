@@ -8,6 +8,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Notice } from "@/components/ui/notice";
+import { SectionTabs, scheduleTabs } from "@/components/layout/section-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { parseMonthParam } from "@/domain/calendar";
 import { formatDuration } from "@/domain/money";
@@ -42,6 +43,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
 
   return (
     <div className="mx-auto w-full max-w-2xl">
+      <SectionTabs tabs={scheduleTabs("bollplockare")} active="/bollplockare/schema" />
       <PageHeader title="Mitt schema" description={formatMonthYear(ym.year, ym.month)} actions={<MonthNav basePath="/bollplockare/schema" ym={ym} now={now} />} />
       {shifts.some((s) => s.approvalStatus === "PENDING" && dbDateToString(s.localDate) >= today) ? (
         <Notice tone="warning" title="Du har pass att bekräfta" className="mb-4">Bekräfta passen nedan så vet admin att du kan jobba.</Notice>

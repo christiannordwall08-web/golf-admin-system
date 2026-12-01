@@ -16,11 +16,14 @@ import { addDaysToDateString, formatDateShort, formatMonthYear, formatTime } fro
 import { listWorkEntries, statusLabel, summarizeByEmployee } from "@/modules/bollplockare/server/reports";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
+import { OVERTIME_STATUS_LABEL, listOvertimeForAdmin } from "@/server/services/overtime";
+import { getTimeRules } from "@/server/services/time-rules";
 import { getPayrollMonth } from "@/server/services/payroll";
 import { PrintButton } from "@/components/ui/print-button";
 import { listPayrollAdjustments } from "@/server/services/payroll-adjustments";
 import { AdjustmentForm } from "./_components/adjustment-panel";
 import { MonthPanel } from "./_components/month-panel";
+import { OvertimeDecisionRow, TimeRulesForm } from "./_components/overtime-panel";
 
 export const metadata: Metadata = { title: "Godkänn tid och lön" };
 
@@ -45,6 +48,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   for (const s of summary) nameCount.set(s.employeeName, (nameCount.get(s.employeeName) ?? 0) + 1);
   const summaryName = (s: (typeof summary)[number]) => ((nameCount.get(s.employeeName) ?? 0) > 1 ? `${s.employeeName} (${s.category === "GOLFSHOP" ? "Golfshop" : "Bollplockare"})` : s.employeeName);
   const payrollMonth = await getPayrollMonth(getDb(), ym.year, ym.month);
+  const [overtime, rules] = await Promise.all([listOvertimeForAdmin(getDb(), toActor(session)), getTimeRules(getDb())]);
   const adjustments = payrollMonth.status === "LOCKED" ? await listPayrollAdjustments(getDb(), toActor(session), ym.year, ym.month) : [];
   const adjustmentMinutes = adjustments.reduce((n, a) => n + a.minutesDelta, 0);
   const adjustmentOre = adjustments.reduce((n, a) => n + a.amountDeltaOre, 0);
@@ -55,13 +59,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
     return p.toString();
   };
   const exportHref = `/admin/rapporter/export?${qs({})}`;
+  const excelHref = `${exportHref}&format=xlsx`;
 
   return (
     <>
       <PageHeader
         title="Godkänn tid och lön"
         description={`Registrerad och godkänd arbetstid · ${formatMonthYear(ym.year, ym.month)}`}
-        actions={<><MonthNav basePath="/admin/rapporter" params={{ status, ...(katParam ? { kat: katParam } : {}) }} ym={ym} now={now} /><a href={exportHref} className={buttonVariants({ variant: "primary" })}><Download className="size-4" aria-hidden /> Exportera till Excel (CSV)</a><PrintButton /></>}
+        actions={<><MonthNav basePath="/admin/rapporter" params={{ status, ...(katParam ? { kat: katParam } : {}) }} ym={ym} now={now} /><a href={excelHref} className={buttonVariants({ variant: "primary" })}><Download className="size-4" aria-hidden /> Ladda ner Excel</a><a href={`${exportHref}&format=csv`} className={buttonVariants({ variant: "secondary" })}>CSV</a><Link href="/admin/rapporter/arkiv" className={buttonVariants({ variant: "secondary" })}>Arkiv</Link><PrintButton /></>}
       />
       <div className="mb-4 flex flex-wrap gap-2" role="navigation" aria-label="Filter">
         {STATUS_KEYS.map((k) => (
@@ -131,7 +136,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
               <tbody>
                 {summary.map((s) => (
                   <tr key={s.employeeId}>
-                    <Td className="font-medium"><Link href={`/admin/rapporter?${qs({ anstalld: s.employeeId })}`} className="text-brand-800 hover:underline">{summaryName(s)}</Link></Td>
+                    <Td className="font-medium"><Link href={`/admin/rapporter?${qs({ anstalld: s.employeeId })}`} className="text-brand-800 hover:underline">{summaryName(s)}</Link> <Link href={`/admin/rapporter/person/${s.employeeId}?m=${monthParam(ym)}`} className="ml-2 text-xs font-normal text-ink-muted underline">Månadsrapport</Link></Td>
                     <Td align="right">{s.sessions}</Td><Td align="right">{formatDuration(s.registeredMinutes)}</Td><Td align="right">{formatDuration(s.approvedMinutes)}</Td>
                     <Td align="right">{formatDuration(s.pendingMinutes)}</Td><Td align="right">{s.needsReview || "–"}</Td><Td align="right">{s.compensationOre ? formatSek(s.compensationOre) : "–"}</Td>
                   </tr>
@@ -147,7 +152,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       ) : (
         <TableWrap>
           <Table>
-            <thead><tr><Th>Anställd</Th><Th>Datum</Th><Th>Kategori</Th><Th>Stängning</Th><Th>In</Th><Th>Ut</Th><Th align="right">Total</Th><Th align="right">Paus</Th><Th align="right">Registrerad</Th><Th align="right">Godkänd</Th><Th>Status</Th><Th /></tr></thead>
+            <thead><tr><Th>Anställd</Th><Th>Datum</Th><Th>Kategori</Th><Th>Stängning</Th><Th>In</Th><Th>Ut</Th><Th align="right">Total</Th><Th align="right">Rast</Th><Th align="right">Registrerad</Th><Th align="right">Godkänd</Th><Th>Status</Th><Th /></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.entryId}>
@@ -164,6 +169,33 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
           </Table>
         </TableWrap>
       )}
+      {overtime.pending.length > 0 || overtime.recent.length > 0 ? (
+        <Card id="extra-tid" className={`mt-6 ${overtime.pending.length > 0 ? "border-2 border-brand-200" : ""}`}>
+          <CardContent className="p-0">
+            <h2 className="border-b border-line px-4 py-3 text-base font-semibold">Extra tid att godkänna ({overtime.pending.length})</h2>
+            {overtime.pending.length === 0 ? <p className="px-4 py-3 text-sm text-ink-muted">Inget väntar på svar.</p> : (
+              <ul className="divide-y divide-line">{overtime.pending.map((r) => <OvertimeDecisionRow key={r.id} id={r.id} name={r.employeeName} label={r.shiftLabel} minutes={r.minutes} note={r.note} />)}</ul>
+            )}
+            {overtime.recent.length > 0 ? (
+              <details className="border-t border-line px-4 py-3 text-sm">
+                <summary className="cursor-pointer text-ink-muted">Senaste svar ({overtime.recent.length})</summary>
+                <ul className="mt-2 flex flex-col gap-1">
+                  {overtime.recent.map((r) => <li key={r.id}>{r.employeeName}, {r.shiftLabel}, {r.minutes} min: <b>{OVERTIME_STATUS_LABEL[r.status]}</b>{r.decisionComment ? ` (${r.decisionComment})` : ""}</li>)}
+                </ul>
+              </details>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <details className="mt-6 rounded-card border border-line bg-white shadow-card">
+        <summary className="cursor-pointer px-5 py-3 text-sm font-medium">Regler för obetald rast{rules.breakMinutes > 0 ? ` · pass på minst ${rules.breakAfterMinutes / 60} timmar får ${rules.breakMinutes} min avdraget` : " · ingen automatisk rast"}</summary>
+        <div className="border-t border-line p-5">
+          <p className="mb-3 text-sm text-ink-muted">Golfshopens tid kommer från schemat. Här kan du låta systemet dra av en obetald rast automatiskt för långa pass.</p>
+          <TimeRulesForm afterHours={rules.breakAfterMinutes / 60} breakMinutes={rules.breakMinutes} />
+        </div>
+      </details>
+
       <Notice tone="info" title="Så läses rapporten" className="mt-6">Registrerad tid kommer från bollplockarnas incheckning och utcheckning minus pauser. Den är preliminär tills du godkänner eller korrigerar den. Varje korrigering sparas med ursprungsvärde, nytt värde, anledning, vem och när. Golfshops tid kommer från schemat (avslutade, publicerade pass hos anställda med timlön) och godkänns på samma sätt. Fast lön och administratörer ingår inte.</Notice>
     </>
   );

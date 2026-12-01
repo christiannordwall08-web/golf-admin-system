@@ -8,7 +8,7 @@ import { getStorage } from "@/server/storage/file-storage";
  * Dagsavslutets bild. Aldrig en publik fil: kräver inloggning, och bara Admin och den som skickade in bilden får se den.
  * Svaret cachas inte av delade cacher, och webbläsaren får inte tolka innehållet som något annat än en bild.
  */
-export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSessionUser();
   if (!session) return new Response("Unauthorized", { status: 401 });
   try {
@@ -16,7 +16,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     return new Response(Buffer.from(image.bytes), {
       headers: {
         "Content-Type": image.mimeType,
-        "Content-Disposition": `inline; filename="${image.filename}"`,
+        "Content-Disposition": `${new URL(request.url).searchParams.get("ladda") === "1" ? "attachment" : "inline"}; filename="${image.filename}"`,
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox",

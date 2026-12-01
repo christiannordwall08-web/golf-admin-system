@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Notice } from "@/components/ui/notice";
+import { SectionTabs, adminRangeTabs } from "@/components/layout/section-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { addDaysToDateString, formatDateLong, localToInstant, stockholmDateOf } from "@/domain/time";
 import { getSettings, listOverrides } from "@/modules/bollplockare/server/settings";
@@ -18,6 +19,7 @@ export default async function Page() {
   const [settings, overrides] = await Promise.all([getSettings(getDb()), listOverrides(getDb(), addDaysToDateString(today, -90), addDaysToDateString(today, 365))]);
   return (
     <>
+      <SectionTabs tabs={adminRangeTabs} active="/admin/bollplockare/installningar" />
       <PageHeader title="Rangens tider" description="När rangen stänger och när bollplockarna får checka in." />
       <Card className="mb-6">
         <CardHeader><CardTitle>Så ställer du in</CardTitle><CardDescription>Ändrar du stängningstiden ändras när bollplockarna kan checka in på alla kommande pass, och de får en notis.</CardDescription></CardHeader>

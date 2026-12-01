@@ -8,7 +8,7 @@ import { requirePermission, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError, UnauthenticatedError, ValidationError } from "@/server/errors";
 import type { PayMode } from "@/server/services/accounts";
-import { addWorkplace, setAdminAccess, setEmploymentStatus, setPayType, updateEmployeeDetails } from "@/server/services/employee-admin";
+import { addWorkplace, setAdminAccess, setEmploymentStatus, setInScheduleSuggestions, setPayType, updateEmployeeDetails } from "@/server/services/employee-admin";
 import { changeHourlyRate } from "@/server/services/pay-rates";
 import { adminResetTwoFactor } from "@/server/services/two-factor";
 
@@ -90,6 +90,15 @@ export async function setAdminAction(_prev: ManageState, formData: FormData): Pr
   return run("employees:write", id, async (actor) => {
     await setAdminAccess(getDb(), actor, id, makeAdmin);
     return makeAdmin ? "Personen är nu administratör och har loggats ut för att få den nya behörigheten." : "Administratörsbehörigheten är borttagen.";
+  });
+}
+
+export async function setSuggestionAction(_prev: ManageState, formData: FormData): Promise<ManageState> {
+  const id = field(formData, "employeeId");
+  const include = field(formData, "include") === "true";
+  return run("employees:write", id, async (actor) => {
+    await setInScheduleSuggestions(getDb(), actor, id, include);
+    return include ? "Personen ingår nu i schemaförslag." : "Personen ingår inte längre i schemaförslag.";
   });
 }
 

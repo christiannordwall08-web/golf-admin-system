@@ -5,9 +5,10 @@ import { addDaysToDateString } from "@/domain/time";
 import { listWorkEntries, workEntriesToCsv } from "@/modules/bollplockare/server/reports";
 import { getSessionUser, mustSetUpTwoFactor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
+import { buildReportWorkbook } from "@/server/services/monthly-report";
 import { listPayrollAdjustments } from "@/server/services/payroll-adjustments";
 
-/** Löneunderlag som CSV (en rad per arbetspass, namn på varje rad). Kräver adminsession och behörighet; ingen cachelagring. */
+/** Löneunderlag som CSV eller Excel (?format=xlsx): en rad per arbetspass, namn på varje rad. Kräver adminsession och behörighet; ingen cachelagring. */
 export async function GET(request: NextRequest) {
   const session = await getSessionUser();
   if (!session) return new Response("Inte inloggad", { status: 401 });
@@ -28,6 +29,16 @@ export async function GET(request: NextRequest) {
   const actor = { id: session.user.id, role: session.user.actingRole };
   // Justeringar efter låsning följer med (bara när inget personfilter eller annat urval döljer dem: filtrera på person och grupp).
   const adjustments = (await listPayrollAdjustments(getDb(), actor, ym.year, ym.month)).filter((a) => (!anstalld || a.employeeId === anstalld) && (sp.get("kat") === "bollplockare" ? a.category === "BOLLPLOCKARE" : sp.get("kat") === "golfshop" ? a.category === "GOLFSHOP" : true));
+  if (sp.get("format") === "xlsx") {
+    return new Response(Buffer.from(buildReportWorkbook(rows, adjustments)), {
+      headers: {
+        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="loneunderlag-${monthParam(ym)}.xlsx"`,
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
   return new Response(workEntriesToCsv(rows, adjustments), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",

@@ -15,6 +15,7 @@ import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { getAdminDashboard } from "@/server/queries/dashboard";
 import { getClosingForDate } from "@/server/services/daily-closing";
+import { getPublishDue } from "@/server/services/schedule-flow";
 import { ArrowRight } from "lucide-react";
 
 export const metadata: Metadata = { title: "Översikt" };
@@ -29,13 +30,17 @@ export default async function AdminHome() {
   ]);
   // "Att göra": det som väntar på admin, med en knapp till rätt ställe. Visar bara det som har något att göra.
   const db = getDb();
-  const [timeOffPending, needsReview] = await Promise.all([
+  const [publishDue, overtimePending, timeOffPending, needsReview] = await Promise.all([
+    getPublishDue(db, now),
+    db.overtimeRequest.count({ where: { status: "PENDING" } }),
     db.timeOffRequest.count({ where: { status: "PENDING", endDate: { gte: new Date(stockholmDateOf(now)) } } }),
     db.workTimeEntry.count({ where: { status: "PRELIMINARY", registeredEndsAt: { not: null }, bollplockareSession: { needsReview: true } } }),
   ]);
   const todo = [
+    ...publishDue.map((d) => ({ n: 1, text: () => `Schemat för ${d.label} har inte skickats ut än. Det brukar gå ut omkring den 15:e`, href: `/admin/schema?kat=${d.category === "GOLFSHOP" ? "golfshop" : "bollplockare"}&m=${d.year}-${String(d.month).padStart(2, "0")}`, cta: "Öppna schemat" })),
     { n: d.actions.openSwapRequests, text: (n: number) => `${n} ${n === 1 ? "passbyte väntar" : "passbyten väntar"} på ditt svar`, href: "/admin/passbyten", cta: "Svara" },
     { n: timeOffPending, text: (n: number) => `${n} ${n === 1 ? "ledighetsansökan väntar" : "ledighetsansökningar väntar"} på ditt svar`, href: "/admin/ledighet", cta: "Svara" },
+    { n: overtimePending, text: (n: number) => `${n} ${n === 1 ? "rapport om extra tid väntar" : "rapporter om extra tid väntar"} på ditt svar`, href: "/admin/rapporter?extra=1#extra-tid", cta: "Svara" },
     { n: needsReview, text: (n: number) => `${n} ${n === 1 ? "bollplockarpass" : "bollplockarpass"} behöver kontrolleras`, href: "/admin/rapporter?kat=bollplockare&status=NEEDS_REVIEW", cta: "Kontrollera" },
     { n: d.actions.draftShifts, text: (n: number) => `${n} ${n === 1 ? "pass är" : "pass är"} inlagda men inte publicerade (personalen ser dem inte än)`, href: "/admin/schema", cta: "Öppna schemat" },
   ].filter((t) => t.n > 0);

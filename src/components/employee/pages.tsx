@@ -16,6 +16,7 @@ import { formatDuration, formatSek } from "@/domain/money";
 import { CATEGORY_HOME, CATEGORY_LABEL, type WorkCategory } from "@/domain/roles";
 import { formatDateLong, formatMonthYear, formatTimeRange, localToInstant } from "@/domain/time";
 import { approveAllShiftsAction, approveShiftAction } from "@/app/approve-shift-action";
+import { OvertimeCard } from "@/components/overtime/overtime-card";
 import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { type MyMonth, getMyMonth } from "@/server/queries/self";
@@ -207,6 +208,7 @@ export async function EmployeeHours({ category, searchParams }: { category: Work
       ) : (
         <ShiftTable my={my} />
       )}
+      <OvertimeCard category={category} />
       <p className="mt-4 text-xs text-ink-muted">Timmarna bygger på schemat. Admin godkänner tiden varje månad, och bara godkänd tid ger ersättning.</p>
     </>
   );

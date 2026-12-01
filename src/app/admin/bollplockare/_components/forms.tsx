@@ -170,7 +170,7 @@ export function CorrectionForm({
       <div className="grid gap-4 sm:grid-cols-3">
         <div><Label htmlFor="startedAt">Incheckning</Label><Input id="startedAt" name="startedAt" type="datetime-local" defaultValue={startedAt} required /></div>
         <div><Label htmlFor="endedAt">Utcheckning</Label><Input id="endedAt" name="endedAt" type="datetime-local" defaultValue={endedAt} required /></div>
-        <div><Label htmlFor="pausedMinutes">Paustid (minuter, lämna tomt = räkna från pauserna)</Label><Input id="pausedMinutes" name="pausedMinutes" type="number" min={0} placeholder={String(pausedMinutes)} /></div>
+        <div><Label htmlFor="pausedMinutes">Obetald rast (minuter). Lämna tomt för att behålla nuvarande</Label><Input id="pausedMinutes" name="pausedMinutes" type="number" min={0} placeholder={String(pausedMinutes)} /></div>
       </div>
       {pauses.filter((p) => !p.voided).length ? (
         <fieldset className="rounded-lg border border-line p-3">

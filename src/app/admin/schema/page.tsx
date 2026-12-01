@@ -20,7 +20,11 @@ import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { getScheduleMonth } from "@/server/queries/schedule";
 import { listSchedulableEmployees } from "@/server/queries/shift-edit";
+import { getAvailabilityForAdmin } from "@/server/services/availability";
+import { getPublishDue, getScheduleFlow } from "@/server/services/schedule-flow";
 import { publishShiftsAction } from "./actions";
+import { AvailabilityOverview } from "./availability-overview";
+import { ScheduleFlowCard } from "./schedule-flow-card";
 
 export const metadata: Metadata = { title: "Schema" };
 
@@ -35,7 +39,7 @@ const FLASH: Record<string, string> = {
 export default async function AdminSchedulePage({
   searchParams,
 }: {
-  searchParams: Promise<{ kat?: string; m?: string; sparat?: string; publicerat?: string }>;
+  searchParams: Promise<{ kat?: string; m?: string; sparat?: string; publicerat?: string; flode?: string; flodefel?: string; forslag?: string; hoppade?: string }>;
 }) {
   const session = await requireAdminArea();
   const sp = await searchParams;
@@ -46,10 +50,16 @@ export default async function AdminSchedulePage({
   const flash = sp.sparat ? FLASH[sp.sparat] : undefined;
   const publishedCount = sp.publicerat !== undefined && /^\d{1,5}$/.test(sp.publicerat) ? Number(sp.publicerat) : undefined;
 
-  const [shifts, schedulable] = await Promise.all([
-    getScheduleMonth(getDb(), toActor(session), { ...ym, category, now }),
-    listSchedulableEmployees(getDb(), toActor(session)),
+  const actor = toActor(session);
+  const [shifts, schedulable, flows, publishDue, availability] = await Promise.all([
+    getScheduleMonth(getDb(), actor, { ...ym, category, now }),
+    listSchedulableEmployees(getDb(), actor),
+    Promise.all((category ? [category] : (["GOLFSHOP", "BOLLPLOCKARE"] as const)).map((c) => getScheduleFlow(getDb(), actor, { category: c, ...ym, now }))),
+    getPublishDue(getDb(), now),
+    Promise.all((category ? [category] : (["GOLFSHOP", "BOLLPLOCKARE"] as const)).map(async (c) => ({ category: c, rows: await getAvailabilityForAdmin(getDb(), actor, { category: c, ...ym }) }))),
   ]);
+  // Läget visas för grupper som har något schema den här månaden. En tom grupp är inget att fatta beslut om.
+  const visibleFlows = flows.filter((f) => f.status !== "EMPTY");
   // Namnen som kan dras till en dag: aktiva anställda i den visade gruppen. Administratörerna läggs in med "Nytt pass".
   const plannable = schedulable.filter((e) => !e.isAdmin && (!category || e.category === category));
   const summary = summarizeShifts(
@@ -94,6 +104,7 @@ export default async function AdminSchedulePage({
           <>
             <MonthNav basePath="/admin/schema" params={{ kat }} ym={ym} now={now} />
             <Link href="/admin/schema/kopiera" className={buttonVariants({ variant: "secondary" })}>Kopiera schema</Link>
+            <Link href={`/admin/schema/forslag?m=${monthParam(ym)}`} className={buttonVariants({ variant: "secondary" })}>Schemaförslag</Link>
             <Link href={`/admin/schema/nytt?datum=${defaultDate}${katQs}`} className={buttonVariants({ variant: "primary" })}>
               <Plus className="size-4" aria-hidden />
               Nytt pass
@@ -108,6 +119,27 @@ export default async function AdminSchedulePage({
           {publishedCount > 0 ? `${publishedCount} pass publicerades och syns nu för personalen.` : "Det fanns inga utkast att publicera."}
         </Notice>
       ) : null}
+
+      {sp.forslag !== undefined && /^\d{1,4}$/.test(sp.forslag) ? (
+        <Notice tone="success" className="mb-4">
+          {sp.forslag} pass lades in som utkast från förslaget. Granska dem nedan och publicera när du är nöjd.
+          {sp.hoppade && sp.hoppade !== "0" && /^\d{1,4}$/.test(sp.hoppade) ? ` ${sp.hoppade} gick inte att lägga in och hoppades över.` : ""}
+        </Notice>
+      ) : null}
+      {sp.flode ? <Notice tone="success" className="mb-4">{sp.flode.slice(0, 300)}</Notice> : null}
+      {sp.flodefel ? <Notice tone="danger" className="mb-4">{sp.flodefel.slice(0, 300)}</Notice> : null}
+      {publishDue.map((d) => (
+        <Notice key={`${d.category}${d.month}`} tone={d.stage === "LATE" ? "warning" : "info"} title={d.stage === "LATE" ? "Schemat är försenat" : "Dags att skicka ut nästa månads schema"} className="mb-4">
+          <span className="flex flex-wrap items-center justify-between gap-3">
+            <span>{d.label} har inte skickats ut. Det brukar gå ut omkring den 15:e så att personalen hinner svara.</span>
+            {d.year !== ym.year || d.month !== ym.month ? (
+              <Link href={`/admin/schema?kat=${d.category === "GOLFSHOP" ? "golfshop" : "bollplockare"}&m=${d.year}-${String(d.month).padStart(2, "0")}`} className={buttonVariants({ variant: "primary", size: "sm" })}>Öppna {formatMonthYear(d.year, d.month)}</Link>
+            ) : null}
+          </span>
+        </Notice>
+      ))}
+      {visibleFlows.map((f) => <ScheduleFlowCard key={f.category} flow={f} />)}
+      {availability.map((a) => <AvailabilityOverview key={a.category} category={a.category} year={ym.year} month={ym.month} rows={a.rows} />)}
 
       {drafts.length > 0 ? (
         <Card className="mb-6 border-warning-200 bg-warning-50/60">

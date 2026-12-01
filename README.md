@@ -3,6 +3,8 @@
 Administrationssystem för golfanläggningens personal: scheman, passbyten, arbetstid, löneunderlag och dagsavslut.
 En gemensam webbapplikation för tre roller: **Admin**, **Golfshop** och **Bollplockare**.
 
+> **Nytt (december 2026):** schemaflöde på månadsnivå (utkast, skickat, väntar på svar, ändring begärd, godkänt, slutgiltigt) med påminnelser, **önskemål och tillgänglighet** inför nästa månad, **schemaförslag** för golfshopens juniorer (en förklarbar uträkning, bara utkast), obetald rast och **extra tid** som admin godkänner, **individuella månadsrapporter** med utskrift till PDF och Excel, rapportarkiv och ett sökbart bildarkiv för dagsavslut.
+>
 > **Status:** Admin, Golfshop och Bollplockare är byggda och provade lokalt: två separata inloggningar (Admin och Anställd), personalhantering (skapa och
 > hantera konton, administratörer, timlön, lönetyp, avsluta anställning), scheman med kopiering, passbyten, **lediga pass** (admin lägger ut, personalen tar eller anmäler intresse), ledighet och tillgänglighet, kollegors schema, justering i låst månad, tvåfaktor för administratörer, dagsavslut med bild, notiser, revisionslogg, eget
 > lösenord och **hela bollplockarmodulen** (pass utan fast sluttid, checka in/ut med positionskontroll (en gång vid in- och en gång vid utcheckning, säkerhetsmarginal), automatisk stängning av glömda pass, översikt över incheckade,

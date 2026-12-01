@@ -1,6 +1,7 @@
 import { Clock } from "lucide-react";
 import type { Metadata } from "next";
 import { MonthNav } from "@/components/layout/month-nav";
+import { OvertimeCard } from "@/components/overtime/overtime-card";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -54,6 +55,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
           </Table>
         </TableWrap>
       )}
+      <OvertimeCard category="BOLLPLOCKARE" />
       <p className="mt-4 text-xs text-ink-muted">&quot;Du har jobbat&quot; är tiden du checkat in. &quot;Godkänt&quot; betyder att admin har kollat den och att den räknas till din lön. Du ser bara dina egna timmar.</p>
     </div>
   );

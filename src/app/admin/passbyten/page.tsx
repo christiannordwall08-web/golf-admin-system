@@ -6,6 +6,7 @@ import { SwapStatusBadge } from "@/components/swaps/swap-pages";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Notice } from "@/components/ui/notice";
+import { SectionTabs, adminRequestTabs } from "@/components/layout/section-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { CATEGORY_LABEL } from "@/domain/roles";
@@ -51,6 +52,7 @@ export default async function AdminSwapsPage({ searchParams }: { searchParams: P
   const rest = rows.filter((r) => r.status !== "AWAITING_ADMIN");
   return (
     <>
+      <SectionTabs tabs={adminRequestTabs()} active="/admin/passbyten" />
       <PageHeader title="Passbyten" description="Förfrågningar från Golfshop och Bollplockare. Inget ändras i schemat förrän du godkänner." />
       {sp.klart ? <Notice tone="success" className="mb-4">Godkänt. Personalen har fått besked.</Notice> : null}
       {sp.fel ? <Notice tone="danger" className="mb-4">{sp.fel}</Notice> : null}

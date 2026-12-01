@@ -9,6 +9,7 @@ import { stockholmYearMonth } from "@/domain/time";
 import { requirePermission } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError, ConflictError, UnauthenticatedError } from "@/server/errors";
+import { finalizeSchedule, remindUnanswered } from "@/server/services/schedule-flow";
 import { type ShiftWriteResult, cancelShift, createShift, publishShifts, restoreShift, updateShift } from "@/server/services/shifts";
 
 /**
@@ -192,6 +193,44 @@ export async function publishShiftsAction(formData: FormData): Promise<void> {
     publicerat: String(published),
   });
   redirect(`/admin/schema?${qs.toString()}`);
+}
+
+const flowSchema = z.object({
+  category: z.enum(["GOLFSHOP", "BOLLPLOCKARE"]),
+  year: z.coerce.number().int().min(2020).max(2100),
+  month: z.coerce.number().int().min(1).max(12),
+  acceptUnanswered: checkbox.optional(),
+});
+
+/** Gemensam ram för Admins åtgärder på schemats läge: kör tjänsten, och skickar tillbaka till schemat med ett svar på vanlig svenska. */
+async function flowAction(formData: FormData, run: (actor: { id: string; role: "ADMIN" }, p: z.infer<typeof flowSchema>) => Promise<string>): Promise<void> {
+  const session = await requirePermission("schedule:publish");
+  const parsed = flowSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) redirect("/admin/schema");
+  const { category, year, month } = parsed.data;
+  const qs = new URLSearchParams({ m: monthParam({ year, month }), kat: category === "GOLFSHOP" ? "golfshop" : "bollplockare" });
+  try {
+    qs.set("flode", await run({ id: session.user.id, role: "ADMIN" }, parsed.data));
+  } catch (e) {
+    if (!(e instanceof AppError)) throw e;
+    qs.set("flodefel", e.message);
+  }
+  redirect(`/admin/schema?${qs.toString()}`);
+}
+
+export async function finalizeScheduleAction(formData: FormData): Promise<void> {
+  await flowAction(formData, async (actor, p) => {
+    const { notified } = await finalizeSchedule(getDb(), actor, { category: p.category, year: p.year, month: p.month, acceptUnanswered: p.acceptUnanswered });
+    return `Schemat är fastställt. ${notified} ${notified === 1 ? "person" : "personer"} fick besked.`;
+  });
+}
+
+export async function remindUnansweredAction(formData: FormData): Promise<void> {
+  await flowAction(formData, async (actor, p) => {
+    const { sent, withoutLogin } = await remindUnanswered(getDb(), actor, { category: p.category, year: p.year, month: p.month });
+    if (sent === 0 && withoutLogin === 0) return "Alla som inte svarat har redan fått en påminnelse nyligen.";
+    return `Påminnelse skickad till ${sent} ${sent === 1 ? "person" : "personer"}.${withoutLogin > 0 ? ` ${withoutLogin} saknar inloggning och kan inte få den.` : ""}`;
+  });
 }
 
 export type QuickCreateResult = { ok: true; message: string } | { ok: false; message: string };

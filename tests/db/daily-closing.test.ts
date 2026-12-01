@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import {
   getClosingForDate,
+  getClosingsArchive,
   getClosingsMonth,
   listMyClosings,
   markClosingReviewed,
@@ -206,5 +207,32 @@ describe("bilden", () => {
     await expect(readClosingImage(db, storage, s.as(s.bo.user!, "GOLFSHOP"), id)).rejects.toBeInstanceOf(NotFoundError);
     await expect(readClosingImage(db, storage, s.as(s.ball.user!, "BOLLPLOCKARE"), id)).rejects.toBeInstanceOf(NotFoundError);
     await expect(readClosingImage(db, storage, s.as(s.berit, "ADMIN"), "finns-inte")).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe("arkiv och filter", () => {
+  it("arkivet är ett träd över år och månader med antal och summa, och filtret visar bara en persons avslut", async () => {
+    const s = await setup();
+    await submit(s, s.ada, { workDate: "2026-11-24", dayTotalOre: 100_000 });
+    await submit(s, s.bo, { workDate: "2026-11-23", dayTotalOre: 200_000 });
+    await submit(s, s.ada, { workDate: "2026-10-31", dayTotalOre: 300_000, now: new Date("2026-10-31T19:00:00Z") });
+    await submit(s, s.bo, { workDate: "2026-11-24", dayTotalOre: 150_000, bytes: jpeg(2), now: new Date(NOW.getTime() + 60_000) }); // ett andra avslut samma dag
+    const admin = s.as(s.adam, "ADMIN");
+    const arch = await getClosingsArchive(db, admin);
+    expect(arch.years.map((y) => y.year)).toEqual([2026]);
+    expect(arch.years[0].months.map((m) => [m.month, m.count, m.totalOre])).toEqual([[11, 3, 200_000 + 150_000], [10, 1, 300_000]]); // senaste månad först, varje dag räknas en gång
+    expect(arch.years[0].months[0].newCount).toBe(3);
+    expect(arch.people.map((p) => p.name)).toEqual(["Ada Andersson", "Bo Berg"]);
+
+    const all = await getClosingsMonth(db, admin, { year: 2026, month: 11, now: NOW });
+    expect(all.days.flatMap((d) => d.closings.map((c) => c.employeeName)).sort()).toEqual(["Ada Andersson", "Bo Berg", "Bo Berg"]);
+    const onlyBo = await getClosingsMonth(db, admin, { year: 2026, month: 11, now: NOW, employeeId: s.bo.employee.id });
+    expect(onlyBo.days.flatMap((d) => d.closings.map((c) => c.employeeName))).toEqual(["Bo Berg", "Bo Berg"]);
+    expect(onlyBo.missingDates).toEqual([]); // saknade dagar gäller hela dagen, inte en person
+  });
+
+  it("bara Admin ser arkivet", async () => {
+    const s = await setup();
+    await expect(getClosingsArchive(db, s.as(s.ada.user!, "GOLFSHOP"))).rejects.toBeInstanceOf(ForbiddenError);
   });
 });

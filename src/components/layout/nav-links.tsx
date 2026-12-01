@@ -43,8 +43,9 @@ export function NavLinks({ items, onNavigate }: { items: NavItem[]; onNavigate?:
   // Startsidan (första posten) är bara aktiv på exakt sökväg, övriga även för undersidor.
   const rootHref = items[0]?.href;
   const matches = (href: string) => (href === rootHref ? pathname === href : pathname === href || pathname.startsWith(`${href}/`));
-  // Bara den mest specifika posten markeras (annars lyser både "Bollplockare" och "Rangens område").
-  const activeHref = items.filter((i) => !i.soon && matches(i.href)).sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  // Bara den mest specifika posten markeras (annars lyser både "Bollplockare" och "Rangens inställningar"). Flikar räknas med via `also`.
+  const specificity = (i: NavItem) => Math.max(-1, ...[i.href, ...(i.also ?? [])].filter(matches).map((h) => h.length));
+  const activeHref = items.filter((i) => !i.soon && specificity(i) >= 0).sort((a, b) => specificity(b) - specificity(a))[0]?.href;
 
   return (
     <nav aria-label="Huvudmeny" className="flex flex-col gap-1">

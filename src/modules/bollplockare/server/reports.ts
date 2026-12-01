@@ -8,6 +8,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@
 import { fullName, toRatePeriods } from "@/server/queries/mappers";
 import { notify } from "@/server/services/notifications";
 import type { Actor } from "@/server/services/pay-rates";
+import { overtimeOf } from "@/domain/time-rules";
 import { hoursFromMinutes, toCsv } from "../domain/csv";
 import { rangeDay } from "../domain/range-time";
 import { pausedSecondsBetween } from "../domain/worktime";
@@ -33,8 +34,11 @@ export type WorkEntryRow = {
   startedAt: Date | null;
   endedAt: Date | null;
   totalMinutes: number | null;
+  /** Obetald rast / paus i minuter som dragits av från den registrerade tiden. */
   pausedMinutes: number;
   pauseCount: number;
+  /** Tid utöver schemat (godkänd extra tid eller korrigering). Ingår i registrerad tid. */
+  overtimeMinutes: number;
   registeredMinutes: number;
   approvedMinutes: number | null;
   status: WorkEntryStatus;
@@ -105,8 +109,9 @@ async function toRows(db: DbClient, entries: EntryRecord[]): Promise<WorkEntryRo
       startedAt: e.registeredStartsAt,
       endedAt: e.registeredEndsAt,
       totalMinutes: e.registeredStartsAt && e.registeredEndsAt ? Math.round((e.registeredEndsAt.getTime() - e.registeredStartsAt.getTime()) / 60_000) : null,
-      pausedMinutes: s?.pausedMinutes ?? 0,
+      pausedMinutes: s ? s.pausedMinutes : e.unpaidBreakMinutes,
       pauseCount: s?.pauses.filter((p) => !p.voidedAt).length ?? 0,
+      overtimeMinutes: e.overtimeMinutes,
       registeredMinutes: e.registeredMinutes,
       approvedMinutes: e.approvedMinutes,
       status: e.status,
@@ -164,9 +169,9 @@ export function summarizeByEmployee(rows: readonly WorkEntryRow[]): MonthlySumma
 }
 
 export const CSV_HEADER = [
-  "Anställd", "Datum", "Arbetskategori", "Rangens stängningstid", "Incheckning", "Utcheckning", "Total tid (min)", "Paus (min)",
+  "Anställd", "Datum", "Arbetskategori", "Rangens stängningstid", "Incheckning", "Utcheckning", "Total tid (min)", "Obetald rast (min)",
   "Registrerad tid (min)", "Registrerad tid (tim)", "Godkänd tid (min)", "Godkänd tid (tim)", "Status", "Kräver granskning",
-  "Geografiska avvikelser (antal)", "Manuellt korrigerad", "Timlön (kr)", "Ersättning (kr)",
+  "Geografiska avvikelser (antal)", "Manuellt korrigerad", "Timlön (kr)", "Ersättning (kr)", "Övertid (min)",
 ] as const;
 
 const STATUS_SV: Record<WorkEntryStatus, string> = { PRELIMINARY: "Preliminär", APPROVED: "Godkänd", CORRECTED: "Korrigerad och godkänd", ABSENT: "Frånvaro", VOID: "Ogiltig" };
@@ -182,14 +187,34 @@ export function workEntriesToCsv(rows: readonly WorkEntryRow[], adjustments: rea
       r.startedAt ? formatTime(r.startedAt) : "", r.endedAt ? formatTime(r.endedAt) : r.open ? "Pågår" : "",
       r.totalMinutes, r.pausedMinutes, r.registeredMinutes, hoursFromMinutes(r.registeredMinutes),
       r.approvedMinutes, hoursFromMinutes(r.approvedMinutes), statusLabel(r.status), r.needsReview, r.pauseCount, r.corrected,
-      kr(r.hourlyRateOre), kr(r.compensationOre),
+      kr(r.hourlyRateOre), kr(r.compensationOre), r.overtimeMinutes,
     ]).concat(
       // Justeringar i låst månad: egna rader som tydligt kallas justering. Tid och belopp är plus eller minus.
       adjustments.map((a) => [
-        a.employeeName, a.date, "", "", "", "", "", "", "", "", a.minutesDelta, hoursFromMinutes(a.minutesDelta), `Justering: ${a.reason}`, false, 0, false, "", kr(a.amountDeltaOre),
+        a.employeeName, a.date, "", "", "", "", "", "", "", "", a.minutesDelta, hoursFromMinutes(a.minutesDelta), `Justering: ${a.reason}`, false, 0, false, "", kr(a.amountDeltaOre), "",
       ]),
     ),
   );
+}
+
+/** Samma uppgifter som CSV-exporten men med riktiga tal (för Excel): minuter och timmar som tal, belopp i kronor som tal. */
+export function workEntriesToSheet(
+  rows: readonly WorkEntryRow[],
+  adjustments: readonly { employeeName: string; date: string; minutesDelta: number; amountDeltaOre: number; reason: string }[] = [],
+): (string | number | boolean | null)[][] {
+  const kr = (ore: number | null) => (ore === null ? null : Math.round(ore) / 100);
+  const hours = (m: number | null) => (m === null ? null : Math.round((m / 60) * 100) / 100);
+  return [
+    [...CSV_HEADER],
+    ...rows.map((r) => [
+      r.employeeName, r.workDate, r.category === "BOLLPLOCKARE" ? "Bollplockare" : "Golfshop", r.closeTime,
+      r.startedAt ? formatTime(r.startedAt) : "", r.endedAt ? formatTime(r.endedAt) : r.open ? "Pågår" : "",
+      r.totalMinutes, r.pausedMinutes, r.registeredMinutes, hours(r.registeredMinutes),
+      r.approvedMinutes, hours(r.approvedMinutes), statusLabel(r.status), r.needsReview, r.pauseCount, r.corrected,
+      kr(r.hourlyRateOre), kr(r.compensationOre), r.overtimeMinutes,
+    ]),
+    ...adjustments.map((a) => [a.employeeName, a.date, "", "", "", "", "", "", "", "", a.minutesDelta, hours(a.minutesDelta), `Justering: ${a.reason}`, false, 0, false, null, kr(a.amountDeltaOre), null]),
+  ];
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -284,7 +309,8 @@ export async function correctWorkEntry(db: PrismaClient, actor: Actor, entryId: 
   if (session) for (const id of void_) if (!session.pauses.some((p) => p.id === id)) throw new ValidationError("Okänd paus.");
   const pauses = (session?.pauses ?? []).map((p) => ({ startedAt: p.startedAt, endedAt: p.endedAt, voided: p.voidedAt !== null || void_.has(p.id) }));
   const totalSeconds = (endedAt.getTime() - startedAt.getTime()) / 1000;
-  let pausedSeconds = pausedSecondsBetween(pauses, startedAt, endedAt);
+  // Utan paushistorik (golfshop, och bollplockare i det nya läget) är utgångspunkten den rast som redan finns på registreringen.
+  let pausedSeconds = session ? pausedSecondsBetween(pauses, startedAt, endedAt) : e.unpaidBreakMinutes * 60;
   if (input.pausedMinutes !== undefined && input.pausedMinutes !== null) {
     if (!Number.isInteger(input.pausedMinutes) || input.pausedMinutes < 0) throw new ValidationError("Paustiden ska vara ett heltal (minuter).");
     pausedSeconds = input.pausedMinutes * 60;
@@ -309,6 +335,8 @@ export async function correctWorkEntry(db: PrismaClient, actor: Actor, entryId: 
         registeredEndsAt: endedAt,
         registeredMinutes,
         approvedMinutes: registeredMinutes,
+        unpaidBreakMinutes: pausedMinutes,
+        overtimeMinutes: overtimeOf(registeredMinutes, e.scheduledMinutes, e.category === "GOLFSHOP"),
         status: "CORRECTED",
         approvedAt: now,
         approvedById: actor.id,

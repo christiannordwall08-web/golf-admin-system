@@ -37,7 +37,9 @@ som delas (databasschema, `src/domain`, `src/server`, `src/components/ui`).
 16. **Rangens koordinater och riktiga tider hör hemma i databasen** (Admin ritar eller klistrar in området), aldrig i koden. `npm run db:import-area` är bara för lokal utveckling.
 17. **Tvåfaktor** (`src/server/auth/totp.ts`, `services/two-factor.ts`): hemligheter lagras bara krypterade och visas aldrig igen, aldrig i loggar; sessionen skapas först efter andra steget;
     saknas `APP_SECRET` i drift vägras inloggning för konton med tvåfaktor (hoppa aldrig över den). Ändra inte kryptering eller utmaning utan att uppdatera `tests/unit/totp.test.ts` och `tests/db/two-factor.test.ts`.
-18. Påstå inte att något fungerar förrän det är testat. Kör `npm run typecheck && npm run lint && npm test` innan du säger "klart".
+18. **Schemaförslag och schemaflöde** (`domain/schedule-suggest.ts`, `services/schedule-suggest.ts`, `services/schedule-flow.ts`): förslaget lägger bara in UTKAST och publicerar, fastställer eller notifierar aldrig själv; det gäller bara de golfshopsanställda Admin valt (`Employee.inScheduleSuggestions`), aldrig bollplockare; det använder ingen extern AI-tjänst och skickar inga personuppgifter ut ur systemet. Påminnelser är de enda automatiska handlingarna och Admin bestämmer alltid.
+19. **Extra tid och rast** (`services/overtime.ts`, `domain/time-rules.ts`): extra tid läggs till först när Admin godkänner den, i en öppen månad; en ny rastregel ändrar aldrig redan registrerad tid; en låst månad ändras bara med justeringar.
+20. Påstå inte att något fungerar förrän det är testat. Kör `npm run typecheck && npm run lint && npm test` innan du säger "klart".
 
 ## Next.js 16 är inte den Next.js du känner till
 

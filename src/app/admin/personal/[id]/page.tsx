@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { MonthNav } from "@/components/layout/month-nav";
 import { ResetCodeButton } from "@/app/admin/bollplockare/_components/forms";
-import { AdminForm, DetailsForm, PayTypeForm, RateForm, StatusForm, TwoFactorResetForm, WorkplaceForm } from "./_components/manage-forms";
+import { AdminForm, DetailsForm, PayTypeForm, RateForm, StatusForm, SuggestionForm, TwoFactorResetForm, WorkplaceForm } from "./_components/manage-forms";
 import { ApprovalBadge, CategoryBadge, PhaseBadge } from "@/components/schedule/shift-badges";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -121,6 +121,7 @@ export default async function EmployeeProfilePage({
               missing={(["GOLFSHOP", "BOLLPLOCKARE"] as const).filter((c) => c !== p.category && !p.otherEmploymentCategories.includes(c)).map((c) => ({ value: c, label: CATEGORY_LABEL[c] }))}
             />
             <AdminForm employeeId={p.employeeId} hasAccount={p.hasAccount} isAdmin={p.accountRole === "ADMIN"} isSelf={p.userId === session.user.id} name={p.firstName} />
+            {p.category === "GOLFSHOP" && p.status === "ACTIVE" && !p.isAdmin ? <SuggestionForm employeeId={p.employeeId} name={p.firstName} included={p.inScheduleSuggestions} hasAccount={p.hasAccount} /> : null}
             <TwoFactorResetForm employeeId={p.employeeId} name={p.firstName} enabled={p.twoFactorEnabled} isSelf={p.userId === session.user.id} />
             <StatusForm employeeId={p.employeeId} active={p.status === "ACTIVE"} endDate={p.employmentEndDate} name={p.firstName} isSelf={p.userId === session.user.id} today={stockholmDateOf(now)} />
           </CardContent>

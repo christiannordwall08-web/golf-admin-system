@@ -15,6 +15,8 @@ export type NotificationInput = {
   linkPath?: string | null;
   entityType?: string;
   entityId?: string;
+  /** Tidpunkt för notisen. Utelämnas den är det nu. Sätts när anroparen har en egen klocka (påminnelser och tester). */
+  at?: Date;
 };
 
 /** Giltig intern länk eller null. Tillåter inte externa adresser, "//", backslash eller kontrolltecken. */
@@ -37,6 +39,7 @@ export async function notify(db: DbClient, input: NotificationInput): Promise<nu
       linkPath,
       entityType: input.entityType,
       entityId: input.entityId,
+      ...(input.at ? { createdAt: input.at } : {}),
     })),
   });
   return r.count;

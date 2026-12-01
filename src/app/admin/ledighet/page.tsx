@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { SectionTabs, adminRequestTabs } from "@/components/layout/section-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { CATEGORY_LABEL } from "@/domain/roles";
 import { formatDateShort, localToInstant } from "@/domain/time";
@@ -32,6 +33,7 @@ export default async function Page() {
   const { pending, upcoming, history } = await listTimeOffForAdmin(getDb(), toActor(session), new Date());
   return (
     <>
+      <SectionTabs tabs={adminRequestTabs()} active="/admin/ledighet" />
       <PageHeader title="Ledighet" description="Ansökningar om ledighet och dagar då personalen inte kan jobba. Ett svar ändrar inga pass: krockar visas så att du kan ordna dem." />
       <Card className="mb-6">
         <CardHeader><CardTitle>Väntar på svar ({pending.length})</CardTitle></CardHeader>

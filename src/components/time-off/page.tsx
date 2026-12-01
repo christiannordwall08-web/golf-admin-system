@@ -3,11 +3,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { AvailabilityForm } from "@/components/availability/availability-form";
 import { PageHeader } from "@/components/ui/page-header";
 import { CATEGORY_LABEL, type WorkCategory } from "@/domain/roles";
-import { formatDateShort, localToInstant, stockholmDateOf } from "@/domain/time";
+import { formatDateShort, formatMonthYear, localToInstant, stockholmDateOf, stockholmYearMonth } from "@/domain/time";
 import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
+import { getMyAvailability } from "@/server/services/availability";
 import { TIME_OFF_KIND_LABEL, TIME_OFF_STATUS_LABEL, type TimeOffRow, listMyTimeOff } from "@/server/services/time-off";
 import { cancelTimeOffAction } from "./actions";
 import { TimeOffRequestForm } from "./request-form";
@@ -41,10 +43,23 @@ function Row({ r, canCancel }: { r: TimeOffRow; canCancel: boolean }) {
 export async function TimeOffPage({ category }: { category: WorkCategory }) {
   const { session } = await requireEmployeeArea(category);
   const now = new Date();
-  const { upcoming, past } = await listMyTimeOff(getDb(), toActor(session), category, now);
+  const actor = toActor(session);
+  const { upcoming, past } = await listMyTimeOff(getDb(), actor, category, now);
+  const cur = stockholmYearMonth(now);
+  const next = cur.month === 12 ? { year: cur.year + 1, month: 1 } : { year: cur.year, month: cur.month + 1 };
+  const mine = await getMyAvailability(getDb(), actor, category, next.year, next.month);
   return (
     <div className="mx-auto w-full max-w-3xl">
-      <PageHeader title="Ledighet" description={`${CATEGORY_LABEL[category]} · ansök om ledighet eller tala om när du inte kan jobba`} />
+      <PageHeader title="Ledighet och önskemål" description={`${CATEGORY_LABEL[category]} · önskemål inför nästa månad, och ansökan om ledighet`} />
+      <Card className="mb-6">
+        <CardHeader>
+          <CardTitle>Önskemål för {formatMonthYear(next.year, next.month)}</CardTitle>
+          <CardDescription>Tala om vilka dagar du inte kan och vilka du gärna jobbar, så tar admin hänsyn till det när schemat görs.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <AvailabilityForm category={category} year={next.year} month={next.month} monthLabel={formatMonthYear(next.year, next.month)} initial={{ cannot: mine.cannot, prefer: mine.prefer, wantedShifts: mine.wantedShifts, note: mine.note, submitted: !!mine.submittedAt }} />
+        </CardContent>
+      </Card>
       <Card className="mb-6">
         <CardHeader><CardTitle>Ny ansökan</CardTitle><CardDescription>Admin får en notis och svarar här.</CardDescription></CardHeader>
         <CardContent><TimeOffRequestForm category={category} today={stockholmDateOf(now)} /></CardContent>

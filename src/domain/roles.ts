@@ -146,6 +146,12 @@ const ALL_PERMISSIONS = [
   "timeoff:request",
   "timeoff:decide",
   "shift:read:team",
+  // Extra tid (övertid): personalen rapporterar, Admin godkänner
+  "overtime:request",
+  "overtime:decide",
+  // Önskemål och tillgänglighet inför nästa månad
+  "availability:submit",
+  "availability:read:all",
   // Lediga pass: personal tar/anmäler intresse, Admin lägger ut, väljer och drar in. Schemainställningar (Admin).
   "openshift:claim",
   "openshift:manage",
@@ -177,6 +183,8 @@ const STAFF_COMMON: readonly Permission[] = [
   "swap:request",
   "timeoff:request",
   "shift:read:team",
+  "availability:submit",
+  "overtime:request",
   "openshift:claim",
   "worktime:read:own",
   "worktime:clock",

@@ -43,6 +43,8 @@ export type EmployeeProfile = {
   userId: string | null;
   /// Har kontot tvåfaktor påslagen? (Admin kan nollställa den för någon som tappat telefon och koder.)
   twoFactorEnabled: boolean;
+  /** Ingår personen i Admins schemaförslag? (Bara golfshopens juniorer.) */
+  inScheduleSuggestions: boolean;
   /** Kontots åtkomstnivå. ADMIN = administratör. Null om inget konto. */
   accountRole: "ADMIN" | "GOLFSHOP" | "BOLLPLOCKARE" | null;
   /** Hur personen får lön: timlön, fast månadslön eller ingår inte i timlön. */
@@ -148,6 +150,7 @@ export async function getEmployeeProfile(
     hasAccount: employee.userId !== null,
     userId: employee.userId,
     twoFactorEnabled: employee.user?.totpEnabledAt != null,
+    inScheduleSuggestions: employee.inScheduleSuggestions,
     accountRole: employee.user?.role ?? null,
     pay: employee.hourlyPaid ? "HOURLY" : employee.fixedSalary ? "FIXED" : "NONE",
     employmentEndDate: employee.employmentEndDate ? dbDateToString(employee.employmentEndDate) : null,

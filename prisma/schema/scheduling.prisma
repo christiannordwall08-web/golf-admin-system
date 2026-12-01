@@ -16,11 +16,17 @@ model Schedule {
   month       Int
   status      PublicationStatus @default(DRAFT)
   publishedAt DateTime?         @db.Timestamptz(3)
+  /// Admin har fastställt schemat ("Slutgiltigt"). Gäller bara så länge inget pass skapats eller ändrats efter detta:
+  /// `finalizedFingerprint` = antal pass och summan av deras versioner när det fastställdes (se schedule-flow.ts).
+  finalizedAt          DateTime?  @db.Timestamptz(3)
+  finalizedById        String?
+  finalizedFingerprint String?
   createdAt   DateTime          @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime          @updatedAt @db.Timestamptz(3)
 
   shifts       Shift[]
   publications SchedulePublication[]
+  finalizedBy  User?             @relation("ScheduleFinalizedBy", fields: [finalizedById], references: [id], onDelete: Restrict)
 
   @@unique([category, year, month])
 }
@@ -76,6 +82,7 @@ model Shift {
   approvals           ShiftApproval[]
   swapRequests        ShiftSwapRequest[]
   workTimeEntry       WorkTimeEntry?
+  overtimeRequests OvertimeRequest[]
   /// Passbytesförfrågningar där detta pass är motpartens pass i ett dagsbyte.
   swapCounterRequests ShiftSwapRequest[]       @relation("SwapCounterShift")
   /// Det lediga pass som detta pass skapades från (om något).

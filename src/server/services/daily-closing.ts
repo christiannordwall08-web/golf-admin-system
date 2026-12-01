@@ -184,7 +184,7 @@ function toRow(r: {
 export async function getClosingsMonth(
   db: DbClient,
   actor: Actor,
-  input: { year: number; month: number; now?: Date },
+  input: { year: number; month: number; now?: Date; /** Visa bara det en person skickat in. */ employeeId?: string },
 ): Promise<ClosingsMonth> {
   if (!can(actor.role, "dailyclosing:read:all")) throw new ForbiddenError();
   const now = input.now ?? new Date();
@@ -194,7 +194,7 @@ export async function getClosingsMonth(
   const first = dateStringToDbDate(`${monthParam(input)}-01`);
   const firstOfNext = dateStringToDbDate(`${monthParam(next)}-01`);
   const rows = await db.dailyClosing.findMany({
-    where: { workDate: { gte: first, lt: firstOfNext } },
+    where: { workDate: { gte: first, lt: firstOfNext }, ...(input.employeeId ? { uploadedByEmployeeId: input.employeeId } : {}) },
     select: closingSelect,
     orderBy: [{ workDate: "desc" }, { uploadedAt: "desc" }],
   });
@@ -208,10 +208,13 @@ export async function getClosingsMonth(
     select: { localDate: true },
     distinct: ["localDate"],
   });
-  const missingDates = golfshopDays
-    .map((s) => dbDateToString(s.localDate))
-    .filter((d) => d < today && !byDate.has(d))
-    .sort();
+  // Saknade dagar gäller dagen som helhet, så de visas bara utan personfilter.
+  const missingDates = input.employeeId
+    ? []
+    : golfshopDays
+        .map((s) => dbDateToString(s.localDate))
+        .filter((d) => d < today && !byDate.has(d))
+        .sort();
 
   return {
     days,
@@ -266,4 +269,41 @@ export async function markClosingReviewed(db: PrismaClient, actor: Actor, id: st
     await tx.dailyClosing.update({ where: { id }, data: { status: "REVIEWED", reviewedAt: now, reviewedById: actor.id } });
     await writeAudit(tx, { actorId: actor.id, action: "DAILY_CLOSING_REVIEWED", entityType: "DailyClosing", entityId: id });
   });
+}
+
+export type ClosingsArchive = {
+  years: { year: number; months: { month: number; count: number; newCount: number; totalOre: number }[] }[];
+  /** Alla som skickat in något, för filtret "Person". */
+  people: { id: string; name: string }[];
+};
+
+/**
+ * Arkivets träd: år, månader och hur många avslut som finns i varje, så att Admin kan hoppa direkt till en månad.
+ * Summan per månad räknar varje dag en gång (den senast inskickade).
+ */
+export async function getClosingsArchive(db: DbClient, actor: Actor): Promise<ClosingsArchive> {
+  if (!can(actor.role, "dailyclosing:read:all")) throw new ForbiddenError();
+  const rows = await db.dailyClosing.findMany({
+    select: { workDate: true, status: true, dayTotalOre: true, uploadedAt: true, uploadedByEmployeeId: true, uploadedBy: { select: { firstName: true, lastName: true } } },
+    orderBy: { uploadedAt: "desc" },
+  });
+  const months = new Map<string, { year: number; month: number; count: number; newCount: number; days: Map<string, number> }>();
+  const people = new Map<string, string>();
+  for (const r of rows) {
+    const d = dbDateToString(r.workDate);
+    const key = d.slice(0, 7);
+    const m = months.get(key) ?? { year: Number(d.slice(0, 4)), month: Number(d.slice(5, 7)), count: 0, newCount: 0, days: new Map<string, number>() };
+    m.count++;
+    if (r.status === "SUBMITTED") m.newCount++;
+    if (!m.days.has(d)) m.days.set(d, r.dayTotalOre); // senast inskickade först
+    months.set(key, m);
+    people.set(r.uploadedByEmployeeId, fullName(r.uploadedBy));
+  }
+  const years = new Map<number, ClosingsArchive["years"][number]>();
+  for (const m of [...months.values()].sort((a, b) => b.year - a.year || b.month - a.month)) {
+    const y = years.get(m.year) ?? { year: m.year, months: [] };
+    y.months.push({ month: m.month, count: m.count, newCount: m.newCount, totalOre: [...m.days.values()].reduce((n, v) => n + v, 0) });
+    years.set(m.year, y);
+  }
+  return { years: [...years.values()], people: [...people.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "sv")) };
 }

@@ -24,6 +24,8 @@ export type NavItem = {
   soon?: boolean;
   /** Rubrik som visas ovanför posten när den börjar en ny grupp i menyn. */
   group?: string;
+  /** Andra sökvägar som hör till samma menyval (flikar): menyvalet markeras även där. */
+  also?: string[];
 };
 
 /**
@@ -43,12 +45,9 @@ export const NAV_BY_ROLE: Record<UserRole, NavItem[]> = {
     { href: "/admin", label: "Översikt", icon: "dashboard" },
     { href: "/admin/personal", label: "Personal", icon: "users" },
     { href: "/admin/schema", label: "Schema", icon: "calendar" },
-    { href: "/admin/lediga-pass", label: "Lediga pass", icon: "open" },
-    { href: "/admin/passbyten", label: "Passbyten", icon: "swap" },
-    { href: "/admin/ledighet", label: "Ledighet", icon: "calendar" },
+    { href: "/admin/passbyten", label: "Förfrågningar", icon: "swap", also: ["/admin/ledighet", "/admin/lediga-pass"] },
     { href: "/admin/bollplockare", label: "Bollplockare", icon: "pin", group: "Rangen" },
-    { href: "/admin/bollplockare/omrade", label: "Rangens område", icon: "map" },
-    { href: "/admin/bollplockare/installningar", label: "Rangens tider", icon: "settings" },
+    { href: "/admin/bollplockare/omrade", label: "Rangens inställningar", icon: "settings", also: ["/admin/bollplockare/installningar"] },
     { href: "/admin/rapporter", label: "Godkänn tid & lön", icon: "report", group: "Lön och kontroll" },
     { href: "/admin/dagsavslut", label: "Dagsavslut", icon: "camera" },
     { href: "/admin/logg", label: "Ändringslogg", icon: "report" },
@@ -56,22 +55,19 @@ export const NAV_BY_ROLE: Record<UserRole, NavItem[]> = {
   ],
   GOLFSHOP: [
     { href: "/golfshop", label: "Start", icon: "dashboard" },
-    { href: "/golfshop/schema", label: "Mitt schema", icon: "calendar" },
-    { href: "/golfshop/lag", label: "Vem jobbar", icon: "users" },
-    { href: "/golfshop/lediga-pass", label: "Lediga pass", icon: "open" },
+    { href: "/golfshop/schema", label: "Schema", icon: "calendar", also: ["/golfshop/lag"] },
+    { href: "/golfshop/byten", label: "Byta eller ta pass", icon: "swap", also: ["/golfshop/lediga-pass"] },
+    { href: "/golfshop/ledighet", label: "Önskemål & ledighet", icon: "calendar" },
     { href: "/golfshop/timmar", label: "Mina timmar", icon: "clock" },
-    { href: "/golfshop/byten", label: "Passbyten", icon: "swap" },
-    { href: "/golfshop/ledighet", label: "Ledighet", icon: "calendar" },
     { href: "/golfshop/dagsavslut", label: "Dagsavslut", icon: "camera" },
     { href: "/golfshop/konto", label: "Mitt konto", icon: "user" },
   ],
   BOLLPLOCKARE: [
     { href: "/bollplockare", label: "Start", icon: "dashboard" },
-    { href: "/bollplockare/schema", label: "Mitt schema", icon: "calendar" },
-    { href: "/bollplockare/lag", label: "Vem jobbar", icon: "users" },
+    { href: "/bollplockare/schema", label: "Schema", icon: "calendar", also: ["/bollplockare/lag"] },
+    { href: "/bollplockare/byten", label: "Byta pass", icon: "swap" },
+    { href: "/bollplockare/ledighet", label: "Önskemål & ledighet", icon: "calendar" },
     { href: "/bollplockare/timmar", label: "Mina timmar", icon: "clock" },
-    { href: "/bollplockare/byten", label: "Passbyten", icon: "swap" },
-    { href: "/bollplockare/ledighet", label: "Ledighet", icon: "calendar" },
     { href: "/bollplockare/profil", label: "Min profil", icon: "user" },
   ],
 };

@@ -3,6 +3,8 @@ import { runBollplockareSweeps } from "@/modules/bollplockare/server/sweeps";
 import { addDaysToDateString, stockholmDateOf } from "@/domain/time";
 import { getDb } from "@/server/db";
 import { registerScheduledTime } from "@/server/services/payroll";
+import { runMonthEndSweeps } from "@/server/services/monthly-report";
+import { runScheduleSweeps } from "@/server/services/schedule-flow";
 
 /**
  * Schemalagda kontroller (påminnelser, uteblivna incheckningar, rensning av gamla positioner). Hämtar även Golfshops tid från schemat. Anropas av en cron-tjänst:
@@ -21,5 +23,9 @@ export async function POST(request: Request) {
   // Golfshops arbetstid är schemat: avslutade pass de senaste 40 dagarna får en preliminär registrering att godkänna.
   const today = stockholmDateOf(new Date());
   const scheduledTime = await registerScheduledTime(db, null, { from: addDaysToDateString(today, -40), to: today });
-  return Response.json({ ...result, scheduledTime }, { headers: { "Cache-Control": "no-store" } });
+  // Påminnelse till Admin när nästa månads schema ska ut, och till personal som inte svarat på sitt schema.
+  const scheduleFlow = await runScheduleSweeps(db);
+  // Vid månadsskiftet: föregående månads rapport är klar att granska.
+  const monthEnd = await runMonthEndSweeps(db);
+  return Response.json({ ...result, scheduledTime, scheduleFlow, monthEnd }, { headers: { "Cache-Control": "no-store" } });
 }
