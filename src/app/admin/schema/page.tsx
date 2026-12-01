@@ -207,12 +207,13 @@ export default async function AdminSchedulePage({
           publicationStatus: s.publicationStatus,
           openEnded: s.openEnded,
           note: s.note,
+          version: s.version,
         }))}
       />
       </PlannerProvider>
 
       <Notice tone="info" title="Så fungerar schemat" className="mt-6">
-        Dra ett namn till en dag för att lägga in ett pass ({DEFAULT_SHIFT_TIMES.from.replace(":", ".")}–{DEFAULT_SHIFT_TIMES.to.replace(":", ".")}). Klicka på ett pass för att ändra eller ställa in det, eller på + i en dag för ett pass med egna tider. Nya pass är <b>utkast</b> tills du publicerar dem.
+        Dra ett namn till en dag för att lägga in ett pass ({DEFAULT_SHIFT_TIMES.from.replace(":", ".")}–{DEFAULT_SHIFT_TIMES.to.replace(":", ".")}). Klicka på ett pass för att ändra det, på × för att ta bort det, eller på + i en dag för ett pass med egna tider. Nya pass är <b>utkast</b> tills du publicerar dem.
         Pass raderas aldrig: ett inställt pass finns kvar i historiken. Du kan kopiera en vecka eller månad framåt med Kopiera schema, och personalen får en notis när du publicerar.
       </Notice>
     </>

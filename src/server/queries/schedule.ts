@@ -26,6 +26,8 @@ export type ScheduleShift = {
   openEnded: boolean;
   /** Fri notering på passet (t.ex. "öppnar"). */
   note: string | null;
+  /** Optimistisk låsning: skickas med när passet ändras eller tas bort direkt från schemat. */
+  version: number;
 };
 
 const shiftSelect = {
@@ -39,6 +41,7 @@ const shiftSelect = {
   workStatus: true,
   notes: true,
   openEnded: true,
+  version: true,
   assignedEmployee: { select: { id: true, firstName: true, lastName: true, hourlyPaid: true, user: { select: { role: true } } } },
   originalEmployee: { select: { id: true, firstName: true, lastName: true } },
 } as const;
@@ -54,6 +57,7 @@ type ShiftRow = {
   workStatus: ScheduleShift["workStatus"];
   notes: string | null;
   openEnded: boolean;
+  version: number;
   assignedEmployee: { id: string; firstName: string; lastName: string; hourlyPaid: boolean; user: { role: string } | null };
   originalEmployee: { id: string; firstName: string; lastName: string };
 };
@@ -78,6 +82,7 @@ export function toScheduleShift(row: ShiftRow, now: Date): ScheduleShift {
     phase: shiftPhase(hour, now),
     openEnded: row.openEnded,
     note: row.notes,
+    version: row.version,
   };
 }
 

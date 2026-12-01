@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { type DragEvent, type ReactNode, createContext, useCallback, useContext, useState, useTransition } from "react";
-import { quickCreateShiftAction } from "@/app/admin/schema/actions";
+import { quickCreateShiftAction, quickRemoveShiftAction } from "@/app/admin/schema/actions";
 import { cn } from "@/lib/utils";
 
 export type PlannerPerson = { id: string; name: string; category: "GOLFSHOP" | "BOLLPLOCKARE" };
@@ -11,6 +11,7 @@ type Ctx = {
   selectedId: string | null;
   select: (id: string | null) => void;
   place: (employeeId: string, date: string) => void;
+  remove: (id: string, version: number, label: string) => void;
   pending: boolean;
 };
 const PlannerContext = createContext<Ctx | null>(null);
@@ -44,8 +45,19 @@ export function PlannerProvider({ people, defaultLabel, children }: { people: Pl
     [people, router],
   );
 
+  const remove = useCallback(
+    (id: string, version: number, label: string) => {
+      startTransition(async () => {
+        const r = await quickRemoveShiftAction({ id, version });
+        setStatus({ tone: r.ok ? "ok" : "error", text: `${label}: ${r.message}` });
+        if (r.ok) router.refresh();
+      });
+    },
+    [router],
+  );
+
   return (
-    <PlannerContext.Provider value={{ selectedId, select: setSelectedId, place, pending }}>
+    <PlannerContext.Provider value={{ selectedId, select: setSelectedId, place, remove, pending }}>
       <section aria-label="Planera schemat" className="mb-4 rounded-card border border-line bg-white p-4 shadow-card">
         <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold">Dra ett namn till en dag</h2>
@@ -127,5 +139,49 @@ export function DayDropZone({ date, className, children }: { date: string; class
     >
       {children}
     </div>
+  );
+}
+
+/**
+ * × på ett pass i Admins schema. Ett utkast tas bort direkt (personen har aldrig sett det). Ett publicerat pass kräver ett
+ * andra klick, eftersom personen får en notis om att passet ställts in. Passet ställs in (finns kvar i historiken), det raderas aldrig.
+ * Visas bara inne i planeringen (PlannerProvider), alltså aldrig i personalens vyer.
+ */
+export function RemoveShiftButton({ id, version, draft, label }: { id: string; version: number; draft: boolean; label: string }) {
+  const ctx = useContext(PlannerContext);
+  const [confirming, setConfirming] = useState(false);
+  if (!ctx) return null;
+  const base = "shrink-0 rounded-md text-xs font-semibold focus-visible:outline-2 focus-visible:outline-brand-700 disabled:opacity-50";
+  if (confirming) {
+    return (
+      <span className="flex shrink-0 items-center gap-1 p-0.5">
+        <button
+          type="button"
+          disabled={ctx.pending}
+          onClick={() => {
+            setConfirming(false);
+            ctx.remove(id, version, label);
+          }}
+          className={cn(base, "bg-danger-600 px-2 py-1 text-white hover:bg-danger-700")}
+        >
+          Ställ in
+        </button>
+        <button type="button" onClick={() => setConfirming(false)} className={cn(base, "px-1.5 py-1 text-ink-muted hover:bg-white/60")}>
+          Avbryt
+        </button>
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      disabled={ctx.pending}
+      aria-label={draft ? `Ta bort utkastet för ${label}` : `Ställ in passet för ${label}`}
+      title={draft ? "Ta bort utkastet" : "Ställ in passet (personen får en notis)"}
+      onClick={() => (draft ? ctx.remove(id, version, label) : setConfirming(true))}
+      className={cn(base, "grid size-7 place-items-center text-base leading-none text-ink-muted hover:bg-white/70 hover:text-danger-700")}
+    >
+      ×
+    </button>
   );
 }
