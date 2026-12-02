@@ -76,7 +76,7 @@ export function clockInAvailability(input: {
 
 export const CLOCK_IN_MESSAGE: Record<Exclude<ClockInAvailability["status"], "AVAILABLE" | "TOO_EARLY">, string> = {
   CLOSED_DAY: "Rangen är stängd den här dagen.",
-  WINDOW_ENDED: "Arbetsdagen är över. Kontakta admin om du har arbetat.",
+  WINDOW_ENDED: "Arbetsdagen är över. Kontakta Admin om du har arbetat.",
   CANCELLED: "Passet är inställt.",
   NOT_PUBLISHED: "Passet är inte publicerat än.",
   ALREADY_ACTIVE: "Du är redan incheckad.",

@@ -31,8 +31,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       <PageHeader title="Mina timmar" description={formatMonthYear(ym.year, ym.month)} actions={<MonthNav basePath="/bollplockare/timmar" ym={ym} now={now} />} />
       <section aria-label="Sammanfattning" className="mb-6 grid gap-3 sm:grid-cols-3">
         <StatCard label="Du har jobbat" value={formatDuration(sum?.registeredMinutes ?? 0)} icon={Clock} hint={`${sum?.sessions ?? 0} pass`} />
-        <StatCard label="Godkänt av admin" value={formatDuration(sum?.approvedMinutes ?? 0)} hint="Det här får du betalt för" />
-        <StatCard label="Väntar på admin" value={formatDuration(sum?.pendingMinutes ?? 0)} hint="Admin har inte kollat än" />
+        <StatCard label="Godkänt av Admin" value={formatDuration(sum?.approvedMinutes ?? 0)} hint="Det här får du betalt för" />
+        <StatCard label="Väntar på Admin" value={formatDuration(sum?.pendingMinutes ?? 0)} hint="Admin har inte granskat den än" />
       </section>
       {rows.length === 0 ? (
         <Card><EmptyState icon={Clock} title="Inga arbetspass den här månaden" /></Card>
@@ -47,7 +47,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                   <Td className="tabular-nums">{r.startedAt ? hhmm(r.startedAt.toISOString()) : "–"}–{r.endedAt ? hhmm(r.endedAt.toISOString()) : "pågår"}</Td>
                   <Td align="right" className="font-medium">{formatDuration(r.registeredMinutes)}</Td>
                   <Td>
-                    {r.open ? <Badge tone="info">Pågår</Badge> : r.approvedMinutes !== null ? <Badge tone="success">Godkänt</Badge> : <Badge tone="warning">Väntar på admin</Badge>}
+                    {r.open ? <Badge tone="info">Pågår</Badge> : r.approvedMinutes !== null ? <Badge tone="success">Godkänt</Badge> : <Badge tone="warning">Väntar på Admin</Badge>}
                   </Td>
                 </tr>
               ))}
@@ -56,7 +56,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         </TableWrap>
       )}
       <OvertimeCard category="BOLLPLOCKARE" />
-      <p className="mt-4 text-xs text-ink-muted">&quot;Du har jobbat&quot; är tiden du checkat in. &quot;Godkänt&quot; betyder att admin har kollat den och att den räknas till din lön. Du ser bara dina egna timmar.</p>
+      <p className="mt-4 text-xs text-ink-muted">&quot;Du har jobbat&quot; är tiden du checkat in. &quot;Godkänt&quot; betyder att Admin har granskat den och att den räknas till din lön. Du ser bara dina egna timmar.</p>
     </div>
   );
 }

@@ -58,7 +58,7 @@ export default async function BollplockareHome() {
 
       <section aria-label="Månadens timmar" className="mt-6 grid grid-cols-2 gap-3">
         <StatCard label="Arbetat denna månad" value={formatDuration(mine?.registeredMinutes ?? 0)} icon={Clock} hint={`${mine?.sessions ?? 0} pass`} />
-        <StatCard label="Godkänt av admin" value={formatDuration(mine?.approvedMinutes ?? 0)} hint={waitingPasses > 0 ? `${waitingPasses} ${waitingPasses === 1 ? "pass väntar" : "pass väntar"} på admin` : "Allt är godkänt"} />
+        <StatCard label="Godkänt av Admin" value={formatDuration(mine?.approvedMinutes ?? 0)} hint={waitingPasses > 0 ? `${waitingPasses} ${waitingPasses === 1 ? "pass väntar" : "pass väntar"} på Admin` : "Allt är godkänt"} />
       </section>
 
       <Card className="mt-6">

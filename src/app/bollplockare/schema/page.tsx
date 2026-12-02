@@ -46,7 +46,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       <SectionTabs tabs={scheduleTabs("bollplockare")} active="/bollplockare/schema" />
       <PageHeader title="Mitt schema" description={formatMonthYear(ym.year, ym.month)} actions={<MonthNav basePath="/bollplockare/schema" ym={ym} now={now} />} />
       {shifts.some((s) => s.approvalStatus === "PENDING" && dbDateToString(s.localDate) >= today) ? (
-        <Notice tone="warning" title="Du har pass att bekräfta" className="mb-4">Bekräfta passen nedan så vet admin att du kan jobba.</Notice>
+        <Notice tone="warning" title="Du har pass att bekräfta" className="mb-4">Bekräfta passen nedan så vet Admin att du kan jobba.</Notice>
       ) : null}
       <Card>
         <CardContent className="p-0">
@@ -71,7 +71,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                       {day.closed ? "Rangen är stängd den här dagen." : <>Rangen stänger <b className="text-ink">{day.closeTime?.replace(":", ".")}</b> · tidigaste incheckning <b className="text-ink">{day.earliestCheckIn ? hhmm(day.earliestCheckIn.toISOString()) : "–"}</b>{day.isOverride ? " (avvikande tid)" : ""}</>}
                     </p>
                     {done ? (
-                      <p className="text-ink-muted">Arbetat {done.startedAt ? hhmm(done.startedAt.toISOString()) : "–"}–{done.endedAt ? hhmm(done.endedAt.toISOString()) : "pågår"} · <b className="text-ink">{formatDuration(done.registeredMinutes)}</b>{done.pausedMinutes ? ` (paus ${done.pausedMinutes} min)` : ""} · {done.approvedMinutes !== null ? "godkänt av admin" : "väntar på granskning"}</p>
+                      <p className="text-ink-muted">Arbetat {done.startedAt ? hhmm(done.startedAt.toISOString()) : "–"}–{done.endedAt ? hhmm(done.endedAt.toISOString()) : "pågår"} · <b className="text-ink">{formatDuration(done.registeredMinutes)}</b>{done.pausedMinutes ? ` (paus ${done.pausedMinutes} min)` : ""} · {done.approvedMinutes !== null ? "godkänt av Admin" : "väntar på granskning"}</p>
                     ) : null}
                     {future ? (
                       <div className="flex flex-wrap gap-2">

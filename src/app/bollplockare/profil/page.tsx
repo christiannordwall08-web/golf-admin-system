@@ -46,7 +46,7 @@ export default async function Page() {
         <CardContent className="flex flex-col gap-2 text-sm">
           <p>Din position hämtas <b>bara</b> när du är incheckad, för att kontrollera att du befinner dig på golfanläggningen, och slutar följas direkt när du klockar ut. Aldrig på fritiden.</p>
           <p>Bara den senaste positionen sparas under passet (ingen rörelsehistorik) och den raderas när du klockar ut. Om tiden pausas för att du lämnat området sparas var det hände i högst {settings.gpsRetentionDays} dagar.</p>
-          <p>Bara admin kan se positionen, och bara under ditt pågående pass. En paus kan alltid granskas och rättas av admin, den är aldrig ett automatiskt löneavdrag.</p>
+          <p>Bara Admin kan se positionen, och bara under ditt pågående pass. En paus kan alltid granskas och rättas av Admin, den är aldrig ett automatiskt löneavdrag.</p>
           <Notice tone="info" className="mt-2">Frågor om hur dina uppgifter används? Kontakta admin.</Notice>
           <Link href="/bollplockare/notiser" className="text-brand-700 hover:underline">Mina notiser →</Link>
         </CardContent>
