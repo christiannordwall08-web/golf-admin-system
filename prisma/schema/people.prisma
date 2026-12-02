@@ -47,6 +47,10 @@ model User {
   sessions      Session[]
   notifications Notification[]
   pushSubscriptions PushSubscription[]
+  chatMessages      ChatMessage[]        @relation("ChatAuthor")
+  chatReads         ChatReadState[]
+  chatDirectA       ChatChannel[]        @relation("ChatDirectA")
+  chatDirectB       ChatChannel[]        @relation("ChatDirectB")
 
   // Inversa sidor för "utfört av"-kolumner (historik ska alltid kunna kopplas till en användare)
   auditLogs               AuditLog[]

@@ -16,7 +16,9 @@ export type NavIcon =
   /** Lediga pass. */
   | "open"
   /** Ekonomi (diagram). */
-  | "chart";
+  | "chart"
+  /** Chatt. */
+  | "chat";
 
 export type NavItem = {
   href: string;
@@ -40,6 +42,7 @@ export const NAV_COMBINED: NavItem[] = [
   { href: "/anstalld", label: "Alla mina pass", icon: "dashboard" },
   { href: "/golfshop", label: "Golfshop", icon: "shop" },
   { href: "/bollplockare", label: "Bollplockare", icon: "pin" },
+  { href: "/anstalld/chatt", label: "Chatt", icon: "chat" },
 ];
 
 export const NAV_BY_ROLE: Record<UserRole, NavItem[]> = {
@@ -47,6 +50,7 @@ export const NAV_BY_ROLE: Record<UserRole, NavItem[]> = {
     { href: "/admin", label: "Översikt", icon: "dashboard" },
     { href: "/admin/personal", label: "Personal", icon: "users" },
     { href: "/admin/schema", label: "Schema", icon: "calendar" },
+    { href: "/admin/chatt", label: "Chatt", icon: "chat" },
     { href: "/admin/passbyten", label: "Förfrågningar", icon: "swap", also: ["/admin/ledighet", "/admin/lediga-pass"] },
     { href: "/admin/bollplockare", label: "Bollplockare", icon: "pin", group: "Rangen" },
     { href: "/admin/bollplockare/omrade", label: "Rangens inställningar", icon: "settings", also: ["/admin/bollplockare/installningar"] },
@@ -63,6 +67,7 @@ export const NAV_BY_ROLE: Record<UserRole, NavItem[]> = {
     { href: "/golfshop/ledighet", label: "Önskemål & ledighet", icon: "calendar" },
     { href: "/golfshop/timmar", label: "Mina timmar", icon: "clock" },
     { href: "/golfshop/dagsavslut", label: "Dagsavslut", icon: "camera" },
+    { href: "/golfshop/chatt", label: "Chatt", icon: "chat" },
     { href: "/golfshop/konto", label: "Mitt konto", icon: "user" },
   ],
   BOLLPLOCKARE: [
@@ -71,6 +76,7 @@ export const NAV_BY_ROLE: Record<UserRole, NavItem[]> = {
     { href: "/bollplockare/byten", label: "Byta pass", icon: "swap" },
     { href: "/bollplockare/ledighet", label: "Önskemål & ledighet", icon: "calendar" },
     { href: "/bollplockare/timmar", label: "Mina timmar", icon: "clock" },
+    { href: "/bollplockare/chatt", label: "Chatt", icon: "chat" },
     { href: "/bollplockare/profil", label: "Min profil", icon: "user" },
   ],
 };
