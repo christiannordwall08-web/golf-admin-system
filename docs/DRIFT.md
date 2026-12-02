@@ -123,3 +123,11 @@ Dessa är medvetet inte byggda, eftersom de kräver en extern tjänst, ett konto
 - **E-post vid glömt lösenord.** Kräver en avsändare (SMTP-konto eller e-posttjänst) och en domän. Tills dess återställer en administratör koden (Personal, Ny personlig kod).
 - **GPS i bakgrunden.** Behövs inte längre: positionen kontrolleras bara vid in- och utcheckning, med skärmen tänd. Kontinuerlig spårning med släckt skärm skulle kräva en inbyggd app (iOS/Android) och är inte planerad.
 - **Excel och PDF.** Löneunderlaget exporteras som CSV för svensk Excel (semikolon, decimalkomma, UTF-8). PDF görs med "Skriv ut / PDF" i Godkänn tid & lön. En riktig .xlsx-fil kräver ett extra bibliotek.
+
+## App på hemskärmen och pushnotiser
+
+- Appen är installerbar (manifest + service worker `public/sw.js`). Service workern cachar **inga** sidor eller data, den finns för installation och push. Den registreras bara i drift och på https.
+- **Push** är av tills dessa är satta: `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` (skapa med `npx web-push generate-vapid-keys`) och `WEB_PUSH_SUBJECT` (`mailto:` till den som ansvarar). Byt inte nycklarna i onödan: alla enheter måste då slå på notiser igen.
+- Varje person slår på notiser per enhet under Mitt konto/Profil. På iPhone krävs iOS 16.4+ och att appen lagts till på hemskärmen.
+- Samma notiser som i appen skickas som push, strax efter att de skapats. In- och utklockningar skickas aldrig. Notiser som inte hann gå iväg (t.ex. vid omstart) skickas av den schemalagda kontrollen, men aldrig om de är äldre än en timme.
+- Servern skickar bara till kända push-tjänster (Apple, Google, Mozilla, Microsoft). Döda prenumerationer (svar 404/410) tas bort.

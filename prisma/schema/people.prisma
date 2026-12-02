@@ -43,6 +43,7 @@ model User {
   employees     Employee[]
   sessions      Session[]
   notifications Notification[]
+  pushSubscriptions PushSubscription[]
 
   // Inversa sidor för "utfört av"-kolumner (historik ska alltid kunna kopplas till en användare)
   auditLogs               AuditLog[]

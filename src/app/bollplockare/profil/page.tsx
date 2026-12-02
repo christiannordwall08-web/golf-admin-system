@@ -2,6 +2,8 @@ import { ShieldCheck } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ChangePasswordForm } from "@/components/account/change-password-form";
+import { PushSettings } from "@/components/account/push-settings";
+import { pushConfig } from "@/server/services/push";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
@@ -27,6 +29,10 @@ export default async function Page() {
       <Card className="mb-4">
         <CardHeader><CardTitle>Byt lösenord</CardTitle><CardDescription>Din personliga kod är bara ett startlösenord. Välj ett eget.</CardDescription></CardHeader>
         <CardContent><ChangePasswordForm /></CardContent>
+      </Card>
+      <Card className="mb-4">
+        <CardHeader><CardTitle>Notiser i telefonen</CardTitle><CardDescription>Få en pushnotis när något händer som rör dig. Slås på per enhet.</CardDescription></CardHeader>
+        <CardContent><PushSettings publicKey={pushConfig()?.publicKey ?? null} /></CardContent>
       </Card>
       <Card>
         <CardHeader><CardTitle className="flex items-center gap-2"><ShieldCheck className="size-5 text-brand-700" aria-hidden /> Din position och integritet</CardTitle><CardDescription>Så här hanteras platsuppgifter.</CardDescription></CardHeader>
