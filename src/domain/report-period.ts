@@ -79,6 +79,16 @@ export function previousPeriod(p: ReportPeriod): ReportPeriod {
   return { kind: "custom", from, to, label: `${from} – ${to}`, key: `${from}_${to}` };
 }
 
+/** Perioden efter (samma längd för egna intervall). */
+export function nextPeriod(p: ReportPeriod): ReportPeriod {
+  if (p.kind === "week") return weekPeriod(addDaysToDateString(p.to, 1));
+  if (p.kind === "month") return monthPeriod(shiftMonth({ year: Number(p.from.slice(0, 4)), month: Number(p.from.slice(5, 7)) }, 1));
+  const len = daysInPeriod(p);
+  const from = addDaysToDateString(p.to, 1);
+  const to = addDaysToDateString(from, len - 1);
+  return { kind: "custom", from, to, label: `${from} – ${to}`, key: `${from}_${to}` };
+}
+
 /** Adressparametrar som ger tillbaka samma period. */
 export function periodQuery(p: ReportPeriod): string {
   return p.kind === "week" ? `vecka=${p.key}` : p.kind === "month" ? `m=${p.key}` : `fran=${p.from}&till=${p.to}`;

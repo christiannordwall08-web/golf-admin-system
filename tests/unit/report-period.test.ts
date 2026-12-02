@@ -36,3 +36,12 @@ describe("rapportperioder", () => {
     expect(quickPeriods(NOW).map((q) => q.period.key)).toEqual(["2026-W49", "2026-W48", "2026-12", "2026-11"]);
   });
 });
+
+describe("nästa period", () => {
+  it("vecka, månad och eget intervall", async () => {
+    const { nextPeriod, weekPeriod, monthPeriod, parsePeriodParams } = await import("@/domain/report-period");
+    expect(nextPeriod(weekPeriod("2026-12-28")).key).toBe("2027-W01");
+    expect(nextPeriod(monthPeriod({ year: 2026, month: 12 })).key).toBe("2027-01");
+    expect(nextPeriod(parsePeriodParams({ fran: "2026-11-01", till: "2026-11-03" }, new Date()))).toMatchObject({ from: "2026-11-04", to: "2026-11-06" });
+  });
+});

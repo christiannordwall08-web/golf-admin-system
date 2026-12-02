@@ -5,6 +5,7 @@ import {
   CalendarDays,
   CalendarPlus,
   Camera,
+  ChartColumn,
   Clock,
   FileSpreadsheet,
   LayoutDashboard,
@@ -36,6 +37,7 @@ export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   settings: Settings,
   user: User,
   open: CalendarPlus,
+  chart: ChartColumn,
 };
 
 export function NavLinks({ items, onNavigate }: { items: NavItem[]; onNavigate?: () => void }) {

@@ -14,7 +14,9 @@ export type NavIcon =
   | "settings"
   | "user"
   /** Lediga pass. */
-  | "open";
+  | "open"
+  /** Ekonomi (diagram). */
+  | "chart";
 
 export type NavItem = {
   href: string;
@@ -50,6 +52,7 @@ export const NAV_BY_ROLE: Record<UserRole, NavItem[]> = {
     { href: "/admin/bollplockare/omrade", label: "Rangens inställningar", icon: "settings", also: ["/admin/bollplockare/installningar"] },
     { href: "/admin/rapporter", label: "Godkänn tid & lön", icon: "report", group: "Lön och kontroll" },
     { href: "/admin/dagsavslut", label: "Dagsavslut", icon: "camera" },
+    { href: "/admin/ekonomi", label: "Ekonomi", icon: "chart" },
     { href: "/admin/logg", label: "Ändringslogg", icon: "report" },
     { href: "/admin/konto", label: "Mitt konto", icon: "user", group: "Du" },
   ],
