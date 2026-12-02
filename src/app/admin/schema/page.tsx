@@ -104,7 +104,7 @@ export default async function AdminSchedulePage({
           <>
             <MonthNav basePath="/admin/schema" params={{ kat }} ym={ym} now={now} />
             <Link href="/admin/schema/kopiera" className={buttonVariants({ variant: "secondary" })}>Kopiera schema</Link>
-            <Link href={`/admin/schema/forslag?m=${monthParam(ym)}`} className={buttonVariants({ variant: "secondary" })}>Schemaförslag</Link>
+            <Link href={`/admin/schema/forslag?m=${monthParam(ym)}${kat === "bollplockare" ? "&kat=bollplockare" : ""}`} className={buttonVariants({ variant: "secondary" })}>Schemaförslag</Link>
             <Link href={`/admin/schema/nytt?datum=${defaultDate}${katQs}`} className={buttonVariants({ variant: "primary" })}>
               <Plus className="size-4" aria-hidden />
               Nytt pass

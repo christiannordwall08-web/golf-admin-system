@@ -168,7 +168,7 @@ export function WorkplaceForm({ employeeId, missing, hasAccount }: { employeeId:
 export function SuggestionForm({ employeeId, name, included, hasAccount }: { employeeId: string; name: string; included: boolean; hasAccount: boolean }) {
   const [state, action] = useActionState<ManageState, FormData>(setSuggestionAction, {});
   return (
-    <Section title="Schemaförslag" hint={included ? `${name} ingår i schemaförslag: systemet föreslår pass åt ${name} när du ber om ett förslag. Du bestämmer alltid själv vad som läggs in.` : `Låt systemet föreslå pass åt ${name} (för golfshopens juniorer). Förslaget är bara ett utkast som du granskar.`}>
+    <Section title="Schemaförslag" hint={included ? `${name} ingår i schemaförslag: systemet föreslår pass åt ${name} när du ber om ett förslag. Du bestämmer alltid själv vad som läggs in.` : `Låt systemet föreslå pass åt ${name}. Förslaget är bara ett utkast som du granskar.`}>
       <form action={action} className="flex flex-col gap-3">
         <input type="hidden" name="employeeId" value={employeeId} />
         <input type="hidden" name="include" value={included ? "false" : "true"} />

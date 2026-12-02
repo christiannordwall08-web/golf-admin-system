@@ -243,7 +243,6 @@ export async function setInScheduleSuggestions(db: PrismaClient, actor: Actor, e
   if (!e) throw new NotFoundError("Personen finns inte.");
   if (e.inScheduleSuggestions === include) return;
   if (include) {
-    if (e.category !== "GOLFSHOP") throw new ValidationError("Schemaförslag gäller bara golfshopens anställda.");
     if (e.status !== "ACTIVE") throw new ValidationError("Personen är inte aktiv.");
     if (!e.userId) throw new ValidationError("Personen har inget konto än. Skapa ett konto först, så att hen kan lämna önskemål.");
   }
