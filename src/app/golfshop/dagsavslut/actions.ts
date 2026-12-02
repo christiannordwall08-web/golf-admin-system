@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { MAX_CLOSING_IMAGE_BYTES, parseDayTotal } from "@/domain/daily-closing";
+import { parseSharpness } from "@/domain/image-sharpness";
 import { requirePermission } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError, UnauthenticatedError } from "@/server/errors";
@@ -43,6 +44,7 @@ export async function submitClosingAction(_prev: ClosingFormState, formData: For
       workDate: parsed.data.workDate,
       dayTotalOre: total.ore,
       note: parsed.data.note,
+      sharpnessScore: parseSharpness(formData.get("sharpness")),
       bytes: new Uint8Array(await photo.arrayBuffer()),
       originalName: photo.name,
     });

@@ -7,6 +7,7 @@ import {
   detectImage,
   isAllowedClosingDate,
 } from "@/domain/daily-closing";
+import { isBlurry } from "@/domain/image-sharpness";
 import { formatSek } from "@/domain/money";
 import { type UserRole, can } from "@/domain/roles";
 import { dateStringToDbDate, dbDateToString, monthBounds, stockholmDateOf } from "@/domain/time";
@@ -30,6 +31,8 @@ export type SubmitClosingInput = {
   /** Dagens summa i ören. */
   dayTotalOre: number;
   note?: string | null;
+  /** Skärpa mätt i webbläsaren (null = inte mätt). Ett råd, aldrig ett stopp. */
+  sharpnessScore?: number | null;
   bytes: Uint8Array;
   originalName?: string | null;
   now?: Date;
@@ -86,6 +89,7 @@ export async function submitDailyClosing(
           sha256,
           dayTotalOre: input.dayTotalOre,
           note,
+          sharpnessScore: input.sharpnessScore ?? null,
           uploadedAt: now,
         },
       });
@@ -94,13 +98,13 @@ export async function submitDailyClosing(
         action: "DAILY_CLOSING_SUBMITTED",
         entityType: "DailyClosing",
         entityId: closing.id,
-        after: { workDate: input.workDate, dayTotalOre: input.dayTotalOre, sizeBytes: input.bytes.length, mime: kind.mime },
+        after: { workDate: input.workDate, dayTotalOre: input.dayTotalOre, sizeBytes: input.bytes.length, mime: kind.mime, blurry: isBlurry(input.sharpnessScore) },
       });
       await notify(tx, {
         userIds: await closingRecipientIds(tx),
         type: "DAILY_CLOSING_SUBMITTED",
         title: `Dagsavslut ${input.workDate} från ${fullName(employee)}`,
-        body: `Dagens summa: ${formatSek(input.dayTotalOre)}`,
+        body: `Dagens summa: ${formatSek(input.dayTotalOre)}${isBlurry(input.sharpnessScore) ? " · Bilden kan vara suddig, kontrollera den." : ""}`,
         linkPath: `/admin/dagsavslut?datum=${input.workDate}`,
         entityType: "DailyClosing",
         entityId: closing.id,
@@ -124,6 +128,9 @@ export type ClosingRow = {
   reviewedAt: Date | null;
   reviewedByName: string | null;
   sizeBytes: number;
+  mimeType: string;
+  /** Webbläsarens skärpemätning sa att bilden kan vara suddig. */
+  blurry: boolean;
 };
 
 export type ClosingDay = {
@@ -150,6 +157,8 @@ const closingSelect = {
   status: true,
   reviewedAt: true,
   sizeBytes: true,
+  mimeType: true,
+  sharpnessScore: true,
   uploadedBy: { select: { firstName: true, lastName: true } },
   reviewedBy: { select: { name: true, email: true } },
 } as const;
@@ -163,6 +172,8 @@ function toRow(r: {
   status: "SUBMITTED" | "REVIEWED";
   reviewedAt: Date | null;
   sizeBytes: number;
+  mimeType: string;
+  sharpnessScore: number | null;
   uploadedBy: { firstName: string; lastName: string };
   reviewedBy: { name: string | null; email: string } | null;
 }): ClosingRow {
@@ -177,6 +188,8 @@ function toRow(r: {
     reviewedAt: r.reviewedAt,
     reviewedByName: r.reviewedBy ? (r.reviewedBy.name ?? r.reviewedBy.email) : null,
     sizeBytes: r.sizeBytes,
+    mimeType: r.mimeType,
+    blurry: isBlurry(r.sharpnessScore),
   };
 }
 

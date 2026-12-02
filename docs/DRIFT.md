@@ -25,7 +25,7 @@ Välj region i EU/Sverige (personuppgifter, se docs/BOLLPLOCKARE-GPS.md avsnitt 
 | `DATABASE_URL` | `postgresql://användare:lösenord@värd:5432/golf_admin` |
 | `APP_URL` | Appens publika adress, t.ex. `https://golf.example.se` |
 | `SWEEP_SECRET` | Minst 24 slumpade tecken. Utan värde är den schemalagda vägen avstängd (404). |
-| `APP_SECRET` | Minst 32 slumpade tecken (`openssl rand -base64 48`). Krypterar tvåfaktorshemligheter och signerar inloggningssteget. **Krävs för tvåfaktor. Byt den aldrig efter att någon slagit på tvåfaktor** (då måste alla nollställas). Spara den på ett säkert ställe, med backupen. |
+| `APP_SECRET` | Minst 32 slumpade tecken (`openssl rand -base64 48`). Krypterar tvåfaktorshemligheter, signerar inloggningssteget och **krypterar alla uppladdade bilder (dagsavslut)**. **Krävs i drift: utan den går det inte att skicka in dagsavslut. Byt den aldrig** efter att någon slagit på tvåfaktor eller skickat in ett avslut (då går bilderna inte att läsa och alla tvåfaktorer måste nollställas). Spara den på ett säkert ställe, med backupen. |
 | `TRUST_PROXY` | `true` när appen står bakom en omvänd proxy som sätter `X-Forwarded-For` (Caddy gör det). Slår på begränsning av felaktiga inloggningar per anslutning (20 per 15 minuter). Utan proxy: lämna av. |
 | `REQUIRE_ADMIN_2FA` | `true` kräver tvåfaktor av alla administratörer: den som saknar den når bara Mitt konto tills den är påslagen. Rekommenderas när alla administratörer har satt upp den. |
 | `STORAGE_DIR` | Mapp för uppladdade bilder (standard `.storage`; i Docker `/data/storage`). |

@@ -10,6 +10,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   BOLLPLOCKARE_SETTINGS_CHANGED: "Rangens tider ändrade",
   BOLLPLOCKARE_SHIFTS_RESYNCED: "Incheckningstider uppdaterade",
   BOLLPLOCKARE_SWEEP: "Automatisk kontroll (bollplockare)",
+  DAILY_CLOSING_EXPORTED: "Dagsavslut hämtade för redovisning",
   DAILY_CLOSING_REVIEWED: "Dagsavslut granskat",
   DAILY_CLOSING_SUBMITTED: "Dagsavslut inskickat",
   EMPLOYEE_ACCOUNT_CREATED: "Anställd skapad",
