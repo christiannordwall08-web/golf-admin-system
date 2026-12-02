@@ -69,4 +69,11 @@ describe("chatt", () => {
     expect(await db.auditLog.count({ where: { action: "CHAT_MESSAGE_REMOVED" } })).toBe(1);
     await expect(sendMessage(db, w.ada, "chat-golfshop", "   ")).rejects.toBeInstanceOf(ValidationError);
   });
+
+  it("högst 20 meddelanden per minut och person", async () => {
+    const w = await world();
+    for (let i = 0; i < 20; i++) await sendMessage(db, w.ada, "chat-golfshop", `m${i}`, new Date(T(10).getTime() + i * 1000));
+    await expect(sendMessage(db, w.ada, "chat-golfshop", "en till", new Date(T(10).getTime() + 21_000))).rejects.toThrow(/för många/);
+    await sendMessage(db, w.ada, "chat-golfshop", "senare", T(12));
+  });
 });

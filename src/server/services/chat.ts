@@ -12,6 +12,8 @@ import { avatarUrl } from "./profile";
  * Namn kommer alltid från personalregistret. Meddelanden skickas inte ut ur systemet; notis skickas för direktmeddelanden
  * och fästa meddelanden (inte för varje gruppmeddelande, det blir brus).
  */
+export const CHAT_RATE_PER_MINUTE = 20;
+
 const DEFAULT_GROUPS: { id: string; name: string; audience: ChatAudience }[] = [
   { id: "chat-alla", name: "Alla", audience: "ALL" },
   { id: "chat-golfshop", name: "Golfshop", audience: "GOLFSHOP" },
@@ -147,6 +149,9 @@ export async function sendMessage(db: PrismaClient, viewer: ChatViewer, channelI
   const body = normalizeMessage(raw);
   if (!body) throw new ValidationError(raw.trim() ? "Meddelandet är för långt (högst 2000 tecken)." : "Skriv ett meddelande.");
   const c = await loadChannel(db, viewer, channelId);
+  // Skydd mot spam och fastnade knappar: högst 20 meddelanden per minut och person.
+  const lastMinute = await db.chatMessage.count({ where: { authorId: viewer.userId, createdAt: { gt: new Date(now.getTime() - 60_000), lte: now } } });
+  if (lastMinute >= CHAT_RATE_PER_MINUTE) throw new ValidationError("Du skickar för många meddelanden. Vänta en minut.");
   return db.$transaction(async (tx) => {
     const m = await tx.chatMessage.create({ data: { channelId, authorId: viewer.userId, body, createdAt: now }, select: { id: true } });
     await tx.chatChannel.update({ where: { id: channelId }, data: { lastMessageAt: now } });
