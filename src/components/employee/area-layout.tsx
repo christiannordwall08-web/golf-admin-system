@@ -5,6 +5,7 @@ import { CATEGORY_HOME, CATEGORY_LABEL, COMBINED_HOME, type WorkCategory } from 
 import { requireEmployeeArea } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { countMyUnread } from "@/server/services/notifications";
+import { getAvatarUrl } from "@/server/services/profile";
 
 /**
  * Gemensam layout för anställdpanelerna. Kräver en ANSTÄLLD-session med en aktiv anställning i
@@ -24,7 +25,7 @@ export async function EmployeeAreaLayout({ category, children }: { category: Wor
   return (
     <AppShell
       notifications={{ href: `${CATEGORY_HOME[category]}/notiser`, unread }}
-      user={{ displayName: session.user.displayName, roleLabel: `Anställd · ${CATEGORY_LABEL[category]}` }}
+      user={{ displayName: session.user.displayName, avatarUrl: await getAvatarUrl(getDb(), session.user.id), roleLabel: `Anställd · ${CATEGORY_LABEL[category]}` }}
       nav={NAV_BY_ROLE[category]}
       previewCurrent={category === "GOLFSHOP" ? "golfshop" : "bollplockare"}
       areaLinks={areaLinks}

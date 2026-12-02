@@ -20,6 +20,9 @@ model User {
   failedLoginCount      Int       @default(0)
   lockedUntil           DateTime? @db.Timestamptz(3)
   lastLoginAt           DateTime? @db.Timestamptz(3)
+  /// Profilbild: lagringsnyckel i den krypterade förvaringen (null = ingen bild, initialer visas).
+  avatarKey             String?
+  avatarUpdatedAt       DateTime? @db.Timestamptz(3)
   /// Får notis (och ser bilden direkt) när personalen skickar in ett dagsavslut. Gäller administratörer.
   receivesDailyClosings Boolean   @default(false)
   timeOffDecisions      TimeOffRequest[] @relation("TimeOffDecidedBy")
@@ -108,6 +111,9 @@ model Employee {
   /// Kontaktuppgift – inte inloggning (inloggning är User.email).
   email                  String?
   phone                  String?
+  /// Anhörig att kontakta vid en olycka (fylls i av personen själv, syns bara för Admin).
+  emergencyContactName   String?
+  emergencyContactPhone  String?
   employmentStartDate    DateTime?        @db.Date
   employmentEndDate      DateTime?        @db.Date
   /// Om true får den anställda se sin egen preliminära ersättning (aldrig andras).

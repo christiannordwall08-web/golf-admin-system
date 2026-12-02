@@ -4,6 +4,8 @@ import Link from "next/link";
 import { ChangePasswordForm } from "@/components/account/change-password-form";
 import { PushSettings } from "@/components/account/push-settings";
 import { pushConfig } from "@/server/services/push";
+import { ProfileCard } from "@/components/account/profile-card";
+import { getMyProfile } from "@/server/services/profile";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
@@ -15,11 +17,16 @@ export const metadata: Metadata = { title: "Min profil" };
 
 export default async function Page() {
   const { session, employee } = await requireEmployeeArea("BOLLPLOCKARE");
+  const profile = await getMyProfile(getDb(), session.user.id);
   const e = await getDb().employee.findUniqueOrThrow({ where: { id: employee.id }, select: { firstName: true, lastName: true, user: { select: { email: true } } } });
   const settings = await getSettings(getDb());
   return (
     <div className="mx-auto w-full max-w-xl">
       <PageHeader title="Min profil" description="Dina uppgifter och hur din position används." />
+      <Card className="mb-4">
+        <CardHeader><CardTitle>Profil</CardTitle><CardDescription>Bild och kontaktuppgifter. Namn och e-post för inloggning ändras av Admin.</CardDescription></CardHeader>
+        <CardContent><ProfileCard name={session.user.displayName} avatarUrl={profile.avatarUrl} contact={profile.hasEmployee ? profile : null} /></CardContent>
+      </Card>
       <Card className="mb-4"><CardContent className="grid gap-2 p-5 text-sm">
         <p><span className="text-ink-muted">Namn:</span> <b>{e.firstName} {e.lastName}</b></p>
         <p><span className="text-ink-muted">E-post (inloggning):</span> <b>{e.user?.email ?? session.user.email}</b></p>

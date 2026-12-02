@@ -51,6 +51,8 @@ export type EmployeeProfile = {
   pay: "HOURLY" | "FIXED" | "NONE";
   employmentEndDate: string | null;
   phone: string | null;
+  /** Anhörig vid olycka (fylls i av personen själv). */
+  emergencyContact: { name: string; phone: string } | null;
   employmentStartDate: string | null;
   /** Andra anställningar för samma person (t.ex. Bollplockare om detta är Golfshop). */
   otherEmploymentCategories: WorkCategory[];
@@ -155,6 +157,7 @@ export async function getEmployeeProfile(
     pay: employee.hourlyPaid ? "HOURLY" : employee.fixedSalary ? "FIXED" : "NONE",
     employmentEndDate: employee.employmentEndDate ? dbDateToString(employee.employmentEndDate) : null,
     phone: employee.phone,
+    emergencyContact: employee.emergencyContactName && employee.emergencyContactPhone ? { name: employee.emergencyContactName, phone: employee.emergencyContactPhone } : null,
     employmentStartDate: employee.employmentStartDate ? dbDateToString(employee.employmentStartDate) : null,
     otherEmploymentCategories: (employee.user?.employees ?? []).filter((e) => e.id !== employee.id).map((e) => e.category),
     currentHourlyRateOre: resolveRateForDate(rates, today)?.hourlyRateOre ?? null,

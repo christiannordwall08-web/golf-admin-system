@@ -93,6 +93,7 @@ export default async function EmployeeProfilePage({
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
                 <dt className="text-ink-muted">E-post</dt><dd>{p.email ?? "–"}</dd>
                 <dt className="text-ink-muted">Telefon</dt><dd>{p.phone ?? "–"}</dd>
+                <dt className="text-ink-muted">Anhörig</dt><dd>{p.emergencyContact ? `${p.emergencyContact.name}, ${p.emergencyContact.phone}` : "–"}</dd>
                 <dt className="text-ink-muted">Anställd sedan</dt><dd>{p.employmentStartDate ?? "–"}</dd>
                 <dt className="text-ink-muted">Inloggning</dt><dd>{p.hasAccount ? "Finns" : "Inget konto än"}</dd>
               </dl>
