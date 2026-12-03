@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { MonthNav } from "@/components/layout/month-nav";
 import { ResetCodeButton } from "@/app/admin/bollplockare/_components/forms";
+import { LoginSlipButton } from "@/app/admin/bollplockare/_components/login-slip-button";
 import { AdminForm, DetailsForm, PayTypeForm, RateForm, StatusForm, SuggestionForm, TwoFactorResetForm, WorkplaceForm } from "./_components/manage-forms";
 import { ApprovalBadge, CategoryBadge, PhaseBadge } from "@/components/schedule/shift-badges";
 import { Badge } from "@/components/ui/badge";
@@ -99,7 +100,11 @@ export default async function EmployeeProfilePage({
               {p.hasAccount ? (
                 <div className="mt-4 border-t border-line pt-3">
                   <p className="mb-2 text-xs text-ink-muted">Glömd eller röjd kod? En ny kod ersätter den gamla och loggar ut personen överallt.</p>
-                  <ResetCodeButton employeeId={p.employeeId} name={`${p.firstName} ${p.lastName}`.trim()} />
+                  <div className="flex flex-wrap items-start gap-2">
+                    <ResetCodeButton employeeId={p.employeeId} name={`${p.firstName} ${p.lastName}`.trim()} />
+                    {p.status === "ACTIVE" && p.accountRole !== "ADMIN" ? <LoginSlipButton employeeId={p.employeeId} name={`${p.firstName} ${p.lastName}`.trim()} /> : null}
+                  </div>
+                  <p className="mt-2 text-xs text-ink-muted">Inloggningslapp: en QR-kod att skriva ut. Personen scannar den och trycker på Logga in. Gäller en gång.</p>
                 </div>
               ) : null}
             </CardContent>

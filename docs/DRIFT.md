@@ -8,15 +8,15 @@ Den här guiden beskriver vad som behövs för att köra Golf Admin System för 
 |---|---|
 | Server | Något som kör Node.js 22 eller Docker. Appen är en vanlig Next.js-server (`npm run build`, `npm start`). |
 | Databas | PostgreSQL 15 eller nyare (provad mot 17). Hanterad databas rekommenderas (automatiska backuper). |
-| **HTTPS** | **Obligatoriskt.** Webbläsaren ger bara GPS-position till sidor över https (undantaget localhost). Utan https fungerar inte bollplockarnas klocka. |
-| Fillagring | En mapp som överlever omstarter (`STORAGE_DIR`) för dagsavslutsbilder. På en hanterad plattform: en monterad disk/volym. |
+| **HTTPS** | **Obligatoriskt.** Webbläsaren ger bara kameran (foto vid utcheckning) till sidor över https (undantaget localhost). Utan https fungerar inte bollplockarnas utcheckning. |
+| Fillagring | En mapp som överlever omstarter (`STORAGE_DIR`) för dagsavslutsbilder och bollplockarnas foton. På en hanterad plattform: en monterad disk/volym. |
 | Schemalagt anrop | En cron-tjänst som anropar appen (se punkt 5). |
 
 **Beslut: hosting och budget.** Det finns ingen vald leverantör. Två vägar som båda fungerar:
 - **Egen liten server (VPS) med Docker:** använd `docker-compose.yml` i repot. Billigt och enkelt, men du sköter backup och uppdateringar själv.
 - **Hanterad plattform** (en app-tjänst + en hanterad PostgreSQL): minst underhåll, högre kostnad. Kräver en persistent disk för filerna.
 
-Välj region i EU/Sverige (personuppgifter, se docs/BOLLPLOCKARE-GPS.md avsnitt om integritet).
+Välj region i EU/Sverige (personuppgifter, se docs/BOLLPLOCKARE-INCHECKNING.md avsnitt om integritet).
 
 ## 2. Miljövariabler
 
@@ -47,8 +47,7 @@ Med Docker: `docker compose --env-file .env.drift up -d --build` gör migreringe
 
 Därefter loggar du in som administratör och gör allt i gränssnittet:
 1. **Personal → Ny anställd:** skapa de andra administratörerna (kryssa Administratör) och all personal. Varje person får en personlig kod som visas en gång. De byter lösenord under *Mitt konto*.
-2. **Rangens område:** rita eller **klistra in koordinater** för rangen (se punkt 6).
-3. **Rangens tider:** stängningstider (vardag och helg), marginaler, lagringstid för positioner.
+2. **Rangens inställningar:** stängningstider (vardag och helg), marginaler, foto och lagringstid för foton. Skriv ut skylten (se punkt 6).
 
 ## 4. Uppdatera systemet
 
@@ -75,13 +74,16 @@ Samma anrop sköter också planeringen och rapporterna:
 
 Kontrollerna körs även när någon öppnar sin panel, men utan cron händer ingenting en natt då ingen öppnar något, och inga påminnelser skickas.
 
-## 6. Rangens arbetsområde (GPS)
+## 6. Skylten med QR-kod och rangens tider
 
-Området lagras i databasen, inte i koden. I drift gör Admin det under **Rangens område**: rita hörnen på kartan, eller **Klistra in koordinater** (en lista med `[lat, lng]`-par, filformatet `{ "polygons": [...] }` eller GeoJSON).
+Bollplockarna checkar in och ut genom att scanna **en QR-kod på en skylt** vid rangen (se [BOLLPLOCKARE-INCHECKNING.md](BOLLPLOCKARE-INCHECKNING.md)). Något område eller någon karta behövs inte.
 
-Golf Center Danderyds range finns som en inritad yta i OpenStreetMap (way 81657070, taggad `golf=driving_range`, ca 275 m lång, 59 platser). I utveckling hämtar `npm run db:import-area -- --osm-way 81657070` den. Den är inritad av frivilliga efter flygbild och är en **utgångspunkt**: kontrollera den på kartan och på plats, och rita om vid behov. Bollplockarnas faktiska arbetsyta kan skilja sig från rangens inritade yta.
+1. Sätt `APP_URL` till den publika https-adressen **innan** skylten skrivs ut (koden i QR-bilden innehåller adressen).
+2. Admin: **Bollplockare → Rangens inställningar → Skylt med QR-kod → Skriv ut**. Sätt upp den där bollplockarna ser den, gärna i ögonhöjd och med bra ljus. Byt kod (och skriv ut igen) om en bild av skylten har spridits.
+3. Provscanna med en riktig telefon över https: ska öppna sidan, kräva inloggning första gången och sedan visa "vill du checka in?".
+4. Fotona sparas i `STORAGE_DIR` och raderas automatiskt efter den tid som är inställd (standard 90 dagar) av de schemalagda kontrollerna (punkt 5). Ta med mappen i backupen.
 
-Rangens öppettider enligt anläggningens webbplats (golfcenterdanderyd.se/pages/oppettider) är mån–fre 10–20 och lör/sön/helgdag 10–19. Tolkningen av tabellen är inte bekräftad: **kontrollera** och ställ in rätt tider under *Rangens tider* (svenska helgdagar räknas ut automatiskt, enstaka avvikande dagar läggs in separat).
+Rangens öppettider enligt anläggningens webbplats (golfcenterdanderyd.se/pages/oppettider) är mån–fre 10–20 och lör/sön/helgdag 10–19. Tolkningen av tabellen är inte bekräftad: **kontrollera** och ställ in rätt tider under *Rangens inställningar* (svenska helgdagar räknas ut automatiskt, enstaka avvikande dagar läggs in separat).
 
 ## 7. Backup och återställning
 
@@ -121,5 +123,5 @@ Dessa är medvetet inte byggda, eftersom de kräver en extern tjänst, ett konto
 
 - **Påminnelser före passet utanför appen** (SMS, e-post eller push). Idag finns notiser i appen. SMS kostar per meddelande. Webbpush är gratis men kräver HTTPS i drift och att personalen installerar appen (PWA).
 - **E-post vid glömt lösenord.** Kräver en avsändare (SMTP-konto eller e-posttjänst) och en domän. Tills dess återställer en administratör koden (Personal, Ny personlig kod).
-- **GPS i bakgrunden.** Behövs inte längre: positionen kontrolleras bara vid in- och utcheckning, med skärmen tänd. Kontinuerlig spårning med släckt skärm skulle kräva en inbyggd app (iOS/Android) och är inte planerad.
+- **GPS och platsspårning.** Borttaget: incheckningen sker med QR-kod på en skylt, och ingen plats läses eller sparas.
 - **Excel och PDF.** Löneunderlaget exporteras som CSV för svensk Excel (semikolon, decimalkomma, UTF-8). PDF görs med "Skriv ut / PDF" i Godkänn tid & lön. En riktig .xlsx-fil kräver ett extra bibliotek.

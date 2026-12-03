@@ -2,10 +2,9 @@ import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addDaysToDateString, localToInstant } from "@/domain/time";
-import { type Pt, interiorPoint, offsetPoint } from "@/modules/bollplockare/domain/geo";
 
 /**
- * Verktyg för månadssimuleringen: simulerad klocka, ett fiktivt arbetsområde och en rapport som samlar vad som funkar,
+ * Verktyg för månadssimuleringen: simulerad klocka och en rapport som samlar vad som funkar,
  * vad som är fel och vad som bör bli bättre. Inga riktiga namn eller koordinater: allt här är påhittat.
  */
 
@@ -22,19 +21,6 @@ export function datesBetween(from: string, to: string): string[] {
   for (let d = from; d <= to; d = addDaysToDateString(d, 1)) out.push(d);
   return out;
 }
-
-// Fiktivt arbetsområde, 400 × 300 m, endast för simuleringen.
-const SW: Pt = [59.0, 15.0];
-const NW = offsetPoint(SW, 300, 0);
-const NE = offsetPoint(NW, 400, 90);
-const SE = offsetPoint(NE, 300, 180);
-export const RING: Pt[] = [SW, NW, NE, SE];
-export const INSIDE: Pt = interiorPoint([RING]);
-/** En punkt `m` meter öster om områdets östra gräns. */
-export const east = (m: number): Pt => offsetPoint(offsetPoint(SE, 150, 0), m, 90);
-export const FAR_AWAY: Pt = [60.5, 17.0];
-export const pos = (p: Pt, accuracyM = 8) => ({ kind: "position" as const, lat: p[0], lng: p[1], accuracyM, fixAt: null });
-export const LOST = { kind: "problem" as const, problem: "UNAVAILABLE" as const };
 
 export type Finding = { kind: "ok" | "bug" | "better"; area: string; text: string };
 

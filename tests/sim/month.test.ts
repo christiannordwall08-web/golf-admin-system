@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compensationOre } from "@/domain/money";
-import { addDaysToDateString, dateStringToDbDate, dbDateToString, localTimeOf, stockholmDateOf } from "@/domain/time";
-import { clockIn, clockOut, getMyClockState } from "@/modules/bollplockare/server/clock";
+import { addDaysToDateString, dateStringToDbDate, dbDateToString, stockholmDateOf } from "@/domain/time";
+import { getMyClockState } from "@/modules/bollplockare/server/clock";
 import { getBollplockareLive } from "@/modules/bollplockare/server/live";
 import { approveWorkEntry, correctWorkEntry, endOpenWorkEntry, getWorkEntryDetail, listWorkEntries, summarizeByEmployee, workEntriesToCsv } from "@/modules/bollplockare/server/reports";
 import { scheduleBollplockare } from "@/modules/bollplockare/server/scheduling";
-import { getSettings, saveWorkArea, setDayOverride, updateSettings } from "@/modules/bollplockare/server/settings";
+import { getSettings, setDayOverride, updateSettings } from "@/modules/bollplockare/server/settings";
 import { runBollplockareSweeps } from "@/modules/bollplockare/server/sweeps";
 import { authenticate, completeSecondFactor } from "@/server/auth/login";
 import { stepOf, totpCode } from "@/server/auth/totp";
@@ -40,12 +40,13 @@ import { LocalFileStorage } from "@/server/storage/file-storage";
 import { hashPassword } from "@/server/auth/password";
 import { createPrismaClient } from "@/server/db-client";
 import { makeAdmin, resetDb, testDb } from "../db/helpers";
-import { INSIDE, LOST, FAR_AWAY, RING, Report, addMin, at, datesBetween, east, isWeekend, pos, weekdayOf } from "./kit";
+import { qrKit } from "../db/qr-kit";
+import { Report, addMin, at, datesBetween, isWeekend, weekdayOf } from "./kit";
 
 /**
  * TESTMÅNAD: oktober 2026 spelas dag för dag genom de riktiga tjänsterna med en simulerad klocka (allt är påhittat).
  * Roller: administratörer som också jobbar i golfshopen på vardagar, en timanställd på vardagar, tre som bara jobbar helger,
- * och fem bollplockare. Allt från kontoskapande och löst schema till GPS-pauser, passbyten, dagsavslut, månadslåsning och
+ * och fem bollplockare. Allt från kontoskapande och löst schema till QR-incheckning med foto och intyg, passbyten, dagsavslut, månadslåsning och
  * kontrollräkning av lönen körs. Resultatet skrivs som en rapport (se vitest-utskriften).
  */
 /**
@@ -57,6 +58,7 @@ if (SIM_URL && !(/@(localhost|127\.0\.0\.1)[:/]/.test(SIM_URL) && /_sim($|\?)/.t
 const db = SIM_URL ? createPrismaClient(SIM_URL) : testDb();
 const SIM_PASSWORD = "sim-losenord-2026";
 const R = new Report();
+const kit = qrKit(db);
 const MONTH = { year: 2026, month: 10 };
 const FIRST = "2026-10-01";
 const LAST = "2026-10-31";
@@ -180,8 +182,7 @@ describe("testmånad oktober 2026", () => {
     check("Lön", cesarShop.fixedSalary && !cesarShop.hourlyPaid, "Cesar har fast lön och ingår inte i timlön", "fast lön sattes fel");
   });
 
-  it("2. inställningar och arbetsområde: vardag 20.00, helg 19.00, avvikande dagar", async () => {
-    await attempt("Område", "spara arbetsområde", () => saveWorkArea(db, root, { polygons: [RING.map((p) => [...p])], marginMeters: 40, expectedVersion: 0 }));
+  it("2. inställningar: vardag 20.00, helg 19.00, avvikande dagar", async () => {
     await attempt("Inställningar", "stängningstid helg", async () => updateSettings(db, root, { ...(await getSettings(db)), weekendCloseTime: "19:00" }, SETUP));
     await attempt("Inställningar", "stängd dag 14 okt", () => setDayOverride(db, root, { date: "2026-10-14", closed: true, note: "Regn och blåst" }, SETUP));
     await attempt("Inställningar", "avvikande tid 20 okt", () => setDayOverride(db, root, { date: "2026-10-20", closed: false, closeTime: "21:00", note: "Klubbtävling" }, SETUP));
@@ -259,7 +260,7 @@ describe("testmånad oktober 2026", () => {
   });
 
   // ---------------------------------------------------------------------------------------------------------------------
-  it("4. månaden dag för dag: golfshop, bollplockare med GPS, dagsavslut, passbyten, avvikelser", async () => {
+  it("4. månaden dag för dag: golfshop, bollplockare med QR-kod, dagsavslut, passbyten, avvikelser", async () => {
     await playMonth();
   }, 900_000);
 
@@ -310,10 +311,10 @@ describe("testmånad oktober 2026", () => {
 // Dagslooppen
 // =====================================================================================================================
 
-type Scenario = "normal" | "awayout" | "badgps" | "forgot" | "forgotadmin" | "noshow" | "offline" | "toolate" | "outsidetry" | "doubletab";
+type Scenario = "normal" | "nophoto" | "badcode" | "forgot" | "forgotadmin" | "noshow" | "offline" | "toolate" | "wrongname" | "doubletab";
 const SCENARIO: Record<string, Scenario> = {
-  "2026-10-06": "awayout", "2026-10-08": "badgps", "2026-10-13": "forgot", "2026-10-15": "noshow", "2026-10-17": "offline",
-  "2026-10-20": "toolate", "2026-10-22": "awayout", "2026-10-27": "outsidetry", "2026-10-29": "doubletab", "2026-10-30": "forgotadmin",
+  "2026-10-06": "nophoto", "2026-10-08": "badcode", "2026-10-13": "forgot", "2026-10-15": "noshow", "2026-10-17": "offline",
+  "2026-10-20": "toolate", "2026-10-22": "nophoto", "2026-10-27": "wrongname", "2026-10-29": "doubletab", "2026-10-30": "forgotadmin",
 };
 const SIM = {
   expected: new Map<string, { person: string; date: string; minutes: number; scenario: Scenario }>(),
@@ -422,13 +423,13 @@ async function reviewFlagged(from: string, to: string, today: string) {
       continue;
     }
     const reasons = detail?.entry.bollplockareSession?.reviewReasons ?? [];
-    if (row.workDate === "2026-10-22" && reasons.some((x) => x.startsWith("Utcheckad utanför området"))) {
-      // admin ser både den angivna sluttiden och när utcheckningen gjordes, och rättar sluttiden med 10 minuter efter samtal med personen
-      check("Granskning", reasons.some((x) => x.includes("Angiven sluttid") && x.includes("utcheckning gjord")) && reasons.some((x) => x.startsWith("Förklaring:")), `admin ser både angiven sluttid, när utcheckningen gjordes och förklaringen: "${reasons.join(" | ")}"`, "utcheckning utanför området saknar sluttid eller förklaring i granskningen");
+    if (row.workDate === "2026-10-22" && reasons.includes("Foto saknas")) {
+      // admin ser varför passet granskas (saknat foto) och rättar sluttiden med 10 minuter efter samtal med personen
+      check("Granskning", reasons.includes("Foto saknas"), `admin ser anledningen till granskningen: "${reasons.join(" | ")}"`, "passet som saknar foto har ingen anledning i granskningen");
       const newEnd = new Date(row.endedAt!.getTime() - 10 * 60_000);
-      const r = await attempt("Granskning", "korrigera sluttid efter utcheckning utanför området", () =>
+      const r = await attempt("Granskning", "korrigera sluttid efter utcheckning utan foto", () =>
         correctWorkEntry(db, adam(), row.entryId, { expectedVersion: detail!.entry.version, reason: "Bekräftat med personen: slutade tio minuter tidigare", endedAt: newEnd, now }));
-      check("Granskning", Boolean(r), "admin kunde rätta sluttiden för ett pass som checkats ut utanför området", "rättning av sluttid misslyckades");
+      check("Granskning", Boolean(r), "admin kunde rätta sluttiden för ett pass som checkats ut utan foto", "rättning av sluttid misslyckades");
       const exp = [...SIM.expected.values()].find((x) => x.person === person?.key && x.date === row.workDate);
       if (exp && r) exp.minutes = r.registeredMinutes;
     } else {
@@ -460,7 +461,7 @@ async function adminEndsOpenAtNight(d: string) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Bollplockare med GPS
+// Bollplockare med QR-kod
 // ---------------------------------------------------------------------------------------------------------------------
 
 async function playBall(d: string) {
@@ -486,17 +487,17 @@ async function playShift(d: string, s: { id: string; startsAt: Date }, who: Pers
     return;
   }
   if (scenario === "toolate") {
-    const early = await clockIn(db, act, { sample: pos(INSIDE), now: addMin(earliest, -30) });
+    const early = await kit.in(act, addMin(earliest, -30));
     check("Incheckning", !early.ok && early.code === "TOO_EARLY", "incheckning 30 min för tidigt avvisas (nedräkning visas)", "för tidig incheckning släpptes igenom");
-    const far = await clockIn(db, act, { sample: pos(FAR_AWAY), now: addMin(earliest, 1) });
-    check("Incheckning", !far.ok && far.code === "OUTSIDE_AREA", "incheckning långt från området avvisas", `incheckning långt bort gav ${far.ok ? "ok" : far.code}`);
+    const wrong = await kit.in(act, addMin(earliest, 1), { token: "en-fel-kod-en-fel-kod-1" });
+    check("Incheckning", !wrong.ok && wrong.code === "BAD_CODE", "incheckning med fel kod (inte scannad på skylten) avvisas", `incheckning med fel kod gav ${wrong.ok ? "ok" : wrong.code}`);
     inAt = addMin(earliest, 2);
   }
   if (scenario === "doubletab") {
-    const [a, b] = await Promise.all([clockIn(db, act, { sample: pos(INSIDE), now: inAt }), clockIn(db, act, { sample: pos(INSIDE), now: inAt })]);
+    const [a, b] = await Promise.all([kit.in(act, inAt), kit.in(act, inAt)]);
     check("Samtidighet", [a, b].filter((x) => x.ok).length === 1, "två samtidiga incheckningar (två flikar) ger exakt en registrering", "två samtidiga incheckningar gav fel antal registreringar");
   } else {
-    const r = await clockIn(db, act, { sample: pos(INSIDE), now: inAt });
+    const r = await kit.in(act, inAt);
     if (!r.ok) {
       R.note("bug", "Incheckning", `${who.first} ${d}: ${r.code} ${r.message}`);
       return;
@@ -505,33 +506,31 @@ async function playShift(d: string, s: { id: string; startsAt: Date }, who: Pers
   const entry = await db.workTimeEntry.findFirstOrThrow({ where: { shiftId: s.id } });
   const dur = (scenario === "offline" ? 70 : 75) + (hash(who.key + d) % 31);
   const rep = (m: number, sec = 0) => addMin(inAt, m, sec);
-  const OUT_POS = pos(east(120));
 
   if (scenario === "offline") {
     await sweepAt(rep(35)); // en påminnelse får aldrig stänga eller ändra ett pågående pass
-  } else if (scenario === "badgps") {
-    // dålig eller saknad GPS vid utcheckning: ingen utcheckning, passet fortsätter, och ett nytt försök med bra position lyckas
-    const bad = await clockOut(db, act, { sample: pos(INSIDE, 80), now: rep(dur) });
-    const none = await clockOut(db, act, { sample: LOST, now: rep(dur, 10) });
-    check("GPS", !bad.ok && bad.code === "END_TIME_REQUIRED" && !none.ok && none.code === "END_TIME_REQUIRED", "dålig noggrannhet och saknad GPS vid utcheckning ger ingen utcheckning utan att man anger sluttid", `utcheckning med dålig GPS gav ${bad.ok ? "ok" : bad.code} / ${none.ok ? "ok" : none.code}`);
-    check("GPS", (await getMyClockState(db, act, rep(dur, 20))).active !== null, "passet pågår fortfarande efter misslyckad utcheckning", "passet avslutades trots dålig GPS");
-  } else if (scenario === "outsidetry") {
-    const r = await clockOut(db, act, { sample: OUT_POS, now: rep(dur) });
-    check("Utcheckning", !r.ok && r.code === "END_TIME_REQUIRED", "utcheckning utanför området utan sluttid och förklaring avvisas, passet fortsätter", `utcheckning utanför området gav ${r.ok ? "ok" : r.code}`);
-  } else if (scenario === "awayout") {
-    // åkte hem och checkar ut senare från hemmet: anger när hen slutade och en förklaring
-    const denied = await clockOut(db, act, { sample: OUT_POS, now: rep(dur + 40) });
-    check("Utcheckning", !denied.ok && denied.code === "END_TIME_REQUIRED" && denied.message.includes("Ange när du slutade"), `${who.first} fick frågan "När slutade du?" när hen försökte checka ut utanför området`, "utcheckning utanför området ställde ingen fråga");
-    const r = await clockOut(db, act, { sample: OUT_POS, now: rep(dur + 40), away: { endedAtTime: localTimeOf(rep(dur)), note: "Åkte hem, orkade inte åka tillbaka" } });
+  } else if (scenario === "badcode") {
+    // fel kod vid utcheckning: ingen utcheckning, passet fortsätter, och ett nytt försök med rätt kod lyckas
+    const bad = await kit.out(act, rep(dur), { token: "en-fel-kod-en-fel-kod-1" });
+    check("Utcheckning", !bad.ok && bad.code === "BAD_CODE", "utcheckning med fel kod avvisas", `utcheckning med fel kod gav ${bad.ok ? "ok" : bad.code}`);
+    check("Utcheckning", (await getMyClockState(db, act, rep(dur, 20))).active !== null, "passet pågår fortfarande efter misslyckad utcheckning", "passet avslutades trots fel kod");
+  } else if (scenario === "wrongname") {
+    const r = await kit.out(act, rep(dur), { name: "Någon Annan" });
+    check("Utcheckning", !r.ok && r.code === "NAME_MISMATCH", "ett namn som inte stämmer med kontot avvisas (intyget måste vara personens eget), passet fortsätter", `utcheckning med fel namn gav ${r.ok ? "ok" : r.code}`);
+  } else if (scenario === "nophoto") {
+    // kan inte ta något foto: utcheckningen går men passet flaggas för granskning
+    const need = await kit.out(act, rep(dur), { photo: null });
+    check("Utcheckning", !need.ok && need.code === "PHOTO_REQUIRED", `${who.first} fick beskedet att ett foto krävs`, "utcheckning utan foto släpptes igenom");
+    const r = await kit.out(act, rep(dur), { photo: null, skipPhoto: true });
     if (!r.ok) {
       R.note("bug", "Utcheckning", `${who.first} ${d}: ${r.code} ${r.message}`);
       return;
     }
-    check("Utcheckning", r.needsReview && r.registeredMinutes === dur, `utcheckning utanför området registrerade den angivna sluttiden (${r.registeredMinutes} min) och märktes för granskning`, `utcheckning utanför området gav ${r.registeredMinutes} min / granskning ${r.needsReview}`);
+    check("Utcheckning", r.needsReview && r.reviewReasons.includes("Foto saknas"), `utcheckning utan foto gick att göra och märktes för granskning ("${r.reviewReasons.join(", ")}")`, `utcheckning utan foto gav granskning ${r.needsReview}`);
     SIM.expected.set(s.id, { person: who.key, date: d, minutes: dur, scenario });
     R.count("avslutade bollplockar-pass");
     R.count("registrerade tider som stämde");
-    R.count("pass utcheckade utanför området");
+    R.count("pass utcheckade utan foto");
     return;
   }
 
@@ -541,13 +540,13 @@ async function playShift(d: string, s: { id: string; startsAt: Date }, who: Pers
     await sweepAt(rep(125)); // 2 timmar efter incheckning: "du är fortfarande incheckad"
     return;
   }
-  let out: Awaited<ReturnType<typeof clockOut>>;
+  let out: Awaited<ReturnType<typeof kit.out>>;
   if (scenario === "doubletab") {
-    const [a, b] = await Promise.all([clockOut(db, act, { sample: pos(INSIDE), now: rep(dur) }), clockOut(db, act, { sample: pos(INSIDE), now: rep(dur) })]);
+    const [a, b] = await Promise.all([kit.out(act, rep(dur)), kit.out(act, rep(dur))]);
     check("Samtidighet", [a, b].filter((x) => x.ok).length === 1, "två samtidiga utcheckningar (två flikar) ger exakt ett avslut", "två samtidiga utcheckningar gav fel antal avslut");
     out = a.ok ? a : b;
   } else {
-    out = await clockOut(db, act, { sample: pos(INSIDE), now: rep(dur) });
+    out = await kit.out(act, rep(dur));
   }
   if (!out.ok) {
     R.note("bug", "Utcheckning", `${who.first} ${d}: ${out.code} ${out.message}`);
@@ -560,7 +559,7 @@ async function playShift(d: string, s: { id: string; startsAt: Date }, who: Pers
   else R.count("registrerade tider som stämde");
   const sess = await db.bollplockareSession.findFirstOrThrow({ where: { entryId: entry.id } });
   if (sess.lastLat !== null || sess.lastLng !== null) R.note("bug", "Integritet", `positionen finns kvar efter utcheckning (${who.first} ${d})`);
-  else R.count("positioner rensade vid utcheckning");
+  else R.count("pass med foto och namnintyg");
 }
 
 async function sweepAt(now: Date) {
@@ -909,7 +908,7 @@ async function privacyChecks() {
   await mustReject("Insyn", "golfshop-anställd öppnar personalöversikten", () => getPersonnelOverview(db, dan.shop!, { ...MONTH, now }), /./);
   await mustReject("Insyn", "bollplockare öppnar admins översikt", () => getBollplockareLive(db, P.hjalmar.ball!, now), /./);
   await mustReject("Insyn", "bollplockare läser alla arbetstider", () => listWorkEntries(db, P.hjalmar.ball!, { from: FIRST, to: LAST }), /./);
-  await mustReject("Insyn", "golfshop-anställd klockar in", () => clockIn(db, dan.shop!, { sample: pos(INSIDE), now }), /./);
+  await mustReject("Insyn", "golfshop-anställd klockar in", () => kit.in(dan.shop!, now), /./);
   // någon annans passbyte kan inte läsas
   const swap = await db.shiftSwapRequest.findFirst({ where: { kind: "DIRECT" }, include: { requester: true, proposedEmployee: true } });
   if (swap) {
@@ -931,9 +930,9 @@ async function privacyChecks() {
   R.count("notiser till Adam (admin)", unreadAdam);
   R.count("notiser totalt", await db.notification.count());
   check("Notiser", unreadAdam > 50, `admin fick ${unreadAdam} notiser under månaden (dagsavslut, byten, utcheckningar, avvikelser)`, "admin fick konstigt få notiser");
-  // GPS-data: inga kvarlämnade positioner
-  const leftover = await db.bollplockareSession.count({ where: { entry: { registeredEndsAt: { not: null } }, OR: [{ lastLat: { not: null } }, { lastLng: { not: null } }] } });
-  check("Integritet", leftover === 0, "inga positioner finns kvar för avslutade pass", `${leftover} avslutade pass har kvar en position`);
+  // Ingen position sparas längre: inga koordinater för några pass
+  const leftover = await db.bollplockareSession.count({ where: { OR: [{ lastLat: { not: null } }, { lastLng: { not: null } }] } });
+  check("Integritet", leftover === 0, "ingen position finns sparad för något pass", `${leftover} pass har en position sparad`);
   // enkel dubbelbokningskontroll
   const dups = await db.$queryRawUnsafe<{ c: bigint }[]>(`SELECT count(*) c FROM "Shift" a JOIN "Shift" b ON a."assignedEmployeeId" = b."assignedEmployeeId" AND a.id < b.id AND a."cancelledAt" IS NULL AND b."cancelledAt" IS NULL AND a."startsAt" < b."endsAt" AND a."endsAt" > b."startsAt"`);
   check("Schema", Number(dups[0].c) === 0, "ingen är dubbelbokad efter alla byten, ändringar och avslut", `${dups[0].c} dubbelbokningar hittades`);

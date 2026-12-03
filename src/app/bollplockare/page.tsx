@@ -10,11 +10,10 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { formatDuration } from "@/domain/money";
 import { dateStringToDbDate, formatDateLong, localToInstant, stockholmDateOf, stockholmYearMonth } from "@/domain/time";
-import { hhmm } from "./_components/gps-labels";
+import { hhmm } from "./_components/clock-labels";
 import { addDaysToDateString } from "@/domain/time";
 import { getPanelState } from "@/modules/bollplockare/server/panel";
 import { listMyWorkEntries, summarizeByEmployee } from "@/modules/bollplockare/server/reports";
-import { getSimulationPoints } from "@/modules/bollplockare/server/simulation";
 import { getRangeDay } from "@/modules/bollplockare/server/settings";
 import { autoCloseForgottenEntries } from "@/modules/bollplockare/server/forgotten";
 import { maybeRunSweeps } from "@/modules/bollplockare/server/sweeps";
@@ -37,9 +36,8 @@ export default async function BollplockareHome() {
   const today = stockholmDateOf(now);
   const ym = stockholmYearMonth(now);
   const first = `${ym.year}-${String(ym.month).padStart(2, "0")}-01`;
-  const [panel, simulation, upcoming, entries] = await Promise.all([
+  const [panel, upcoming, entries] = await Promise.all([
     getPanelState(db, actor, now),
-    getSimulationPoints(db),
     db.shift.findMany({
       where: { assignedEmployeeId: employee.id, openEnded: true, publicationStatus: "PUBLISHED", workStatus: { not: "CANCELLED" }, localDate: { gte: dateStringToDbDate(today) } },
       orderBy: { localDate: "asc" },
@@ -54,7 +52,7 @@ export default async function BollplockareHome() {
   return (
     <div className="mx-auto w-full max-w-xl">
       <PageHeader title={`Hej ${panel.firstName}!`} description="Din arbetspanel" />
-      <ClockPanel initial={panel} simulation={simulation} />
+      <ClockPanel initial={panel} />
 
       <section aria-label="Månadens timmar" className="mt-6 grid grid-cols-2 gap-3">
         <StatCard label="Arbetat denna månad" value={formatDuration(mine?.registeredMinutes ?? 0)} icon={Clock} hint={`${mine?.sessions ?? 0} pass`} />

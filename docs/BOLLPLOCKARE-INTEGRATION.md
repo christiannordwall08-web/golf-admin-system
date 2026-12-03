@@ -1,7 +1,7 @@
 # Integration med Bollplockare
 
-> **Status:** bollplockarmodulen (schemaläggning utan fast sluttid, checka in/ut med positionskontroll vid in- och utcheckning, säkerhetsmarginal, automatisk stängning av glömda pass, notiser,
-> passbyten, rapporter och CSV) är implementerad. Se **[BOLLPLOCKARE-GPS.md](./BOLLPLOCKARE-GPS.md)** för hur den fungerar, begränsningar och integritet.
+> **Status:** bollplockarmodulen (schemaläggning utan fast sluttid, checka in/ut med QR-kod, foto och namnintyg, automatisk stängning av glömda pass, notiser,
+> passbyten, rapporter och CSV) är implementerad. Se **[BOLLPLOCKARE-INCHECKNING.md](./BOLLPLOCKARE-INCHECKNING.md)** (GPS-kontrollen är ersatt av QR-kod i dec 2026; resten av det här dokumentet beskriver det ursprungliga förslaget) för hur den fungerar, begränsningar och integritet.
 > Förslaget nedan beskriver det ursprungliga gränssnittet och gäller fortfarande för `WorkTimeEntry`.
 >
 > **Delade filer som ändrats för den (granska innan merge, se COLLABORATION.md):** `prisma/schema/{people,scheduling,time-pay,enums,bollplockare}.prisma`

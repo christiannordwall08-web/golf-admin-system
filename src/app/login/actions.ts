@@ -13,6 +13,8 @@ import {
   safeInternalPath,
   workplaceFromSegment,
 } from "@/domain/roles";
+import { isScanPath, scanLoggedInPath } from "@/domain/scan";
+import { SCAN_SESSION_MS } from "@/server/auth/constants";
 import { authenticate, completeSecondFactor } from "@/server/auth/login";
 import { limiterKey, loginLimiter } from "@/server/auth/rate-limit";
 import { clearSessionCookie, readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
@@ -125,16 +127,20 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
     };
   }
 
+  // Inloggning från skyltens QR-kod är kortlivad: den blir en vanlig inloggning först när personen trycker Checka in.
+  const fromScan = audience === "EMPLOYEE" && isScanPath(parsed.data.next);
   const { token, expiresAt } = await createSession(db, result.user.id, result.context, {
     ipAddress,
     userAgent: h.get("user-agent"),
+    lifetimeMs: fromScan ? SCAN_SESSION_MS : undefined,
   });
   await setSessionCookie(token, expiresAt);
 
   // Startsida efter inloggningstyp och val. `next` får bara vara en intern sökväg som hör till inloggningen.
   const home = workplace ? homeForWorkplace(workplace) : homeFor(result.context, primaryCategory(result.user.role, categories));
   const next = safeInternalPath(parsed.data.next, home);
-  redirect(isPathAllowedForContext(result.context, next) ? next : home);
+  if (!isPathAllowedForContext(result.context, next)) redirect(home);
+  redirect(fromScan && isScanPath(next) ? scanLoggedInPath(next) : next);
 }
 
 export async function logoutAction(): Promise<void> {

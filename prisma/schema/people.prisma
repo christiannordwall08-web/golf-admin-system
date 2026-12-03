@@ -24,6 +24,7 @@ model User {
   receivesDailyClosings Boolean   @default(false)
   timeOffDecisions      TimeOffRequest[] @relation("TimeOffDecidedBy")
   timeRulesUpdates      TimeRules[]      @relation("TimeRulesUpdatedBy")
+  bollplockareWitnessed BollplockareSession[] @relation("BollplockareWitness")
   overtimeDecisions     OvertimeRequest[] @relation("OvertimeDecidedBy")
   /// Tvåfaktorsinloggning (TOTP). Hemligheten är krypterad (AES-256-GCM) och visas aldrig efter aktivering.
   totpSecretEnc         String?
@@ -43,6 +44,8 @@ model User {
   employees     Employee[]
   sessions      Session[]
   notifications Notification[]
+  loginSlips        LoginSlip[] @relation("LoginSlipUser")
+  loginSlipsCreated LoginSlip[] @relation("LoginSlipCreatedBy")
 
   // Inversa sidor för "utfört av"-kolumner (historik ska alltid kunna kopplas till en användare)
   auditLogs               AuditLog[]
@@ -146,4 +149,23 @@ model Employee {
   @@unique([userId, category])
   @@index([category, status])
   @@index([lastName, firstName])
+}
+
+/// Personlig inloggningslapp: en engångs-QR som Admin skriver ut åt en person (t.ex. en bollplockare utan egen e-post).
+/// Bara SHA-256 av koden sparas. Gäller en gång och en kort tid. Se src/server/services/login-slips.ts.
+model LoginSlip {
+  id          String    @id @default(cuid())
+  userId      String
+  /// SHA-256 (hex) av koden i QR-länken.
+  tokenHash   String    @unique
+  createdById String
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime  @db.Timestamptz(3)
+  usedAt      DateTime? @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+
+  user      User @relation("LoginSlipUser", fields: [userId], references: [id], onDelete: Cascade)
+  createdBy User @relation("LoginSlipCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([userId])
 }

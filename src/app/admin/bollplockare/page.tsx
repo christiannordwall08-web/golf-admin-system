@@ -6,17 +6,17 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { Table, TableWrap, Td, Th } from "@/components/ui/table";
 import { formatDuration } from "@/domain/money";
 import { formatDateLong, formatDateShort, formatMonthYear, formatTime, localToInstant } from "@/domain/time";
-import { formatHms } from "@/app/bollplockare/_components/gps-labels";
+import { formatHms } from "@/app/bollplockare/_components/clock-labels";
 import { getBollplockareLive } from "@/modules/bollplockare/server/live";
 import { maybeRunSweeps } from "@/modules/bollplockare/server/sweeps";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
+import { PresenceCard } from "@/components/presence/presence-card";
 import { StateBadge } from "./_components/status";
 
 export const metadata: Metadata = { title: "Bollplockare" };
@@ -44,16 +44,13 @@ export default async function Page() {
         actions={
           <>
             <Link href="/admin/bollplockare/planering" className={buttonVariants({ variant: "secondary" })}>Planera dagar</Link>
+            <Link href="/admin/bollplockare/skylt" className={buttonVariants({ variant: "secondary" })}>Skylt med QR-kod</Link>
             <Link href="/admin/rapporter?kat=bollplockare" className={buttonVariants({ variant: "primary" })}>Godkänn tid & lön</Link>
           </>
         }
       />
 
-      {!live.area.configured ? (
-        <Notice tone="warning" title="Arbetsområdet är inte inställt" className="mb-4">
-          Bollplockare kan inte checka in förrän golfanläggningens område är ritat. <Link href="/admin/bollplockare/omrade" className="font-medium underline">Rita området på kartan</Link>.
-        </Notice>
-      ) : null}
+      <PresenceCard actor={toActor(session)} now={now} />
 
       <section aria-label="Läget just nu" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Incheckade nu" value={checkedIn.length} icon={Users} hint="Har checkat in och inte ut" />
@@ -63,14 +60,14 @@ export default async function Page() {
       </section>
 
       <Card className="mt-6">
-        <CardHeader><CardTitle>Bollplockare idag</CardTitle><CardDescription>Vem som är incheckad och sedan när. Positionen kontrolleras bara vid in- och utcheckning. Ett pass som inte checkas ut stängs automatiskt efter {live.settings.maxShiftMinutes} min.</CardDescription></CardHeader>
+        <CardHeader><CardTitle>Bollplockare idag</CardTitle><CardDescription>Vem som är incheckad och sedan när. Bollplockarna visar att de är på plats genom att scanna koden på skylten. Ett pass som inte checkas ut stängs automatiskt efter {live.settings.maxShiftMinutes} min.</CardDescription></CardHeader>
         <CardContent className="p-0">
           {p.length === 0 ? (
             <EmptyState icon={AlarmClock} title="Ingen bollplockare är schemalagd idag">Lägg in dagar under <Link href="/admin/bollplockare/planering" className="underline">Planera dagar</Link>.</EmptyState>
           ) : (
             <TableWrap className="rounded-none border-0 shadow-none">
               <Table>
-                <thead><tr><Th>Anställd</Th><Th>Rangen stänger / checka in från</Th><Th>Status</Th><Th>Incheckad</Th><Th align="right">Tid</Th><Th /></tr></thead>
+                <thead><tr><Th>Anställd</Th><Th>Rangen stänger / checka in från</Th><Th>Status</Th><Th>Incheckad</Th><Th align="right">Tid</Th><Th>Kontroll</Th><Th /></tr></thead>
                 <tbody>
                   {p.map((x) => (
                     <tr key={x.shiftId}>
@@ -83,6 +80,7 @@ export default async function Page() {
                       </Td>
                       <Td className="tabular-nums">{x.startedAt ? formatTime(x.startedAt) : "–"}{x.endedAt ? `–${formatTime(x.endedAt)}` : ""}</Td>
                       <Td align="right" className="tabular-nums">{x.workedSeconds !== null ? formatHms(x.workedSeconds) : x.registeredMinutes !== null ? formatDuration(x.registeredMinutes) : "–"}</Td>
+                      <Td>{x.witnessStatus === "OK" ? <Badge tone="success">Bekräftad</Badge> : x.witnessStatus === "MISSING" ? <Badge tone="danger">Ifrågasatt</Badge> : x.hasPhoto ? <Badge tone="neutral">Foto</Badge> : "–"}</Td>
                       <Td>{x.entryId ? <Link href={`/admin/bollplockare/pass/${x.entryId}`} className="text-brand-700 hover:underline">Öppna</Link> : null}</Td>
                     </tr>
                   ))}
@@ -95,7 +93,7 @@ export default async function Page() {
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <Card>
-          <CardHeader><CardTitle>Pass som kräver granskning idag</CardTitle><CardDescription>Utcheckat utanför området, glömd utcheckning eller liknande. Ingen tid betalas ut förrän du godkänt den.</CardDescription></CardHeader>
+          <CardHeader><CardTitle>Pass som kräver granskning idag</CardTitle><CardDescription>Glömd utcheckning, mycket kort eller långt pass, saknat foto eller ifrågasatt närvaro. Ingen tid betalas ut förrän du godkänt den.</CardDescription></CardHeader>
           <CardContent className="p-0">
             {review.length === 0 ? <EmptyState title="Inget att granska idag" /> : (
               <ul className="divide-y divide-line">

@@ -7,9 +7,9 @@ En gemensam webbapplikation för tre roller: **Admin**, **Golfshop** och **Bollp
 >
 > **Status:** Admin, Golfshop och Bollplockare är byggda och provade lokalt: två separata inloggningar (Admin och Anställd), personalhantering (skapa och
 > hantera konton, administratörer, timlön, lönetyp, avsluta anställning), scheman med kopiering, passbyten, **lediga pass** (admin lägger ut, personalen tar eller anmäler intresse), ledighet och tillgänglighet, kollegors schema, justering i låst månad, tvåfaktor för administratörer, dagsavslut med bild, notiser, revisionslogg, eget
-> lösenord och **hela bollplockarmodulen** (pass utan fast sluttid, checka in/ut med positionskontroll (en gång vid in- och en gång vid utcheckning, säkerhetsmarginal), automatisk stängning av glömda pass, översikt över incheckade,
-> rangens arbetsområde, stängningstider för vardag och helg). Arbetstid godkänns (Golfshop från schemat, bollplockare från klockan), korrigeras och **låses per månad**
-> med CSV-export. Se [docs/BOLLPLOCKARE-GPS.md](docs/BOLLPLOCKARE-GPS.md) och [docs/DRIFT.md](docs/DRIFT.md).
+> lösenord och **hela bollplockarmodulen** (pass utan fast sluttid, checka in/ut med QR-kod på en skylt (foto och namn vid utcheckning, vittneskontroll av vuxen), automatisk stängning av glömda pass, översikt över incheckade,
+> skylt och inloggningslappar, stängningstider för vardag och helg). Arbetstid godkänns (Golfshop från schemat, bollplockare från klockan), korrigeras och **låses per månad**
+> med CSV-export. Se [docs/BOLLPLOCKARE-INCHECKNING.md](docs/BOLLPLOCKARE-INCHECKNING.md) och [docs/DRIFT.md](docs/DRIFT.md).
 > **Inte klart för skarp drift än:** hosting och HTTPS, backup som provats, oberoende säkerhetsgranskning, test på riktig telefon, juridisk granskning (GDPR, MBL; underlag finns i [docs/PERSONALINFORMATION.md](docs/PERSONALINFORMATION.md)),
 > Excel/PDF-export, OB/raster. Se [Etapper och status](#etapper-och-status).
 
@@ -105,7 +105,6 @@ från schemat (t.ex. "öppnar") och visas vid passet.
 | `npm run db:migrate` | Skapa och applicera en ny migration efter schemaändring (utveckling) |
 | `npm run db:deploy` | Applicera befintliga migrationer (utveckling och produktion) |
 | `npm run db:import -- <fil>` | Importera schema/personal från en JSON-fil i `.local/` (lokalt, se ovan) |
-| `npm run db:import-area -- --osm-way <id>` | Lägg in rangens arbetsområde (GPS) i den lokala databasen, från OpenStreetMap eller en fil (se docs/BOLLPLOCKARE-GPS.md) |
 | `npm run db:generate` | Generera Prisma-klienten (körs även vid `npm install`) |
 
 ## Så arbetar vi på GitHub
@@ -145,7 +144,7 @@ docs/                 Arkitektur, datamodell, API-kontrakt, samarbetsregler, Bol
 - [API- och tjänstekontrakt](docs/API-CONTRACTS.md)
 - [**Samarbete: så arbetar vi på GitHub** (grenar, pull requests, ägarskap, migrationer)](docs/COLLABORATION.md)
 - [Integration med Bollplockare](docs/BOLLPLOCKARE-INTEGRATION.md)
-- [Bollplockare: schema, GPS och tidsregistrering (teknik, begränsningar, integritet, test)](docs/BOLLPLOCKARE-GPS.md)
+- [Bollplockare: schema och incheckning med QR-kod (teknik, begränsningar, integritet, test)](docs/BOLLPLOCKARE-INCHECKNING.md)
 
 ## Etapper och status
 

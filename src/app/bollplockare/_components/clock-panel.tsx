@@ -1,37 +1,13 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Clock, LogOut, MapPin, Play, ShieldAlert } from "lucide-react";
+import { AlertTriangle, Camera, CheckCircle2, Clock, LogOut, Play, QrCode, ShieldAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { logoutAction } from "@/app/login/actions";
 import { cn } from "@/lib/utils";
 import type { PanelSnapshot, PanelState } from "@/modules/bollplockare/server/panel";
-import { type SampleInput, clockInAction, clockOutAction } from "../actions";
-import { TONE_CLASS, formatHms, formatMinutes, hhmm } from "./gps-labels";
-import { GpsSimulator, type Scenario, type SimPoints } from "./gps-simulator";
-
-/** En mätning från webbläsarens GPS (eller en simulerad i förhandsvisningen). Läses EN gång när man trycker på knappen. */
-async function readSample(scenario: Scenario, sim: SimPoints | null): Promise<SampleInput> {
-  if (scenario !== "REAL" && sim) {
-    const now = Date.now();
-    switch (scenario) {
-      case "INSIDE": return { kind: "position", lat: sim.inside[0], lng: sim.inside[1], accuracyM: 6, fixAtMs: now };
-      case "MARGIN": return { kind: "position", lat: sim.margin[0], lng: sim.margin[1], accuracyM: 6, fixAtMs: now };
-      case "OUTSIDE": return { kind: "position", lat: sim.outside[0], lng: sim.outside[1], accuracyM: 6, fixAtMs: now };
-      case "BAD_ACCURACY": return { kind: "position", lat: sim.inside[0], lng: sim.inside[1], accuracyM: 300, fixAtMs: now };
-      case "STALE": return { kind: "position", lat: sim.inside[0], lng: sim.inside[1], accuracyM: 6, fixAtMs: now - 10 * 60_000 };
-      case "NO_SIGNAL": return { kind: "problem", problem: "UNAVAILABLE" };
-      case "DENIED": return { kind: "problem", problem: "DENIED" };
-    }
-  }
-  if (typeof navigator === "undefined" || !navigator.geolocation) return { kind: "problem", problem: "UNAVAILABLE" };
-  return new Promise((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ kind: "position", lat: p.coords.latitude, lng: p.coords.longitude, accuracyM: p.coords.accuracy, fixAtMs: p.timestamp }),
-      (e) => resolve({ kind: "problem", problem: e.code === 1 ? "DENIED" : e.code === 3 ? "TIMEOUT" : "UNAVAILABLE" }),
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 },
-    );
-  });
-}
+import { clockInAction, clockOutAction } from "../actions";
+import { TONE_CLASS, formatHms, formatMinutes, hhmm } from "./clock-labels";
 
 /** Gemensam klocka som tickar två gånger per sekund (för timer och nedräkning). Ren extern store, inga timers i renderingen. */
 let clockNow = 0;
@@ -55,31 +31,6 @@ function subscribeClock(cb: () => void) {
   };
 }
 
-/** Vald simulering (endast förhandsvisning) lagras i sessionStorage utan att ge hydreringsskillnad (servern renderar alltid "REAL"). */
-const SIM_KEY = "golf_sim_scenario";
-let simMemory: Scenario = "REAL";
-const simListeners = new Set<() => void>();
-const subscribeSim = (cb: () => void) => {
-  simListeners.add(cb);
-  return () => void simListeners.delete(cb);
-};
-function getSim(): Scenario {
-  try {
-    return (sessionStorage.getItem(SIM_KEY) as Scenario | null) ?? simMemory;
-  } catch {
-    return simMemory;
-  }
-}
-function setSim(s: Scenario) {
-  simMemory = s;
-  try {
-    sessionStorage.setItem(SIM_KEY, s);
-  } catch {
-    /* sessionStorage kan saknas (privat läge) */
-  }
-  simListeners.forEach((l) => l());
-}
-
 const subscribeOnline = (cb: () => void) => {
   window.addEventListener("online", cb);
   window.addEventListener("offline", cb);
@@ -89,94 +40,111 @@ const subscribeOnline = (cb: () => void) => {
   };
 };
 
-type Pending = "in" | "out" | null;
+/**
+ * Förminskar en bild i telefonen innan den skickas: högst 1600 pixlar på långsidan, ny JPEG. Då blir filen liten (cirka 300 kB) och all
+ * platsinformation i originalet följer inte med. Servern tar bort metadata en gång till och litar aldrig på detta.
+ */
+async function shrinkPhoto(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Kunde inte förminska bilden."))), "image/jpeg", 0.82));
+}
+
 type Failure = { code: string; message: string };
 type Finished = { totalMinutes: number; registeredMinutes: number; startedAt: string; endedAt: string; needsReview: boolean; reviewReasons: string[] };
 
-/** Koder som vid utcheckning betyder "du är inte på plats": då visas formuläret "När slutade du?". */
-const AWAY_CODES = new Set(["END_TIME_REQUIRED", "INVALID_END_TIME", "NOTE_REQUIRED"]);
-
 /** Remountas av sidan vid varje serveruppdatering (key), så att panelen alltid startar från serverns läge. */
-export function ClockPanel({ initial, simulation }: { initial: PanelState; simulation: SimPoints | null }) {
-  return <ClockPanelInner key={initial.serverNow} initial={initial} simulation={simulation} />;
+export function ClockPanel({ initial, token }: { initial: PanelState; /** Finns bara när man kommit via QR-koden på skylten: då visas knapparna. */ token?: string }) {
+  return <ClockPanelInner key={initial.serverNow} initial={initial} token={token} />;
 }
 
-function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulation: SimPoints | null }) {
+function ClockPanelInner({ initial, token }: { initial: PanelState; token?: string }) {
   const router = useRouter();
   const state = initial;
   // Läget vid mottagandet (serverns tid + klientens klocka då). Timern räknas därifrån, så klientens klocka aldrig jämförs mot serverns.
   const [base] = useState<{ snap: PanelSnapshot | null; at: number }>(() => ({ snap: initial.active, at: Date.now() }));
   const [countdownBase] = useState(() => ({ seconds: initial.availability.secondsUntil ?? 0, at: Date.now() }));
-  const scenario = useSyncExternalStore(subscribeSim, getSim, () => "REAL" as Scenario);
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
-  const [pending, setPending] = useState<Pending>(null);
+  const [pending, setPending] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
   const [confirmOut, setConfirmOut] = useState(false);
-  const [awayForm, setAwayForm] = useState<{ time: string; note: string } | null>(null);
   const [summary, setSummary] = useState<Finished | null>(null);
+  const [photo, setPhoto] = useState<{ blob: Blob; url: string } | null>(null);
+  const [skipPhoto, setSkipPhoto] = useState(false);
+  const [name, setName] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
   const nowMs = useSyncExternalStore(subscribeClock, () => clockNow, () => 0);
-  const scenarioRef = useRef(scenario);
-  useEffect(() => {
-    scenarioRef.current = scenario;
-  }, [scenario]);
 
   const active = base.snap;
   const elapsed = nowMs ? (nowMs - base.at) / 1000 : 0;
   const workedNow = active ? active.workedSeconds + elapsed : 0;
   const secondsUntilOpen = Math.max(0, countdownBase.seconds - (nowMs ? (nowMs - countdownBase.at) / 1000 : 0));
 
-  // Nedräkningen når noll: hämta nytt läge så att "Checka in" aktiveras.
+  // Nedräkningen når noll: hämta nytt läge så att incheckningen öppnas.
   const needsRefresh = state.availability.status === "TOO_EARLY" && nowMs > 0 && secondsUntilOpen <= 0;
   useEffect(() => {
     if (needsRefresh) router.refresh();
   }, [needsRefresh, router]);
+  useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url); }, [photo]);
 
   async function doClockIn() {
-    setPending("in");
+    if (!token) return;
+    setPending(true);
     setError(null);
     try {
-      const sample = await readSample(scenarioRef.current, simulation);
-      const r = await clockInAction(sample);
+      const r = await clockInAction(token);
       if (r.ok) router.refresh();
       else setError({ code: r.code, message: r.message });
     } catch {
       setError({ code: "NETWORK", message: "Ingen internetuppkoppling. Försök igen när du är online." });
     } finally {
-      setPending(null);
+      setPending(false);
     }
   }
 
-  /** Checka ut. Utan `away` kontrolleras positionen; är du inte på plats frågar servern när du slutade. */
-  async function doClockOut(away?: { endedAtTime: string; note: string }) {
-    setPending("out");
+  async function onPhoto(file: File | undefined) {
+    if (!file) return;
     setError(null);
     try {
-      const sample = await readSample(scenarioRef.current, simulation);
-      const r = await clockOutAction(sample, away);
+      const blob = await shrinkPhoto(file);
+      setPhoto({ blob, url: URL.createObjectURL(blob) });
+      setSkipPhoto(false);
+    } catch {
+      setError({ code: "PHOTO", message: "Bilden gick inte att läsa. Ta en ny bild." });
+    }
+  }
+
+  async function doClockOut() {
+    if (!token) return;
+    setPending(true);
+    setError(null);
+    try {
+      const fd = new FormData();
+      fd.set("token", token);
+      fd.set("attestedName", name);
+      if (photo) fd.set("photo", photo.blob, "foto.jpg");
+      else if (skipPhoto) fd.set("skipPhoto", "1");
+      const r = await clockOutAction(fd);
       if (r.ok && r.finished) {
         setSummary(r.finished);
         setConfirmOut(false);
-        setAwayForm(null);
         router.refresh();
       } else if (!r.ok) {
-        if (AWAY_CODES.has(r.code)) {
-          setAwayForm((f) => f ?? { time: "", note: "" });
-          setConfirmOut(false);
-        }
         setError({ code: r.code, message: r.message });
         if (r.code === "NOT_ACTIVE") router.refresh();
       }
     } catch {
       setError({ code: "NETWORK", message: "Ingen internetuppkoppling. Din tid sparas först när du checkat ut. Försök igen när du är online." });
     } finally {
-      setPending(null);
+      setPending(false);
     }
   }
 
-  // ------------------------------------------------------------------------------------------------------------------
-  // Visning
-  // ------------------------------------------------------------------------------------------------------------------
-  const sim = simulation ? <GpsSimulator scenario={scenario} onChange={setSim} /> : null;
   const shift = state.shift;
   const dayLine = shift ? (
     <p className="text-sm text-ink-muted">
@@ -184,10 +152,16 @@ function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulat
       {shift.earliestCheckIn ? <> · Du kan checka in från <b className="text-ink">{hhmm(shift.earliestCheckIn)}</b></> : null}
     </p>
   ) : null;
+  const notYou = (
+    <form action={logoutAction} className="text-center">
+      <button type="submit" className="text-sm text-ink-muted underline">Det är inte jag, logga ut</button>
+    </form>
+  );
 
   // A. Pågående pass
   if (active) {
     const t = TONE_CLASS[active.overdue ? "orange" : "green"];
+    const needPhoto = state.settings.photoRequired && !photo && !skipPhoto;
     return (
       <section aria-label="Pågående arbetspass" className="flex flex-col gap-4">
         <div className={cn("rounded-2xl border-2 p-5 text-center", t.card)} aria-live="polite">
@@ -199,72 +173,83 @@ function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulat
           <p className="mt-1 text-xs text-ink-muted">Tid sedan incheckning ({hhmm(active.startedAt)})</p>
           <p className={cn("mt-3 text-sm", t.text)}>
             {active.overdue
-              ? `Är du klar? Checka ut när du plockat klart. Glömmer du det stängs passet automatiskt kl ${hhmm(active.autoCloseAt)} och admin måste granska tiden.`
-              : "Checka ut när alla bollar är plockade. Din position kontrolleras bara vid in- och utcheckning."}
+              ? `Är du klar? Scanna koden på skylten för att checka ut. Glömmer du det stängs passet automatiskt kl ${hhmm(active.autoCloseAt)} och admin måste granska tiden.`
+              : "När alla bollar är plockade scannar du koden på skylten igen för att checka ut."}
           </p>
         </div>
 
-        {error && !awayForm ? <ErrorBox message={error.message} /> : null}
+        {error ? <ErrorBox message={error.message} /> : null}
 
-        {awayForm ? (
+        {!token ? (
+          <div className="flex items-start gap-3 rounded-2xl border border-line bg-white p-4 text-sm">
+            <QrCode className="mt-0.5 size-6 shrink-0 text-brand-700" aria-hidden />
+            <p><b>Så checkar du ut:</b> scanna QR-koden på skylten på rangen med telefonens kamera. Då öppnas den här sidan med en knapp för att checka ut.</p>
+          </div>
+        ) : confirmOut ? (
           <form
-            className="flex flex-col gap-3 rounded-2xl border-2 border-orange-300 bg-orange-50 p-4"
+            className="flex flex-col gap-4 rounded-2xl border-2 border-danger-200 bg-white p-4"
+            aria-label="Checka ut"
             onSubmit={(e) => {
               e.preventDefault();
-              void doClockOut({ endedAtTime: awayForm.time, note: awayForm.note });
+              void doClockOut();
             }}
           >
-            <p className="flex items-start gap-2 text-sm font-semibold text-orange-900">
-              <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden /> {error?.message ?? "Du är inte på arbetsplatsen."}
-            </p>
-            <label className="text-sm font-medium text-ink" htmlFor="away-time">När slutade du? (klockslag, till exempel 21.15)</label>
-            <input
-              id="away-time"
-              inputMode="numeric"
-              autoComplete="off"
-              required
-              value={awayForm.time}
-              onChange={(e) => setAwayForm({ ...awayForm, time: e.target.value })}
-              className="h-12 rounded-lg border border-line bg-white px-3 text-lg tabular-nums"
-              placeholder="21.15"
-            />
-            <label className="text-sm font-medium text-ink" htmlFor="away-note">Kort förklaring (krävs)</label>
-            <input
-              id="away-note"
-              autoComplete="off"
-              required
-              minLength={3}
-              maxLength={300}
-              value={awayForm.note}
-              onChange={(e) => setAwayForm({ ...awayForm, note: e.target.value })}
-              className="h-12 rounded-lg border border-line bg-white px-3 text-base"
-              placeholder="Glömde checka ut, åkte hem"
-            />
-            <p className="text-xs text-orange-900">Passet skickas till admin för granskning. Ingen tid betalas ut förrän admin har godkänt den.</p>
+            <div>
+              <p className="text-sm font-semibold">1. Ta ett foto på den färdiga rangen</p>
+              <p className="text-xs text-ink-muted">Fota rangen, inte personer. Bilden visas bara för admin.</p>
+              <input ref={fileRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => void onPhoto(e.target.files?.[0])} />
+              {photo ? (
+                <div className="mt-2 flex items-center gap-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- lokal förhandsgranskning av bilden i telefonen */}
+                  <img src={photo.url} alt="Ditt foto på färdig yta" className="h-24 w-32 rounded-lg border border-line object-cover" />
+                  <button type="button" onClick={() => fileRef.current?.click()} className="text-sm font-medium text-brand-700 underline">Ta om bilden</button>
+                </div>
+              ) : (
+                <>
+                  <button type="button" onClick={() => fileRef.current?.click()} className="mt-2 flex h-14 w-full items-center justify-center gap-2 rounded-xl border-2 border-brand-300 bg-brand-50 text-base font-semibold text-brand-900">
+                    <Camera className="size-5" aria-hidden /> Ta foto
+                  </button>
+                  {state.settings.photoRequired ? (
+                    <button type="button" onClick={() => setSkipPhoto((v) => !v)} className="mt-2 text-xs text-ink-muted underline">
+                      {skipPhoto ? "Jag vill ta ett foto ändå" : "Jag kan inte ta något foto (admin får veta)"}
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </div>
+            <div>
+              <label htmlFor="attest" className="text-sm font-semibold">2. Skriv ditt för- och efternamn</label>
+              <p className="text-xs text-ink-muted">Det visar att tiden stämmer: {hhmm(active.startedAt)} till nu, {formatHms(workedNow).slice(0, 5)} timmar.</p>
+              <input
+                id="attest"
+                autoComplete="name"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={state.employeeFullName}
+                className="mt-2 h-12 w-full rounded-lg border border-line bg-white px-3 text-base"
+              />
+            </div>
             <div className="grid grid-cols-2 gap-3">
-              <button type="button" onClick={() => { setAwayForm(null); setError(null); }} className="h-14 rounded-xl border border-line bg-white text-base font-medium">Avbryt</button>
-              <button type="submit" disabled={pending === "out"} className="h-14 rounded-xl bg-danger-600 text-base font-semibold text-white disabled:opacity-60">
-                {pending === "out" ? "Skickar…" : "Checka ut"}
+              <button type="button" onClick={() => { setConfirmOut(false); setError(null); }} className="h-14 rounded-xl border border-line bg-white text-base font-medium">Avbryt</button>
+              <button type="submit" disabled={pending || !online || needPhoto || name.trim().length < 3} className="h-14 rounded-xl bg-danger-600 text-base font-semibold text-white disabled:opacity-50">
+                {pending ? "Sparar…" : "Checka ut"}
               </button>
             </div>
+            {!online ? <p className="text-center text-sm text-orange-800">Ingen internetuppkoppling. Du kan inte checka ut just nu.</p> : null}
           </form>
-        ) : confirmOut ? (
-          <div className="rounded-2xl border-2 border-danger-200 bg-white p-4" role="alertdialog" aria-label="Bekräfta utcheckning">
-            <p className="mb-3 text-center text-base font-semibold">Är alla bollar plockade?</p>
+        ) : (
+          <div className="rounded-2xl border-2 border-danger-200 bg-white p-4" role="group" aria-label="Vill du checka ut?">
+            <p className="mb-3 text-center text-base font-semibold">Vill du checka ut? Är alla bollar plockade?</p>
             <div className="grid grid-cols-2 gap-3">
-              <button type="button" onClick={() => setConfirmOut(false)} className="h-14 rounded-xl border border-line bg-white text-base font-medium">Nej, fortsätt</button>
-              <button type="button" disabled={pending === "out"} onClick={() => void doClockOut()} className="h-14 rounded-xl bg-danger-600 text-base font-semibold text-white disabled:opacity-60">
-                {pending === "out" ? "Hämtar position…" : "Ja, checka ut"}
+              <button type="button" onClick={() => router.push("/bollplockare")} className="h-14 rounded-xl border border-line bg-white text-base font-medium">Nej, fortsätt</button>
+              <button type="button" onClick={() => setConfirmOut(true)} className="flex h-14 items-center justify-center gap-2 rounded-xl bg-danger-600 text-base font-semibold text-white">
+                <LogOut className="size-5" aria-hidden /> Ja, checka ut
               </button>
             </div>
-            <p className="mt-2 text-center text-xs text-ink-muted">Du måste vara på golfanläggningen. Din position läses av en gång.</p>
           </div>
-        ) : (
-          <button type="button" onClick={() => setConfirmOut(true)} className="flex h-16 w-full items-center justify-center gap-3 rounded-2xl bg-danger-600 text-xl font-semibold text-white shadow-card active:bg-danger-700">
-            <LogOut className="size-6" aria-hidden /> Checka ut
-          </button>
         )}
-        {sim}
+        {token ? notYou : null}
       </section>
     );
   }
@@ -293,14 +278,13 @@ function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulat
         {fin.needsReview ? (
           <p className="rounded-xl border border-line bg-white p-3 text-sm text-ink-muted">
             Admin kollar tiden eftersom{" "}
-            {fin.reviewReasons.some((r) => r.startsWith("Utcheckad utanför")) ? "du checkade ut utanför rangen"
-              : fin.reviewReasons.some((r) => r.startsWith("Glömd utcheckning")) ? "passet stängdes av sig självt när du inte checkade ut"
-              : fin.reviewReasons.some((r) => r.startsWith("Utcheckad utan")) ? "appen inte kunde se var du var"
+            {fin.reviewReasons.some((r) => r.startsWith("Glömd utcheckning")) ? "passet stängdes av sig självt när du inte checkade ut"
+              : fin.reviewReasons.includes("Foto saknas") ? "det saknas ett foto"
+              : fin.reviewReasons.includes("Mycket kort tid") ? "passet var väldigt kort"
               : "något ser ovanligt ut"}
             . Du får betalt för tiden när admin har godkänt den.
           </p>
         ) : null}
-        <p className="text-center text-xs text-ink-muted">Din position kontrollerades vid in- och utcheckning. Inga positioner sparas.</p>
       </section>
     );
   }
@@ -314,18 +298,22 @@ function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulat
           <p className="text-sm font-semibold text-brand-900">Du kan checka in nu</p>
           <div className="mt-2">{dayLine}</div>
         </div>
-        {!state.areaConfigured ? (
-          <div className="flex gap-2 rounded-xl border border-orange-300 bg-orange-50 p-3 text-sm text-orange-900">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> Arbetsområdet är inte inställt än. Kontakta admin, du kan inte checka in förrän det är gjort.
-          </div>
-        ) : null}
         {error ? <ErrorBox message={error.message} /> : null}
-        <button type="button" disabled={pending === "in" || !online} onClick={doClockIn} className="flex h-16 w-full items-center justify-center gap-3 rounded-2xl bg-brand-700 text-xl font-semibold text-white shadow-card active:bg-brand-800 disabled:opacity-60">
-          <Play className="size-6" aria-hidden /> {pending === "in" ? "Hämtar position…" : "Checka in"}
-        </button>
-        {!online ? <p className="text-center text-sm text-orange-800">Ingen internetuppkoppling. Du kan inte checka in just nu.</p> : null}
-        <p className="text-center text-xs text-ink-muted">Du måste vara på golfanläggningen. Din position läses av en gång när du trycker.</p>
-        {sim}
+        {token ? (
+          <>
+            <p className="text-center text-base">Hej <b>{state.firstName}</b>! Vill du checka in?</p>
+            <button type="button" disabled={pending || !online} onClick={doClockIn} className="flex h-16 w-full items-center justify-center gap-3 rounded-2xl bg-brand-700 text-xl font-semibold text-white shadow-card active:bg-brand-800 disabled:opacity-60">
+              <Play className="size-6" aria-hidden /> {pending ? "Checkar in…" : "Checka in"}
+            </button>
+            {!online ? <p className="text-center text-sm text-orange-800">Ingen internetuppkoppling. Du kan inte checka in just nu.</p> : null}
+            {notYou}
+          </>
+        ) : (
+          <div className="flex items-start gap-3 rounded-2xl border border-line bg-white p-4 text-sm">
+            <QrCode className="mt-0.5 size-6 shrink-0 text-brand-700" aria-hidden />
+            <p><b>Så checkar du in:</b> scanna QR-koden på skylten på rangen med telefonens kamera. Då öppnas den här sidan med en knapp för att checka in.</p>
+          </div>
+        )}
       </section>
     );
   }
@@ -341,10 +329,7 @@ function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulat
           <div className="mt-3 flex flex-col gap-1">{dayLine}</div>
           <p className="mt-2 text-sm text-ink-muted">Du kan inte checka in förrän {state.settings.checkInMarginMinutes} minuter före stängning. Du arbetar tills alla bollar är plockade.</p>
         </div>
-        <button type="button" disabled className="flex h-16 w-full items-center justify-center gap-3 rounded-2xl bg-stone-300 text-xl font-semibold text-white" aria-disabled>
-          <Play className="size-6" aria-hidden /> Checka in
-        </button>
-        {sim}
+        {token ? notYou : null}
       </section>
     );
   }
@@ -358,7 +343,7 @@ function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulat
   return (
     <section aria-label="Inget pass" className="flex flex-col gap-4">
       <div className="rounded-2xl border-2 border-line bg-white p-5 text-center">
-        <MapPin className="mx-auto size-8 text-ink-muted" aria-hidden />
+        <QrCode className="mx-auto size-8 text-ink-muted" aria-hidden />
         <p className="mt-2 text-lg font-semibold">{messages[st] ?? "Inget pågående pass."}</p>
         {state.next ? (
           <p className="mt-2 text-sm text-ink-muted">Nästa pass: <b className="text-ink first-letter:uppercase">{longDate(state.next.date)}</b>{state.next.earliestCheckIn ? `. Checka in från ${hhmm(state.next.earliestCheckIn)}` : ""}. Rangen stänger {state.next.closeTime?.replace(":", ".")}.</p>
@@ -366,7 +351,7 @@ function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulat
           <p className="mt-2 text-sm text-ink-muted">Du har inga kommande arbetsdagar just nu.</p>
         )}
       </div>
-      {sim}
+      {token ? notYou : null}
     </section>
   );
 }

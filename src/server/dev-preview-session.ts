@@ -1,5 +1,6 @@
 import "server-only";
 import { CATEGORY_HOME, COMBINED_HOME, type SessionContext, type WorkCategory } from "@/domain/roles";
+import { SCAN_SESSION_MS } from "@/server/auth/constants";
 import { clearSessionCookie, readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
 import { createSession, revokeSession } from "@/server/auth/session-store";
 import type { PrismaClient } from "@/server/db-client";
@@ -10,7 +11,7 @@ import type { PreviewMode } from "@/server/dev-preview";
  * arbetsplats. Returnerar sökvägen att skicka till, eller null om profilen saknar den anställningen.
  * Anropas bara efter att `isDevPreviewEnabled()` och `findPreviewProfile()` godkänt.
  */
-export async function startPreviewSession(db: PrismaClient, userId: string, mode: PreviewMode): Promise<string | null> {
+export async function startPreviewSession(db: PrismaClient, userId: string, mode: PreviewMode, opts: { scan?: boolean } = {}): Promise<string | null> {
   const context: SessionContext = mode === "admin" ? "ADMIN" : "EMPLOYEE";
   const categories: WorkCategory[] =
     mode === "admin" ? [] : mode === "alla" ? ["GOLFSHOP", "BOLLPLOCKARE"] : [mode === "golfshop" ? "GOLFSHOP" : "BOLLPLOCKARE"];
@@ -21,7 +22,7 @@ export async function startPreviewSession(db: PrismaClient, userId: string, mode
   // Byt panel rent: avsluta tidigare session innan den nya skapas.
   await revokeSession(db, await readSessionToken());
   await clearSessionCookie();
-  const { token, expiresAt } = await createSession(db, userId, context, { userAgent: "dev-preview" });
+  const { token, expiresAt } = await createSession(db, userId, context, { userAgent: "dev-preview", lifetimeMs: opts.scan ? SCAN_SESSION_MS : undefined });
   await setSessionCookie(token, expiresAt);
   return mode === "admin" ? "/admin" : mode === "alla" ? COMBINED_HOME : CATEGORY_HOME[categories[0]];
 }

@@ -62,7 +62,7 @@ låt den andra hämta `main` innan hen bygger vidare på det.
 ## Databasändringar
 
 Schemat är uppdelat i en fil per område i `prisma/schema/`. Bollplockare lägger sina modeller i `bollplockare.prisma`
-(prefix `Gps*`/`Bollplockare*`), så att era ändringar normalt inte rör samma fil.
+(prefix `Gps*`/`Bollplockare*`/`LoginSlip`), så att era ändringar normalt inte rör samma fil.
 
 1. **Ändra aldrig en migration som redan finns i `main`.** Skapa en ny. (Checksummor används; en ändrad migration stoppar alla andra databaser.)
 2. **Additiva ändringar först:** ny tabell, ny kolumn som är valfri eller har standardvärde. Radera inte; markera som utgående och ta bort i senare etapp efter överenskommelse.

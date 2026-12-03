@@ -7,6 +7,7 @@ import { fullName } from "@/server/queries/mappers";
 import { requireAdminArea } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { NewAccountForm, ResetCodeButton } from "../_components/forms";
+import { LoginSlipButton } from "../_components/login-slip-button";
 
 export const metadata: Metadata = { title: "Bollplockare: konton" };
 
@@ -30,7 +31,7 @@ export default async function Page() {
                   <span className="min-w-40 font-medium">{fullName(p)}</span>
                   <span className="text-ink-muted">{p.user?.email ?? "Inget konto än"}</span>
                   {p.status === "INACTIVE" ? <Badge tone="neutral">Inaktiv</Badge> : null}
-                  <div className="ml-auto">{p.user ? <ResetCodeButton employeeId={p.id} name={fullName(p)} /> : null}</div>
+                  <div className="ml-auto flex flex-wrap items-start gap-2">{p.user && p.status === "ACTIVE" ? <LoginSlipButton employeeId={p.id} name={fullName(p)} /> : null}{p.user ? <ResetCodeButton employeeId={p.id} name={fullName(p)} /> : null}</div>
                 </li>
               ))}
             </ul>

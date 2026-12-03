@@ -146,6 +146,8 @@ const ALL_PERMISSIONS = [
   "timeoff:request",
   "timeoff:decide",
   "shift:read:team",
+  // Vittneskontroll: bekräfta att bollplockare är på plats (golfshopsanställd som jobbar idag, och Admin)
+  "presence:witness",
   // Extra tid (övertid): personalen rapporterar, Admin godkänner
   "overtime:request",
   "overtime:decide",
@@ -193,7 +195,7 @@ const STAFF_COMMON: readonly Permission[] = [
 
 const PERMISSIONS_BY_ROLE: Record<UserRole, ReadonlySet<Permission>> = {
   ADMIN: new Set<Permission>(ALL_PERMISSIONS),
-  GOLFSHOP: new Set<Permission>([...STAFF_COMMON, "dailyclosing:submit"]),
+  GOLFSHOP: new Set<Permission>([...STAFF_COMMON, "dailyclosing:submit", "presence:witness"]),
   BOLLPLOCKARE: new Set<Permission>(STAFF_COMMON),
 };
 

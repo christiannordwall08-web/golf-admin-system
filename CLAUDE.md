@@ -27,14 +27,14 @@ som delas (databasschema, `src/domain`, `src/server`, `src/components/ui`).
 12. **Ingen riktig personal- eller schemadata i git** (repot är publikt). Egen data ligger i `.local/` (ignoreras) och importeras med `npm run db:import`.
 13. **Förhandsvisningsläget** (`DEV_PREVIEW`, `src/server/dev-preview.ts`, `/dev/**`) får aldrig utökas så att det kan nå riktiga användare eller köras utanför lokal utveckling.
     Lägg aldrig `DEV_PREVIEW` i `.env`. Rör inte spärrarna utan att uppdatera `tests/unit/dev-preview.test.ts`.
-14. **GPS och bollplockare** (se docs/BOLLPLOCKARE-GPS.md): positionen läses bara EN gång vid incheckning och EN gång vid utcheckning (ingen löpande spårning, inga pauser, inga koordinater sparas);
-    serverns klocka är enda tidskällan; en osäker mätning är aldrig "utanför"; utcheckning utanför området kräver angiven sluttid och förklaring och märks för granskning;
-    ett glömt pass stängs vid längsta pass (aldrig senare); GPS-simuleringen (`/dev/gps`, `GpsSimulator`, `getSimulationPoints`) får
-    aldrig nå drift (samma spärrar som förhandsvisningen); en positionsavvikelse är aldrig ett automatiskt löneavdrag eller en automatisk utbetalning.
+14. **Bollplockare och QR-incheckning** (se docs/BOLLPLOCKARE-INCHECKNING.md): ingen GPS och ingen platsspårning, aldrig (många är minderåriga); in- och utcheckning sker med skyltens QR-kod
+    (koden säger inte VEM, inloggningen gör det); serverns klocka är enda tidskällan; skyltens nyckel och inloggningslappar visas/lagras aldrig i klartext i loggar;
+    foton visar rangen (inte personer), får aldrig ligga i en publik mapp, har metadata borttagen, öppnas bara av Admin eller ägaren och raderas efter inställd tid;
+    ett glömt pass stängs vid längsta pass (aldrig senare); en avvikelse är aldrig ett automatiskt löneavdrag eller en automatisk utbetalning. `WorkTimeEntry.source = GPS` är ett historiskt namn för QR-pass.
 15. **Löneunderlag:** bara godkänd tid (`approvedMinutes`) ger ersättning. Golfshops tid är schemat (`WorkTimeEntry` med källa `SCHEDULE`, bara anställda med timlön). En låst månad
     (`MonthlyPayrollReport`, `payroll.ts`) kan inte godkännas eller korrigeras; öppna den igen med anledning. Rörelser i personal, löner och behörighet går via `employee-admin.ts`/`accounts.ts`
     (revisionslogg utan personuppgifter, inloggningar avslutas när behörighet eller e-post ändras, minst en administratör måste alltid finnas).
-16. **Rangens koordinater och riktiga tider hör hemma i databasen** (Admin ritar eller klistrar in området), aldrig i koden. `npm run db:import-area` är bara för lokal utveckling.
+16. **Rangens tider hör hemma i databasen** (Admin ställer in dem under Rangens inställningar), aldrig i koden.
 17. **Tvåfaktor** (`src/server/auth/totp.ts`, `services/two-factor.ts`): hemligheter lagras bara krypterade och visas aldrig igen, aldrig i loggar; sessionen skapas först efter andra steget;
     saknas `APP_SECRET` i drift vägras inloggning för konton med tvåfaktor (hoppa aldrig över den). Ändra inte kryptering eller utmaning utan att uppdatera `tests/unit/totp.test.ts` och `tests/db/two-factor.test.ts`.
 18. **Schemaförslag och schemaflöde** (`domain/schedule-suggest.ts`, `services/schedule-suggest.ts`, `services/schedule-flow.ts`): förslaget lägger bara in UTKAST och publicerar, fastställer eller notifierar aldrig själv; det gäller bara de golfshopsanställda Admin valt (`Employee.inScheduleSuggestions`), aldrig bollplockare; det använder ingen extern AI-tjänst och skickar inga personuppgifter ut ur systemet. Påminnelser är de enda automatiska handlingarna och Admin bestämmer alltid.

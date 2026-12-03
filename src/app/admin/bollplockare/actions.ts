@@ -6,11 +6,17 @@ import { z } from "zod";
 import { datesForWeekdays } from "@/modules/bollplockare/domain/recurrence";
 import { approveWorkEntry, correctWorkEntry } from "@/modules/bollplockare/server/reports";
 import { scheduleBollplockare } from "@/modules/bollplockare/server/scheduling";
-import { removeDayOverride, saveWorkArea, setDayOverride, updateSettings } from "@/modules/bollplockare/server/settings";
+import { rotateQrToken } from "@/modules/bollplockare/server/qr-token";
+import { removeDayOverride, setDayOverride, updateSettings } from "@/modules/bollplockare/server/settings";
+import { setPresence } from "@/modules/bollplockare/server/witness";
 import { requirePermission, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError, UnauthenticatedError } from "@/server/errors";
 import { createEmployeeAccount, resetPersonalCode } from "@/server/services/accounts";
+import { createLoginSlip } from "@/server/services/login-slips";
+import { qrSvg } from "@/lib/qr";
+import { getAppOrigin } from "@/server/app-origin";
+import { formatDateLong } from "@/domain/time";
 
 /** Server Actions för Admins bollplockarfunktioner. Behörighet kontrolleras först, reglerna ligger i tjänsterna. */
 export type FormState = { error?: string; ok?: string; code?: string; name?: string };
@@ -29,11 +35,26 @@ async function guard<T>(permission: Parameters<typeof requirePermission>[0], run
   }
 }
 
-export async function saveWorkAreaAction(input: { polygons: unknown; marginMeters: number; expectedVersion: number }): Promise<{ ok: true; version: number } | { ok: false; message: string }> {
-  const r = await guard("range:configure", (actor) => saveWorkArea(getDb(), actor, input));
-  if (!r.ok) return { ok: false, message: r.error };
-  revalidatePath("/admin/bollplockare");
-  return { ok: true, version: r.value.version };
+/** Admin byter koden på skylten. Den gamla koden slutar fungera direkt och skylten måste skrivas ut på nytt. */
+export async function rotateQrAction(): Promise<void> {
+  await guard("range:configure", (actor) => rotateQrToken(getDb(), actor));
+  revalidatePath("/admin/bollplockare/installningar");
+  revalidatePath("/admin/bollplockare/skylt");
+  redirect("/admin/bollplockare/skylt?ny=1");
+}
+
+/** Vittneskontroll från översikten (Admin) eller golfshopens startsida: "Stämmer" eller "Saknas". */
+export async function presenceAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  try {
+    const s = await requirePermission("presence:witness");
+    await setPresence(getDb(), toActor(s), field(formData, "entryId"), { status: field(formData, "status") === "MISSING" ? "MISSING" : "OK", note: field(formData, "note") });
+  } catch (e) {
+    if (e instanceof UnauthenticatedError) redirect("/login");
+    if (e instanceof AppError) return { error: e.message };
+    throw e;
+  }
+  for (const path of ["/admin/bollplockare", "/golfshop", "/admin"]) revalidatePath(path);
+  return { ok: field(formData, "status") === "MISSING" ? "Admin har fått veta." : "Bekräftat." };
 }
 
 export async function saveSettingsAction(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -138,4 +159,16 @@ export async function resetCodeAction(_prev: FormState, formData: FormData): Pro
   const r = await guard("employees:write", (actor) => resetPersonalCode(getDb(), actor, field(formData, "employeeId")));
   if (!r.ok) return { error: r.error };
   return { ok: "Ny kod skapad. Alla inloggningar för kontot har avslutats. Koden visas bara en gång.", code: r.value.code, name: field(formData, "name") };
+}
+
+export type SlipState = { error?: string; slip?: { svg: string; name: string; firstName: string; until: string } };
+
+/** Admin skriver ut en personlig inloggningslapp (QR) åt en person. Koden visas bara nu. */
+export async function createLoginSlipAction(_prev: SlipState, formData: FormData): Promise<SlipState> {
+  const r = await guard("employees:write", async (actor) => {
+    const made = await createLoginSlip(getDb(), actor, field(formData, "employeeId"));
+    const url = `${await getAppOrigin()}/login/lapp/${made.token}`;
+    return { svg: qrSvg(url, { label: `Inloggningslapp för ${made.fullName}` }), name: made.fullName, firstName: made.firstName, until: formatDateLong(made.expiresAt) };
+  });
+  return r.ok ? { slip: r.value } : { error: r.error };
 }

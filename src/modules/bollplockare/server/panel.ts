@@ -18,7 +18,8 @@ export type PanelState = {
   serverNow: string;
   firstName: string;
   settings: MyClockState["settings"];
-  areaConfigured: boolean;
+  /** Foto krävs vid utcheckning, och namnet på skylten. */
+  employeeFullName: string;
   shift: null | {
     id: string;
     date: string;
@@ -70,7 +71,7 @@ export async function getPanelState(db: DbClient, actor: Actor, now = new Date()
     serverNow: now.toISOString(),
     firstName: s.employee.firstName,
     settings: s.settings,
-    areaConfigured: s.areaConfigured,
+    employeeFullName: s.employee.fullName,
     shift: s.shift && {
       id: s.shift.id,
       date: s.shift.date,

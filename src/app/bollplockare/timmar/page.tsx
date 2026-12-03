@@ -14,7 +14,7 @@ import { addDaysToDateString, formatDateLong, formatMonthYear, localToInstant } 
 import { listMyWorkEntries, summarizeByEmployee } from "@/modules/bollplockare/server/reports";
 import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
-import { hhmm } from "../_components/gps-labels";
+import { hhmm } from "../_components/clock-labels";
 
 export const metadata: Metadata = { title: "Mina timmar" };
 

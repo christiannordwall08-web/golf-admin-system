@@ -53,14 +53,21 @@ export function SettingsForm({ settings }: { settings: BollplockareSettingsData 
           <Input id="weekendCloseTime" name="weekendCloseTime" type="time" defaultValue={settings.weekendCloseTime ?? ""} />
           <p className="mt-1 text-xs text-ink-muted">Tomt = samma tid alla dagar. Svenska helgdagar räknas ut automatiskt, enstaka avvikande dagar läggs in nedan.</p>
         </div>
+        <label className="flex items-start gap-3 text-sm sm:col-span-2">
+          <input type="checkbox" name="photoRequired" defaultChecked={settings.photoRequired} className="mt-0.5 size-5 accent-brand-700" />
+          <span><b>Foto på färdig yta krävs vid utcheckning</b><span className="block text-xs text-ink-muted">Bollplockaren fotar rangen (inga personer) när hen är klar. Fotot visar att jobbet är gjort. Kan hen inte ta något foto flaggas passet för dig.</span></span>
+        </label>
         {num("Incheckning öppnar före stängning (minuter)", "checkInMarginMinutes", settings.checkInMarginMinutes, "Standard 20. Tidigast 20.00 − 20 min = 19.40.", 0, 180)}
       </div>
       <details className="rounded-lg border border-line p-4">
         <summary className="cursor-pointer text-sm font-medium">Fler inställningar (du behöver oftast inte ändra dessa)</summary>
         <div className="mt-4 grid gap-5 sm:grid-cols-2">
-        {num("Sämsta godtagbara GPS-noggrannhet (meter)", "maxAccuracyMeters", settings.maxAccuracyMeters, "Position läses en gång vid in- och utcheckning. Sämre mätningar räknas som osäkra.", 5, 500)}
-        {num("Mätning räknas som gammal efter (sekunder)", "staleAfterSeconds", settings.staleAfterSeconds, "En mätning som är äldre än så godtas inte.", 30, 3600)}
-        {num("Lagringstid för äldre positioner (dagar)", "gpsRetentionDays", settings.gpsRetentionDays, "Gäller koordinater från tidigare pauser. Nya pass sparar inga koordinater.", 1, 365)}
+        {num("Foton raderas efter (dagar)", "photoRetentionDays", settings.photoRetentionDays, "Fotot på färdig yta tas bort efter så här lång tid. Själva tiden ligger kvar.", 7, 730)}
+        <div>
+          <Label htmlFor="signName">Namnet på skylten</Label>
+          <Input id="signName" name="signName" maxLength={40} defaultValue={settings.signName} required />
+          <p className="mt-1 text-xs text-ink-muted">Står på skylten med QR-koden, till exempel rangens namn.</p>
+        </div>
         {num("Påminnelse \"du är fortfarande incheckad\" efter (minuter)", "clockOutReminderMinutes", settings.clockOutReminderMinutes, "Bollplockaren och admin påminns. Tiden ändras aldrig av påminnelsen.", 30, 1440)}
         {num("Längsta pass (minuter)", "maxShiftMinutes", settings.maxShiftMinutes, "Glömmer någon checka ut stängs passet automatiskt efter så här lång tid och märks för granskning.", 60, 1440)}
         {num("Utebliven incheckning efter stängning (minuter)", "noShowAfterMinutes", settings.noShowAfterMinutes, "Admin notifieras om ingen checkat in.", 5, 480)}

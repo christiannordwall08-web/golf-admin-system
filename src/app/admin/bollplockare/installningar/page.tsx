@@ -1,17 +1,19 @@
 import type { Metadata } from "next";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Notice } from "@/components/ui/notice";
-import { SectionTabs, adminRangeTabs } from "@/components/layout/section-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { addDaysToDateString, formatDateLong, localToInstant, stockholmDateOf } from "@/domain/time";
 import { getSettings, listOverrides } from "@/modules/bollplockare/server/settings";
 import { requireAdminArea } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
-import { removeOverrideAction } from "../actions";
+import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
+import { ConfirmSubmitButton } from "@/components/ui/confirm-submit-button";
+import { removeOverrideAction, rotateQrAction } from "../actions";
 import { OverrideForm, SettingsForm } from "../_components/forms";
 import { Button } from "@/components/ui/button";
 
-export const metadata: Metadata = { title: "Rangens tider" };
+export const metadata: Metadata = { title: "Rangens inställningar" };
 
 export default async function Page() {
   await requireAdminArea();
@@ -19,10 +21,18 @@ export default async function Page() {
   const [settings, overrides] = await Promise.all([getSettings(getDb()), listOverrides(getDb(), addDaysToDateString(today, -90), addDaysToDateString(today, 365))]);
   return (
     <>
-      <SectionTabs tabs={adminRangeTabs} active="/admin/bollplockare/installningar" />
-      <PageHeader title="Rangens tider" description="När rangen stänger och när bollplockarna får checka in." />
+      <PageHeader title="Rangens inställningar" description="Skylten med QR-koden, foto vid utcheckning, och när rangen stänger." />
       <Card className="mb-6">
-        <CardHeader><CardTitle>Så ställer du in</CardTitle><CardDescription>Ändrar du stängningstiden ändras när bollplockarna kan checka in på alla kommande pass, och de får en notis.</CardDescription></CardHeader>
+        <CardHeader><CardTitle>Skylt med QR-kod</CardTitle><CardDescription>Bollplockarna scannar koden på skylten när de checkar in och ut. Det bevisar att de är på plats, utan att någon position används.</CardDescription></CardHeader>
+        <CardContent className="flex flex-wrap items-center gap-3">
+          <Link href="/admin/bollplockare/skylt" className={buttonVariants({ variant: "primary" })}>Visa och skriv ut skylten</Link>
+          <form action={rotateQrAction}>
+            <ConfirmSubmitButton variant="secondary" confirmText="Byta koden? Den gamla skylten slutar fungera direkt och du måste skriva ut en ny." pendingText="Byter…">Byt kod</ConfirmSubmitButton>
+          </form>
+        </CardContent>
+      </Card>
+      <Card className="mb-6">
+        <CardHeader><CardTitle>Foto och tider</CardTitle><CardDescription>Ändrar du stängningstiden ändras när bollplockarna kan checka in på alla kommande pass, och de får en notis.</CardDescription></CardHeader>
         <CardContent><SettingsForm settings={settings} /></CardContent>
       </Card>
       <Card className="mb-6">
@@ -43,7 +53,7 @@ export default async function Page() {
           ) : <p className="text-sm text-ink-muted">Inga avvikande dagar.</p>}
         </CardContent>
       </Card>
-      <Notice tone="info" title="Integritet">Positioner följs bara under ett pågående pass. Bara den senaste positionen sparas och den raderas vid utcheckning. Koordinater från pauser raderas efter lagringstiden ovan. Innan GPS används med riktig personal behöver verksamheten information till de anställda, en konsekvensbedömning och samråd. Se dokumentationen i projektet.</Notice>
+      <Notice tone="info" title="Integritet">Systemet följer aldrig var någon är: ingen GPS och ingen position sparas. Det som sparas är tider, namnet personen skrev som intyg och ett foto på färdig yta (inga personer). Fotona raderas efter lagringstiden ovan. Se docs/BOLLPLOCKARE-INCHECKNING.md och docs/PERSONALINFORMATION.md.</Notice>
     </>
   );
 }

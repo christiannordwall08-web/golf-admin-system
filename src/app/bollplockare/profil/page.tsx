@@ -17,7 +17,7 @@ export default async function Page() {
   const settings = await getSettings(getDb());
   return (
     <div className="mx-auto w-full max-w-xl">
-      <PageHeader title="Min profil" description="Dina uppgifter och hur din position används." />
+      <PageHeader title="Min profil" description="Dina uppgifter och din integritet." />
       <Card className="mb-4"><CardContent className="grid gap-2 p-5 text-sm">
         <p><span className="text-ink-muted">Namn:</span> <b>{e.firstName} {e.lastName}</b></p>
         <p><span className="text-ink-muted">E-post (inloggning):</span> <b>{e.user?.email ?? session.user.email}</b></p>
@@ -29,11 +29,11 @@ export default async function Page() {
         <CardContent><ChangePasswordForm /></CardContent>
       </Card>
       <Card>
-        <CardHeader><CardTitle className="flex items-center gap-2"><ShieldCheck className="size-5 text-brand-700" aria-hidden /> Din position och integritet</CardTitle><CardDescription>Så här hanteras platsuppgifter.</CardDescription></CardHeader>
+        <CardHeader><CardTitle className="flex items-center gap-2"><ShieldCheck className="size-5 text-brand-700" aria-hidden /> Din integritet</CardTitle><CardDescription>Så här hanteras dina uppgifter.</CardDescription></CardHeader>
         <CardContent className="flex flex-col gap-2 text-sm">
-          <p>Din position hämtas <b>bara</b> när du är incheckad, för att kontrollera att du befinner dig på golfanläggningen, och slutar följas direkt när du klockar ut. Aldrig på fritiden.</p>
-          <p>Bara den senaste positionen sparas under passet (ingen rörelsehistorik) och den raderas när du klockar ut. Om tiden pausas för att du lämnat området sparas var det hände i högst {settings.gpsRetentionDays} dagar.</p>
-          <p>Bara admin kan se positionen, och bara under ditt pågående pass. En paus kan alltid granskas och rättas av admin, den är aldrig ett automatiskt löneavdrag.</p>
+          <p>Systemet <b>följer aldrig var du är</b>. Det finns ingen GPS och ingen position sparas. Du visar att du är på plats genom att scanna QR-koden på skylten när du checkar in och ut.</p>
+          <p>Det som sparas är dina tider (in och ut), namnet du skrev som intyg, och ett foto på färdig yta som tas bort efter {settings.photoRetentionDays} dagar. Fotot ska inte visa personer.</p>
+          <p>Bara admin ser tiderna och fotona. Admin kan alltid granska och rätta en tid, och en avvikelse är aldrig ett automatiskt löneavdrag.</p>
           <Notice tone="info" className="mt-2">Frågor om hur dina uppgifter används? Kontakta admin.</Notice>
           <Link href="/bollplockare/notiser" className="text-brand-700 hover:underline">Mina notiser →</Link>
         </CardContent>

@@ -22,7 +22,6 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:seed:demo": "tsx prisma/seed-demo.ts",
     "db:import": "tsx prisma/import-schedule.ts",
-    "db:import-area": "tsx prisma/import-area.ts",
     "postinstall": "prisma generate"
   },
   "dependencies": {
@@ -31,7 +30,6 @@
     "@prisma/client": "7.10.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "leaflet": "1.9.4",
     "lucide-react": "^0.511.0",
     "luxon": "^3.7.2",
     "next": "16.4.6",
@@ -44,7 +42,6 @@
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
-    "@types/leaflet": "1.9.21",
     "@types/luxon": "^3.6.2",
     "@types/node": "^22",
     "@types/pg": "^8.15.0",

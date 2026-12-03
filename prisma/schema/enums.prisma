@@ -127,6 +127,7 @@ enum NotificationType {
   AVAILABILITY_REQUESTED
   OVERTIME_REQUESTED
   OVERTIME_DECIDED
+  PRESENCE_MISSING
 }
 
 enum OvertimeStatus {

@@ -20,13 +20,14 @@ import { CorrectionForm } from "../../_components/forms";
 export const metadata: Metadata = { title: "Arbetspass" };
 
 const EVENT_LABEL: Record<string, string> = {
-  CLOCK_IN: "Checkade in", CLOCK_OUT: "Checkade ut", PAUSE_STARTED: "Tiden pausades (utanför området)", PAUSE_ENDED: "Tiden återupptogs",
-  GPS_UNRELIABLE: "GPS-signal osäker", GPS_MISSING: "GPS-signal saknas", GPS_DENIED: "Platsåtkomst nekad", GPS_RESTORED: "GPS-signal tillbaka",
+  CLOCK_IN: "Checkade in", CLOCK_OUT: "Checkade ut", PAUSE_STARTED: "Tiden pausades (äldre pass)", PAUSE_ENDED: "Tiden återupptogs (äldre pass)",
+  GPS_UNRELIABLE: "GPS-signal osäker (äldre pass)", GPS_MISSING: "GPS-signal saknas (äldre pass)", GPS_DENIED: "Platsåtkomst nekad (äldre pass)", GPS_RESTORED: "GPS-signal tillbaka (äldre pass)",
   CLOCK_OUT_REMINDER: "Påminnelse om utcheckning skickad", ADMIN_CORRECTION: "Admin korrigerade tiden", PAUSE_VOIDED: "Admin rättade en paus",
 };
 
 const local = (d: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(d).replace(" ", "T");
 const person = (u: { name: string | null; email: string } | null | undefined) => (u ? (u.name ?? u.email) : "–");
+const witnessName = (u: { name: string | null; email: string; employees?: { firstName: string; lastName: string }[] } | null | undefined) => (u?.employees?.[0] ? `${u.employees[0].firstName} ${u.employees[0].lastName}`.trim() : person(u));
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireAdminArea();
@@ -64,9 +65,38 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         </CardContent>
       </Card>
 
+      <Card className="mb-6">
+        <CardHeader><CardTitle>Så vet vi att personen var på plats</CardTitle><CardDescription>Personen scannade koden på skylten. Ingen position har använts.</CardDescription></CardHeader>
+        <CardContent className="grid gap-4 text-sm sm:grid-cols-2">
+          <div className="flex flex-col gap-2">
+            <p><span className="text-ink-muted">Incheckning</span><br /><b>{s?.checkInMethod === "QR" ? "Scannade koden på skylten" : s?.checkInMethod === "MANUAL" ? "Registrerad av admin" : s?.checkInMethod === "GPS" || !s?.checkInMethod ? "Äldre pass (GPS-kontroll)" : s.checkInMethod}</b></p>
+            <p><span className="text-ink-muted">Utcheckning</span><br /><b>{!ended ? "Pågår" : s?.checkOutMethod === "QR" ? "Scannade koden på skylten" : s?.checkOutMethod === "AUTO" || (s?.reviewReasons ?? []).some((r) => r.startsWith("Glömd utcheckning")) ? "Stängdes automatiskt (glömd utcheckning)" : s?.checkOutMethod === "MANUAL" ? "Registrerad av admin" : "Äldre pass (GPS-kontroll)"}</b></p>
+            <p><span className="text-ink-muted">Intyg (namnet personen skrev)</span><br /><b>{s?.attestedName ?? "–"}</b></p>
+            <p>
+              <span className="text-ink-muted">Närvaro kontrollerad av en person</span><br />
+              {s?.witnessStatus === "OK" ? <Badge tone="success">Bekräftad av {witnessName(s.witnessBy)}{s.witnessAt ? ` ${formatTime(s.witnessAt)}` : ""}</Badge>
+                : s?.witnessStatus === "MISSING" ? <Badge tone="danger">Ifrågasatt av {witnessName(s.witnessBy)}: {s.witnessNote}</Badge>
+                : <span className="text-ink-muted">Ingen har kontrollerat</span>}
+            </p>
+          </div>
+          <div>
+            <p className="mb-1 text-ink-muted">Foto på färdig yta</p>
+            {s?.photoKey && !s.photoDeletedAt ? (
+              <>
+                <a href={`/api/bollplockare/pass/${e.id}/foto`} target="_blank" rel="noopener noreferrer">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- skyddad bild från vår egen inloggade route */}
+                  <img src={`/api/bollplockare/pass/${e.id}/foto`} alt={`Foto på färdig yta, ${row.employeeName}`} loading="lazy" className="h-40 w-full rounded-lg border border-line bg-stone-100 object-cover sm:w-64" />
+                </a>
+                <p className="mt-1 flex gap-3 text-xs"><a href={`/api/bollplockare/pass/${e.id}/foto`} target="_blank" rel="noopener noreferrer" className="text-brand-700 hover:underline">Öppna</a><a href={`/api/bollplockare/pass/${e.id}/foto?ladda=1`} className="text-brand-700 hover:underline">Ladda ner</a></p>
+              </>
+            ) : s?.photoDeletedAt ? <p className="text-ink-muted">Fotot är raderat efter lagringstiden.</p> : <p className="text-ink-muted">{ended ? "Inget foto" : "Fotot tas när personen checkar ut."}</p>}
+          </div>
+        </CardContent>
+      </Card>
+
       {ended && !approved ? (
         <Card className="mb-6 border-brand-200">
-          <CardHeader><CardTitle>Godkänn eller korrigera</CardTitle><CardDescription>Bara godkänd tid ger ersättning. En paus är ingen automatisk avdragsgrund: du kan rätta den.</CardDescription></CardHeader>
+          <CardHeader><CardTitle>Godkänn eller korrigera</CardTitle><CardDescription>Bara godkänd tid ger ersättning. En avvikelse är ingen automatisk avdragsgrund: du avgör.</CardDescription></CardHeader>
           <CardContent className="flex flex-col gap-6">
             <form action={approveEntryAction}>
               <input type="hidden" name="id" value={e.id} />

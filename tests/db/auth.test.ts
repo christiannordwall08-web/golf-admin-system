@@ -265,3 +265,35 @@ describe("sessioner", () => {
 });
 
 void testPasswordHash;
+
+describe("kortlivad inloggning från skyltens QR-kod", () => {
+  it("gäller bara en kort stund och blir en vanlig inloggning när den förlängs", async () => {
+    const { createSession, extendSession, validateSession } = await import("@/server/auth/session-store");
+    const { SCAN_SESSION_MS, SESSION_ABSOLUTE_MS } = await import("@/server/auth/constants");
+    const e = await makeEmployee(db, { firstName: "Sca", lastName: "Nner", category: "BOLLPLOCKARE" });
+    const now = new Date("2026-12-02T10:00:00Z");
+    const { token, expiresAt } = await createSession(db, e.user!.id, "EMPLOYEE", { lifetimeMs: SCAN_SESSION_MS }, now);
+    expect(expiresAt.getTime() - now.getTime()).toBe(SCAN_SESSION_MS);
+
+    // Inom tiden är sessionen giltig, efter tiden är den borta (personen loggas ut om hen inte checkar in).
+    expect(await validateSession(db, token, new Date(now.getTime() + SCAN_SESSION_MS - 60_000))).not.toBeNull();
+    expect(await validateSession(db, token, new Date(now.getTime() + SCAN_SESSION_MS + 60_000))).toBeNull();
+
+    // Ny scanning-session som förlängs vid incheckning: gäller sedan som vanligt.
+    const second = await createSession(db, e.user!.id, "EMPLOYEE", { lifetimeMs: SCAN_SESSION_MS }, now);
+    const at = new Date(now.getTime() + 5 * 60_000);
+    const live = await validateSession(db, second.token, at);
+    const longer = await extendSession(db, live!.sessionId, at);
+    expect(longer!.getTime() - at.getTime()).toBe(SESSION_ABSOLUTE_MS);
+    expect(await validateSession(db, second.token, new Date(now.getTime() + SCAN_SESSION_MS + 3_600_000))).not.toBeNull();
+  });
+  it("en utgången session går inte att förlänga", async () => {
+    const { createSession, extendSession } = await import("@/server/auth/session-store");
+    const e = await makeEmployee(db, { firstName: "Gam", lastName: "Mal", category: "BOLLPLOCKARE" });
+    const now = new Date("2026-12-02T10:00:00Z");
+    const s = await createSession(db, e.user!.id, "EMPLOYEE", { lifetimeMs: 60_000 }, now);
+    const id = (await db.session.findFirstOrThrow({ where: { userId: e.user!.id } })).id;
+    expect(await extendSession(db, id, new Date(now.getTime() + 120_000))).toBeNull();
+    expect(s.token).toBeTruthy();
+  });
+});

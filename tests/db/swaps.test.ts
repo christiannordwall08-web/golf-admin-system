@@ -1,7 +1,4 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { clockIn } from "@/modules/bollplockare/server/clock";
-import { saveWorkArea } from "@/modules/bollplockare/server/settings";
-import { interiorPoint, offsetPoint, type Pt } from "@/modules/bollplockare/domain/geo";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { listMyNotifications } from "@/server/services/notifications";
 import { createShift, updateShift } from "@/server/services/shifts";
@@ -18,9 +15,11 @@ import {
   respondToSwap,
 } from "@/server/services/swaps";
 import { localToInstant } from "@/domain/time";
+import { qrKit } from "./qr-kit";
 import { makeAdmin, makeEmployee, resetDb, testDb } from "./helpers";
 
 const db = testDb();
+const kit = qrKit(db);
 const NOW = new Date("2026-11-20T10:00:00Z");
 const A = "2026-11-25";
 const B = "2026-11-26";
@@ -243,13 +242,9 @@ describe("golfshop använder samma system, och bollplockare-passbyte efter inche
 
   it("ett pass där bollplockaren redan klockat in kan inte bytas", async () => {
     const w = await world();
-    const SW: Pt = [59.0, 15.0];
-    const ring = [SW, offsetPoint(SW, 300, 0), offsetPoint(offsetPoint(SW, 300, 0), 400, 90), offsetPoint(SW, 400, 90)] as Pt[];
-    await saveWorkArea(db, w.admin, { polygons: [ring.map((p) => [...p])], marginMeters: 40, expectedVersion: 0 });
     const s = await w.shift(w.erik, "2026-11-23");
-    const p = interiorPoint([ring]);
     const at = new Date(localToInstant("2026-11-23", "19:45"));
-    expect((await clockIn(db, w.eAct, { sample: { kind: "position", lat: p[0], lng: p[1], accuracyM: 5, fixAt: null }, now: at })).ok).toBe(true);
+    expect((await kit.in(w.eAct, at)).ok).toBe(true);
     await expect(createSwapRequest(db, w.eAct, { shiftId: s, kind: "OPEN", reason: "För sent", now: at })).rejects.toThrow(/tidsregistrering/);
   });
 });

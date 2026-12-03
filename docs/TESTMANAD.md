@@ -13,12 +13,12 @@
 
 ## Vad som spelas
 
-- **Före månaden:** konton och personliga koder, inloggning, behörighetsgränser, arbetsområde, stängningstider (vardag 20.00, helg 19.00), stängd dag och avvikande tid.
+- **Före månaden:** konton och personliga koder, inloggning, behörighetsgränser, skylt med QR-kod, stängningstider (vardag 20.00, helg 19.00), stängd dag och avvikande tid.
 - **Löst schema:** vardagar roterar, helger roterar bland de tre helgpersonerna, en vecka kopieras, två bollplockare per dag, publicering och godkännande.
-- **Varje dag:** automatiska kontroller, golfshopens dagsavslut och adminens granskning, bollplockarnas incheckning och utcheckning (positionen kontrolleras vid båda). Scenarier: utcheckning utanför området (sluttid och förklaring, och att admin rättar sluttiden), utcheckning med dålig eller saknad GPS, två flikar samtidigt, för tidig och fjärran incheckning, utebliven incheckning, **glömd utcheckning** (automatiskt avslut vid längsta pass, och admin som avslutar själv).
+- **Varje dag:** automatiska kontroller, golfshopens dagsavslut och adminens granskning, bollplockarnas incheckning och utcheckning (QR-kod vid båda, foto och namn vid utcheckning). Scenarier: utcheckning utan foto, med fel namn och med fel kod, vittneskontroll (stämmer/saknas), två flikar samtidigt, för tidig incheckning, utebliven incheckning, **glömd utcheckning** (automatiskt avslut vid längsta pass, och admin som avslutar själv).
 - **Händelser:** byte av lösenord, passbyten (ta mitt pass, pass mot pass, öppen förfrågan, ändringsbegäran, nekat och avböjt), sjukanmälan med ersättare, nyanställning, lönehöjning mitt i månaden, avslutad anställning med omfördelade pass, andra arbetsplats, spärrat konto och ny kod.
 - **Månadsslut:** hämta golfshopens tid från schemat, godkänn, granska, **lås månaden**, kontrollräkna lönen oberoende av systemet, CSV-export, öppna igen med anledning och lås på nytt.
-- **Insyn och integritet:** ingen ser mer än den ska, revisionsloggen innehåller inga koder, inga positioner finns kvar efter utcheckning, ingen är dubbelbokad.
+- **Insyn och integritet:** ingen ser mer än den ska, revisionsloggen innehåller inga koder, inga foton finns kvar efter lagringstiden, ingen är dubbelbokad.
 
 Resultatet skrivs som en rapport (sökvägen skrivs ut; styr med `SIM_REPORT`): vad som fungerar, vad som är fel och vad som bör bli bättre.
 

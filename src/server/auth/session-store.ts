@@ -43,11 +43,11 @@ export async function createSession(
   db: DbClient,
   userId: string,
   context: SessionContext,
-  meta: { ipAddress?: string | null; userAgent?: string | null } = {},
+  meta: { ipAddress?: string | null; userAgent?: string | null; /** Kortare livslängd än vanligt (scanning-inloggning). */ lifetimeMs?: number } = {},
   now: Date = new Date(),
 ): Promise<{ token: string; expiresAt: Date }> {
   const token = generateToken();
-  const expiresAt = new Date(now.getTime() + SESSION_ABSOLUTE_MS);
+  const expiresAt = new Date(now.getTime() + Math.min(meta.lifetimeMs ?? SESSION_ABSOLUTE_MS, SESSION_ABSOLUTE_MS));
   await db.session.create({
     data: {
       id: hashToken(token),
@@ -60,6 +60,13 @@ export async function createSession(
     },
   });
   return { token, expiresAt };
+}
+
+/** Gör en kortlivad session till en vanlig (full längd). Returnerar nya utgångstiden, eller null om sessionen inte finns. */
+export async function extendSession(db: DbClient, sessionId: string, now: Date = new Date()): Promise<Date | null> {
+  const expiresAt = new Date(now.getTime() + SESSION_ABSOLUTE_MS);
+  const { count } = await db.session.updateMany({ where: { id: sessionId, expiresAt: { gt: now } }, data: { expiresAt, lastSeenAt: now } });
+  return count === 1 ? expiresAt : null;
 }
 
 /** Returnerar användaren om token är giltig, annars null. Rensar utgångna sessioner. */

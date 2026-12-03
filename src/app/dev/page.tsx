@@ -7,13 +7,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Notice } from "@/components/ui/notice";
 import { getDb } from "@/server/db";
 import { PREVIEW_COOKIE, findPreviewProfile } from "@/server/dev-preview";
+import { Button } from "@/components/ui/button";
+import { createTestShiftAction } from "./actions";
 import { CreateProfileForm } from "./create-profile-form";
 
 export const metadata: Metadata = { title: "Förhandsvisning" };
 
 const linkBtn = "inline-flex h-10 w-full items-center justify-center rounded-lg bg-brand-700 px-4 text-sm font-medium text-white shadow-card hover:bg-brand-800";
 
-export default async function DevHome({ searchParams }: { searchParams: Promise<{ saknas?: string; ny?: string }> }) {
+export default async function DevHome({ searchParams }: { searchParams: Promise<{ saknas?: string; ny?: string; klart?: string }> }) {
   const sp = await searchParams;
   const profile = await findPreviewProfile(getDb(), (await cookies()).get(PREVIEW_COOKIE)?.value);
   const creating = !profile || sp.ny === "1";
@@ -68,6 +70,19 @@ export default async function DevHome({ searchParams }: { searchParams: Promise<
         </>
       ) : null}
 
+      {profile ? (
+        <Card className="mt-4">
+          <CardHeader>
+            <CardTitle>Testpass som kan checkas in nu</CardTitle>
+            <CardDescription>Lägger in ett publicerat bollplockarpass åt testkontot idag och låter rangen stänga om 15 minuter, så att incheckning med QR-koden är öppen. Koden hittar du som Admin under Bollplockare → Rangens inställningar → Skylt med QR-kod.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {sp.klart ? <Notice tone="success" className="mb-3">Testpasset är inlagt. Logga in som anställd (bollplockare) och öppna länken från skylten.</Notice> : null}
+            <form action={createTestShiftAction}><Button type="submit">Skapa testpass idag</Button></form>
+          </CardContent>
+        </Card>
+      ) : null}
+
       <Card className="mt-4">
         <CardContent className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -80,7 +95,6 @@ export default async function DevHome({ searchParams }: { searchParams: Promise<
           <div className="flex gap-2">
             <a href="/dev/design" className="inline-flex h-10 items-center rounded-lg border border-line bg-white px-4 text-sm font-medium shadow-card hover:bg-brand-50">Galleri</a>
             <a href="/login" className="inline-flex h-10 items-center rounded-lg border border-line bg-white px-4 text-sm font-medium shadow-card hover:bg-brand-50">Inloggningsval</a>
-            <a href="/dev/gps" className="inline-flex h-10 items-center rounded-lg border border-line bg-white px-4 text-sm font-medium shadow-card hover:bg-brand-50">GPS-simulering</a>
           </div>
         </CardContent>
       </Card>

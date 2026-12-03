@@ -8,6 +8,7 @@ import { hashPassword } from "@/server/auth/password";
 import { revokeAllUserSessions } from "@/server/auth/session-store";
 import type { PrismaClient } from "@/server/db-client";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
+import { revokeLoginSlips } from "./login-slips";
 import { type Actor, changeHourlyRate } from "./pay-rates";
 
 /**
@@ -182,6 +183,7 @@ export async function resetPersonalCode(db: PrismaClient, actor: Actor, employee
   await db.$transaction(async (tx) => {
     await tx.user.update({ where: { id: e.userId! }, data: { passwordHash, failedLoginCount: 0, lockedUntil: null } });
     await revokeAllUserSessions(tx, e.userId!);
+    await revokeLoginSlips(tx, e.userId!);
     await writeAudit(tx, { actorId: actor.id, action: "PERSONAL_CODE_RESET", entityType: "Employee", entityId: employeeId });
   });
   return { code };

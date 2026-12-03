@@ -1,42 +1,23 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
-import type { PositionSample } from "@/modules/bollplockare/domain/tracking";
+import { redirect } from "next/navigation";
 import { clockIn, clockOut } from "@/modules/bollplockare/server/clock";
 import { requirePermission, toActor } from "@/server/auth/current-user";
+import { readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
+import { extendSession } from "@/server/auth/session-store";
 import { getDb } from "@/server/db";
 import { AppError, UnauthenticatedError } from "@/server/errors";
 import { approveMyShift } from "@/server/services/shift-response";
-import { redirect } from "next/navigation";
+import { getStorage } from "@/server/storage/file-storage";
 
 /**
- * Server Actions för bollplockarens klocka. Varje anrop hämtar användaren och kontrollerar behörighet på servern;
- * klienten kan bara skicka EN mätning vid incheckning och EN vid utcheckning. Tiden sätts alltid av servern (klientens `fixAtMs` används bara för att se om en mätning är gammal).
+ * Server Actions för bollplockarens klocka. Varje anrop hämtar användaren och kontrollerar behörighet på servern. Beviset är QR-koden
+ * (`token`) som scannats på skylten, och tiden sätts alltid av servern. Ingen position används.
  */
-const sampleSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("position"),
-    lat: z.number().finite(),
-    lng: z.number().finite(),
-    accuracyM: z.number().finite().min(0).max(100_000),
-    fixAtMs: z.number().finite().nullable().optional(),
-  }),
-  z.object({ kind: z.literal("problem"), problem: z.enum(["DENIED", "UNAVAILABLE", "TIMEOUT"]) }),
-]);
-export type SampleInput = z.input<typeof sampleSchema>;
-
-function toSample(input: unknown): PositionSample | null {
-  const p = sampleSchema.safeParse(input);
-  if (!p.success) return null;
-  return p.data.kind === "position"
-    ? { kind: "position", lat: p.data.lat, lng: p.data.lng, accuracyM: p.data.accuracyM, fixAt: p.data.fixAtMs ? new Date(p.data.fixAtMs) : null }
-    : { kind: "problem", problem: p.data.problem };
-}
-
 export type ClockActionResult =
   | { ok: true; finished?: { totalMinutes: number; registeredMinutes: number; startedAt: string; endedAt: string; needsReview: boolean; reviewReasons: string[] } }
-  | { ok: false; code: string; message: string; secondsUntil?: number; distanceM?: number };
+  | { ok: false; code: string; message: string; secondsUntil?: number };
 
 async function session() {
   try {
@@ -50,36 +31,40 @@ async function session() {
   }
 }
 
-const bad: ClockActionResult = { ok: false, code: "INVALID", message: "Ogiltig position. Försök igen." };
-
-export async function clockInAction(input: SampleInput): Promise<ClockActionResult> {
+export async function clockInAction(token: string): Promise<ClockActionResult> {
   const s = await session();
-  const sample = toSample(input);
-  if (!sample) return bad;
   try {
-    const r = await clockIn(getDb(), toActor(s), { sample });
+    const r = await clockIn(getDb(), toActor(s), { token: String(token ?? "").slice(0, 80) });
     // Bara vid lyckat resultat: en ny sidrendering nollställer panelens tillstånd och skulle ta bort felmeddelandet.
-    if (r.ok) revalidatePath("/bollplockare");
-    return r.ok ? { ok: true } : { ok: false, code: r.code, message: r.message, secondsUntil: r.secondsUntil, distanceM: r.distanceM };
+    if (r.ok) {
+      revalidatePath("/bollplockare");
+      // Incheckad: den kortlivade scanning-inloggningen blir en vanlig inloggning (personen stannar inloggad).
+      const sessionToken = await readSessionToken();
+      const expiresAt = await extendSession(getDb(), s.sessionId);
+      if (sessionToken && expiresAt) await setSessionCookie(sessionToken, expiresAt);
+    }
+    return r.ok ? { ok: true } : { ok: false, code: r.code, message: r.message, secondsUntil: r.secondsUntil };
   } catch (e) {
     if (e instanceof AppError) return { ok: false, code: e.code, message: e.message };
     throw e;
   }
 }
 
-const awaySchema = z.object({ endedAtTime: z.string().max(10), note: z.string().max(500) });
-export type AwayInput = z.input<typeof awaySchema>;
-
-export async function clockOutAction(input: SampleInput, away?: AwayInput): Promise<ClockActionResult> {
+/** Utcheckning: formuläret innehåller koden, personens namn (intyg), och fotot (eller `skipPhoto`). */
+export async function clockOutAction(formData: FormData): Promise<ClockActionResult> {
   const s = await session();
-  const sample = toSample(input);
-  if (!sample) return bad;
-  const parsedAway = away === undefined ? undefined : awaySchema.safeParse(away);
-  if (parsedAway && !parsedAway.success) return { ok: false, code: "INVALID", message: "Ogiltiga uppgifter. Försök igen." };
+  const file = formData.get("photo");
+  let photo: Uint8Array | null = null;
+  if (file instanceof File && file.size > 0) photo = new Uint8Array(await file.arrayBuffer());
   try {
-    const r = await clockOut(getDb(), toActor(s), { sample, away: parsedAway?.data });
+    const r = await clockOut(getDb(), getStorage(), toActor(s), {
+      token: String(formData.get("token") ?? "").slice(0, 80),
+      attestedName: String(formData.get("attestedName") ?? "").slice(0, 100),
+      photo,
+      skipPhoto: formData.get("skipPhoto") === "1",
+    });
     if (r.ok) revalidatePath("/bollplockare"); // inte vid fel: sidan skulle då laddas om och formuläret/felet försvinna
-    if (!r.ok) return { ok: false, code: r.code, message: r.message, distanceM: r.distanceM };
+    if (!r.ok) return { ok: false, code: r.code, message: r.message };
     return { ok: true, finished: { totalMinutes: r.totalMinutes, registeredMinutes: r.registeredMinutes, startedAt: r.startedAt.toISOString(), endedAt: r.endedAt.toISOString(), needsReview: r.needsReview, reviewReasons: r.reviewReasons } };
   } catch (e) {
     if (e instanceof AppError) return { ok: false, code: e.code, message: e.message };

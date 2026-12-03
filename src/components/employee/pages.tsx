@@ -17,6 +17,7 @@ import { CATEGORY_HOME, CATEGORY_LABEL, type WorkCategory } from "@/domain/roles
 import { formatDateLong, formatMonthYear, formatTimeRange, localToInstant } from "@/domain/time";
 import { approveAllShiftsAction, approveShiftAction } from "@/app/approve-shift-action";
 import { OvertimeCard } from "@/components/overtime/overtime-card";
+import { PresenceCard } from "@/components/presence/presence-card";
 import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { type MyMonth, getMyMonth } from "@/server/queries/self";
@@ -60,6 +61,12 @@ function ShiftTable({ my }: { my: MyMonth }) {
 }
 
 /** Startsida: nästa pass, mina timmar, väntande godkännanden. Bara personens egna uppgifter. */
+/** Vittneskontrollen på golfshopens startsida: syns bara en dag man själv jobbar, och bara när någon är incheckad. */
+async function GolfshopPresence() {
+  const { session } = await requireEmployeeArea("GOLFSHOP");
+  return <PresenceCard actor={toActor(session)} />;
+}
+
 export async function EmployeeHome({ category, searchParams }: { category: WorkCategory; searchParams: SP }) {
   const { my, ym } = await load(category, searchParams);
   const home = CATEGORY_HOME[category];
@@ -68,6 +75,7 @@ export async function EmployeeHome({ category, searchParams }: { category: WorkC
   return (
     <>
       <PageHeader title={`Hej ${my.firstName}!`} description={`Din personliga panel · ${CATEGORY_LABEL[category]} · ${formatMonthYear(ym.year, ym.month)}`} />
+      {category === "GOLFSHOP" ? <GolfshopPresence /> : null}
 
       <section aria-label="Översikt" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Card className="p-5 sm:col-span-2">

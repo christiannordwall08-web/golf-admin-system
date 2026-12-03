@@ -229,7 +229,7 @@ export async function getWorkEntryDetail(db: DbClient, actor: Actor, entryId: st
       employee: { select: { id: true, firstName: true, lastName: true } },
       shift: { select: { id: true, localDate: true } },
       approvedBy: { select: { name: true, email: true } },
-      bollplockareSession: { include: { pauses: { orderBy: { startedAt: "asc" }, include: { voidedBy: { select: { name: true, email: true } } } }, events: { orderBy: { at: "asc" } } } },
+      bollplockareSession: { include: { pauses: { orderBy: { startedAt: "asc" }, include: { voidedBy: { select: { name: true, email: true } } } }, events: { orderBy: { at: "asc" } }, witnessBy: { select: { name: true, email: true, employees: { select: { firstName: true, lastName: true }, take: 1 } } } } },
       corrections: { orderBy: { createdAt: "asc" }, include: { correctedBy: { select: { name: true, email: true } } } },
     },
   });

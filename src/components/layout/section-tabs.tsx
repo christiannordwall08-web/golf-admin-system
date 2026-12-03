@@ -49,8 +49,3 @@ export const adminRequestTabs = (counts: { swaps?: number; timeOff?: number } = 
   { href: "/admin/ledighet", label: "Ledighet", badge: counts.timeOff },
   { href: "/admin/lediga-pass", label: "Lediga pass" },
 ];
-
-export const adminRangeTabs: SectionTab[] = [
-  { href: "/admin/bollplockare/omrade", label: "Område (karta)" },
-  { href: "/admin/bollplockare/installningar", label: "Tider" },
-];

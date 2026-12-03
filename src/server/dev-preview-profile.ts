@@ -42,7 +42,7 @@ export type PreviewProfileResult = {
  */
 export async function createPreviewProfile(
   db: PrismaClient,
-  input: { firstName: string; lastName: string; now?: Date; demoData?: boolean },
+  input: { firstName: string; lastName: string; now?: Date; demoData?: boolean; /** false = ta aldrig över en importerad anställning (används när vem som helst kan skriva in ett namn). */ adopt?: boolean },
 ): Promise<PreviewProfileResult> {
   const demoData = input.demoData ?? true;
   const firstName = normalizePersonName(input.firstName);
@@ -70,7 +70,7 @@ export async function createPreviewProfile(
     // Har det redan importerats en anställning med samma förnamn men utan efternamn (t.ex. från ett utskrivet
     // schema) tar kontot över den i stället för att skapa en dubblett. Dess pass och timlön behålls.
     const employment = async (category: "GOLFSHOP" | "BOLLPLOCKARE") => {
-      const existing = await tx.employee.findFirst({
+      const existing = input.adopt === false ? null : await tx.employee.findFirst({
         where: { category, userId: null, lastName: "", firstName: { equals: firstName, mode: "insensitive" } },
       });
       if (existing) {

@@ -6,11 +6,11 @@ import { fullName } from "@/server/queries/mappers";
 import type { Actor } from "@/server/services/pay-rates";
 import { type WorkState, deriveWorkState } from "../domain/worktime";
 import { summarizeByEmployee, listWorkEntries } from "./reports";
-import { type BollplockareSettingsData, type WorkAreaData, getRangeDay, getSettings, getWorkArea } from "./settings";
+import { type BollplockareSettingsData, getRangeDay, getSettings } from "./settings";
 
 /**
  * Admins översikt över bollplockarna: vem ska arbeta, vem är incheckad (och sedan när), vem har checkat ut och vilka pass som
- * kräver granskning. Ingen realtidsposition: positionen kontrolleras bara vid in- och utcheckning.
+ * kräver granskning. Inget om position: närvaron styrs av QR-koden på skylten och en vittneskontroll.
  */
 export type LivePerson = {
   employeeId: string;
@@ -33,11 +33,13 @@ export type LivePerson = {
   registeredMinutes: number | null;
   needsReview: boolean;
   reviewReasons: string[];
+  /** Vittneskontroll: "OK", "MISSING" eller null (ingen har kontrollerat än). */
+  witnessStatus: "OK" | "MISSING" | null;
+  hasPhoto: boolean;
 };
 
 export type BollplockareLive = {
   now: Date;
-  area: WorkAreaData;
   settings: BollplockareSettingsData;
   today: string;
   people: LivePerson[];
@@ -47,7 +49,7 @@ export type BollplockareLive = {
 
 export async function getBollplockareLive(db: DbClient, actor: Actor, now = new Date()): Promise<BollplockareLive> {
   if (!can(actor.role, "worktime:read:all")) throw new ForbiddenError();
-  const [settings, area] = await Promise.all([getSettings(db), getWorkArea(db)]);
+  const settings = await getSettings(db);
   const today = stockholmDateOf(now);
   const yesterday = addDaysToDateString(today, -1);
 
@@ -69,7 +71,7 @@ export async function getBollplockareLive(db: DbClient, actor: Actor, now = new 
     // Gårdagens pass visas bara om det fortfarande pågår.
     if (date === yesterday && !open) continue;
     const day = await getRangeDay(db, date, settings);
-    const openPause = session?.pauses.find((p) => !p.endedAt && !p.voidedAt) ?? null;
+    const openPause = session?.pauses.find((p) => !p.endedAt && !p.voidedAt) ?? null; // bara äldre pass kan ha pauser
     people.push({
       employeeId: s.assignedEmployeeId,
       name: fullName(s.assignedEmployee),
@@ -94,6 +96,8 @@ export async function getBollplockareLive(db: DbClient, actor: Actor, now = new 
       registeredMinutes: entry?.registeredEndsAt ? entry.registeredMinutes : null,
       needsReview: Boolean(session?.needsReview) && !open,
       reviewReasons: session?.reviewReasons ?? [],
+      witnessStatus: session?.witnessStatus === "OK" || session?.witnessStatus === "MISSING" ? session.witnessStatus : null,
+      hasPhoto: Boolean(session?.photoKey) && !session?.photoDeletedAt,
     });
   }
 
@@ -120,7 +124,6 @@ export async function getBollplockareLive(db: DbClient, actor: Actor, now = new 
 
   return {
     now,
-    area,
     settings,
     today,
     people,

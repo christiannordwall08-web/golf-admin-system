@@ -2,6 +2,7 @@ import { addDaysToDateString, dateStringToDbDate, dbDateToString, formatTime, st
 import { writeAudit } from "@/server/audit";
 import type { PrismaClient } from "@/server/db-client";
 import { fullName } from "@/server/queries/mappers";
+import { type FileStorage, getStorage } from "@/server/storage/file-storage";
 import { adminUserIds, notify } from "@/server/services/notifications";
 import { autoCloseForgottenEntries } from "./forgotten";
 import { getRangeDay, getSettings } from "./settings";
@@ -10,20 +11,20 @@ import { getRangeDay, getSettings } from "./settings";
  * Periodiska kontroller. Allt här är IDEMPOTENT (samma händelse ger aldrig dubbla notiser). En bollplockare som glömt checka ut
  * får en påminnelse och admin uppmärksammas; passet stängs först när det varat längre än längsta pass (se forgotten.ts).
  *
- * Körs (a) av en schemalagd anropare mot /api/internal/sweeps (se docs/BOLLPLOCKARE-GPS.md) och (b) lojalt när admin eller
+ * Körs (a) av en schemalagd anropare mot /api/internal/sweeps (se docs/BOLLPLOCKARE-INCHECKNING.md) och (b) lojalt när admin eller
  * bollplockare öppnar sin panel (`maybeRunSweeps`), så att det fungerar även utan cron.
  */
-export type SweepResult = { clockOutReminders: number; noShows: number; shiftReminders: number; purgedPositions: number; autoClosed: number };
+export type SweepResult = { clockOutReminders: number; noShows: number; shiftReminders: number; purgedPositions: number; autoClosed: number; purgedPhotos: number };
 
 /** Påminnelse om kommande pass skickas så här många minuter före tidigaste incheckning. */
 export const SHIFT_REMINDER_LEAD_MINUTES = 120;
 
 const minutesAgo = (now: Date, m: number) => new Date(now.getTime() - m * 60_000);
 
-export async function runBollplockareSweeps(db: PrismaClient, now = new Date()): Promise<SweepResult> {
+export async function runBollplockareSweeps(db: PrismaClient, now = new Date(), storage?: FileStorage): Promise<SweepResult> {
   const settings = await getSettings(db);
   const admins = await adminUserIds(db);
-  const result: SweepResult = { clockOutReminders: 0, noShows: 0, shiftReminders: 0, purgedPositions: 0, autoClosed: 0 };
+  const result: SweepResult = { clockOutReminders: 0, noShows: 0, shiftReminders: 0, purgedPositions: 0, autoClosed: 0, purgedPhotos: 0 };
 
   // 0. Pass som varat längre än längsta pass (eller vars arbetsdygn är slut) utan utcheckning stängs och flaggas för granskning.
   result.autoClosed = await autoCloseForgottenEntries(db, now);
@@ -105,11 +106,33 @@ export async function runBollplockareSweeps(db: PrismaClient, now = new Date()):
     }
   }
 
-  result.purgedPositions = await purgeOldPositions(db, now, settings.gpsRetentionDays);
+  // Äldre pass (från tiden med GPS) kan ha kvarvarande koordinater i pauser: rensa dem efter 30 dagar. Nya pass har inga koordinater.
+  result.purgedPositions = await purgeOldPositions(db, now, LEGACY_POSITION_RETENTION_DAYS);
+  // Foton raderas efter lagringstiden (om lagringen är känd för anroparen).
+  if (storage) result.purgedPhotos = await purgeOldPhotos(db, storage, now, settings.photoRetentionDays);
   if (Object.values(result).some((n) => n > 0)) {
     await writeAudit(db, { actorId: null, action: "BOLLPLOCKARE_SWEEP", entityType: "BollplockareSession", metadata: result });
   }
   return result;
+}
+
+export const LEGACY_POSITION_RETENTION_DAYS = 30;
+
+/** Raderar foton äldre än lagringstiden och markerar passet. Själva passet och tiden ligger kvar. Returnerar antal raderade foton. */
+export async function purgeOldPhotos(db: PrismaClient, storage: FileStorage, now: Date, retentionDays: number): Promise<number> {
+  const cutoff = new Date(now.getTime() - retentionDays * 86_400_000);
+  const old = await db.bollplockareSession.findMany({
+    where: { photoKey: { not: null }, photoDeletedAt: null, entry: { registeredEndsAt: { lt: cutoff } } },
+    select: { id: true, photoKey: true },
+    take: 200,
+  });
+  let n = 0;
+  for (const s of old) {
+    await storage.delete(s.photoKey!);
+    await db.bollplockareSession.update({ where: { id: s.id }, data: { photoDeletedAt: now } });
+    n++;
+  }
+  return n;
 }
 
 /** Rensar koordinater (inte avstånd eller tider) från gamla pauser efter lagringstiden. Returnerar antal rensade pauser. */
@@ -128,7 +151,7 @@ export async function maybeRunSweeps(db: PrismaClient, now = new Date()): Promis
   if (now.getTime() - lastSweep < 60_000) return;
   lastSweep = now.getTime();
   try {
-    await runBollplockareSweeps(db, now);
+    await runBollplockareSweeps(db, now, getStorage());
   } catch (e) {
     console.error("Bollplockare-kontroller misslyckades", e);
   }

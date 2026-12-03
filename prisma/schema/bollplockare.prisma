@@ -19,7 +19,7 @@
 // Bollplockarnas pass har ingen fast sluttid: arbetet utgår från rangens stängningstid och slutar när
 // bollarna är plockade. Tiden registreras av bollplockaren själv (klocka in/ut) och lagras i WorkTimeEntry
 // (source = GPS) som för all annan lönegrundande tid. Här ligger allt som är specifikt för Bollplockare.
-// Alla tidpunkter är serverns. Klientens klocka litas aldrig på. Se docs/BOLLPLOCKARE-GPS.md.
+// Alla tidpunkter är serverns. Klientens klocka litas aldrig på. Se docs/BOLLPLOCKARE-INCHECKNING.md.
 // =============================================================================
 
 /// GPS-status för ett pågående pass. Skild från passets huvudsakliga tillstånd: utebliven GPS pausar aldrig passet.
@@ -89,6 +89,17 @@ model BollplockareSettings {
   maxShiftMinutes         Int      @default(180)
   /// Admin notifieras om ingen klockat in så här många minuter efter rangens stängningstid.
   noShowAfterMinutes      Int      @default(30)
+  /// QR-INCHECKNING (ersätter GPS). Den hemliga nyckeln i QR-koden på skylten. Null tills den skapas första gången. Admin kan byta den.
+  qrToken                 String?
+  qrTokenChangedAt        DateTime? @db.Timestamptz(3)
+  /// FIXED = fast skylt på väggen. ROTATING = växlande kod på en skärm (förberett, inte byggt än).
+  qrMode                  String   @default("FIXED")
+  /// Foto på färdig yta krävs vid utcheckning.
+  photoRequired           Boolean  @default(true)
+  /// Foton raderas efter så här många dagar.
+  photoRetentionDays      Int      @default(90)
+  /// Namnet som står på skylten.
+  signName                String   @default("Rangen")
   updatedById             String?
   updatedAt               DateTime @updatedAt @db.Timestamptz(3)
 
@@ -147,10 +158,27 @@ model BollplockareSession {
   needsReview            Boolean               @default(false)
   reviewReasons          String[]
   clockOutReminderSentAt DateTime?             @db.Timestamptz(3)
+  /// QR-incheckning: hur in- och utcheckningen gjordes ("QR" eller "MANUAL" när Admin la in den). Null = äldre GPS-pass.
+  checkInMethod          String?
+  checkOutMethod         String?
+  /// Namnet personen skrev vid utcheckning som intyg att tiden stämmer.
+  attestedName           String?
+  /// Foto på färdig yta (privat lagring, aldrig publik adress). Platsinformation är borttagen ur filen.
+  photoKey               String?
+  photoMime              String?
+  photoSize              Int?
+  photoSha256            String?
+  photoDeletedAt         DateTime?             @db.Timestamptz(3)
+  /// Vittneskontroll: golfshopsanställd eller Admin bekräftade ("OK") eller ifrågasatte ("MISSING") att personen var på plats.
+  witnessStatus          String?
+  witnessById            String?
+  witnessAt              DateTime?             @db.Timestamptz(3)
+  witnessNote            String?
   createdAt              DateTime              @default(now()) @db.Timestamptz(3)
   updatedAt              DateTime              @updatedAt @db.Timestamptz(3)
 
-  entry  WorkTimeEntry @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  entry     WorkTimeEntry @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  witnessBy User?         @relation("BollplockareWitness", fields: [witnessById], references: [id], onDelete: Restrict)
   pauses GpsPause[]
   events GpsEvent[]
 }

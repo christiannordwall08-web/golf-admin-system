@@ -19,7 +19,7 @@ import { getRangeDay } from "@/modules/bollplockare/server/settings";
 import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { approveShiftAction } from "../actions";
-import { hhmm } from "../_components/gps-labels";
+import { hhmm } from "../_components/clock-labels";
 
 export const metadata: Metadata = { title: "Mitt schema" };
 

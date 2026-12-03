@@ -1,25 +1,17 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { dateStringToDbDate, localToInstant } from "@/domain/time";
-import { type Pt, interiorPoint, offsetPoint } from "@/modules/bollplockare/domain/geo";
-import { clockIn } from "@/modules/bollplockare/server/clock";
 import { autoCloseForgottenEntries } from "@/modules/bollplockare/server/forgotten";
 import { approveWorkEntry, correctWorkEntry, endOpenWorkEntry } from "@/modules/bollplockare/server/reports";
-import { saveWorkArea } from "@/modules/bollplockare/server/settings";
 import { runBollplockareSweeps } from "@/modules/bollplockare/server/sweeps";
 import { ForbiddenError } from "@/server/errors";
 import { listMyNotifications } from "@/server/services/notifications";
 import { lockPayrollMonth } from "@/server/services/payroll";
 import { createShift } from "@/server/services/shifts";
+import { qrKit } from "./qr-kit";
 import { makeAdmin, makeEmployee, resetDb, testDb } from "./helpers";
 
 const db = testDb();
-const SW: Pt = [59.0, 15.0];
-const NW = offsetPoint(SW, 300, 0);
-const NE = offsetPoint(NW, 400, 90);
-const SE = offsetPoint(NE, 300, 180);
-const RING = [SW, NW, NE, SE];
-const inside = interiorPoint([RING]);
-const pos = (p: Pt) => ({ kind: "position" as const, lat: p[0], lng: p[1], accuracyM: 8, fixAt: null });
+const kit = qrKit(db);
 const at = (date: string, time: string, sec = 0) => new Date(localToInstant(date, time).getTime() + sec * 1000);
 const SETUP = new Date("2026-10-01T10:00:00Z");
 const D1 = "2026-10-06"; // tisdag, rangen stänger 20.00
@@ -33,7 +25,6 @@ async function world() {
   const adminUser = await makeAdmin(db, "Adam");
   const admin = { id: adminUser.id, role: "ADMIN" as const };
   const erik = await makeEmployee(db, { firstName: "Erik", lastName: "Boll", category: "BOLLPLOCKARE" });
-  await saveWorkArea(db, admin, { polygons: [RING.map((p) => [...p])], marginMeters: 40, expectedVersion: 0 });
   for (const d of [D1, D2]) {
     const r = await createShift(db, admin, { employeeId: erik.employee.id, date: d, from: "00:00", to: "00:01", publish: true, now: SETUP });
     if (!r.ok) throw new Error("setup");
@@ -45,7 +36,7 @@ async function world() {
 /** Erik checkar in 19.45 men checkar aldrig ut. */
 async function forgetToClockOut() {
   const w = await world();
-  expect(await clockIn(db, w.act, { sample: pos(inside), now: at(D1, "19:45") })).toMatchObject({ ok: true });
+  expect(await kit.in(w.act, at(D1, "19:45"))).toMatchObject({ ok: true });
   return w;
 }
 
@@ -74,7 +65,7 @@ describe("glömd utcheckning: stängs automatiskt vid längsta pass och hindrar 
     const w = await forgetToClockOut();
     // den gamla registreringen är öppen, men nästa dags incheckning avslutar den först (annars stoppar databasen ett andra öppet pass)
     expect((await db.workTimeEntry.findFirstOrThrow()).registeredEndsAt).toBeNull();
-    const r = await clockIn(db, w.act, { sample: pos(inside), now: at(D2, "19:45") });
+    const r = await kit.in(w.act, at(D2, "19:45"));
     expect(r).toMatchObject({ ok: true });
     const entries = await db.workTimeEntry.findMany({ orderBy: { workDate: "asc" } });
     expect(entries.map((e) => [e.registeredEndsAt !== null, e.workDate.toISOString().slice(0, 10)])).toEqual([[true, D1], [false, D2]]);

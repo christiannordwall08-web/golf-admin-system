@@ -7,6 +7,7 @@ import { type SessionContext, WORKPLACE_LABEL, type Workplace } from "@/domain/r
 import { getSessionUser, homeOf } from "@/server/auth/current-user";
 import { isDevPreviewEnabled } from "@/server/dev-preview";
 import { LoginForm } from "./login-form";
+import { PreviewScanLoginForm } from "./preview-scan-login-form";
 
 const COPY = {
   ADMIN: {
@@ -49,7 +50,11 @@ export async function LoginPanel({ audience, next, workplace }: { audience: Sess
               </p>
             ) : null}
             <p className="mb-5 text-sm text-ink-muted">{copy.text}</p>
-            <LoginForm audience={audience} next={next} workplace={workplace} />
+            {isDevPreviewEnabled() && audience === "EMPLOYEE" && workplace === "bollplockare" ? (
+              <PreviewScanLoginForm next={next} />
+            ) : (
+              <LoginForm audience={audience} next={next} workplace={workplace} />
+            )}
             <p className="mt-5 text-center text-sm">
               <Link href={copy.otherHref} className="text-brand-700 hover:underline">
                 {copy.otherText}

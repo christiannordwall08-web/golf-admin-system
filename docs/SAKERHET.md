@@ -6,15 +6,23 @@ Det här är **en egen genomgång**, inte en oberoende granskning eller ett pene
 
 | Kontroll | Resultat |
 |---|---|
-| `/dev` och `/dev/gps` (förhandsvisning och GPS-simulering) | 404 |
+| `/dev` (förhandsvisning) | 404 |
 | `/admin`, `/golfshop`, `/notiser/…`, `/admin/rapporter/export` utan inloggning | Omdirigeras till inloggningen |
 | Dagsavslutsbilder (`/api/dagsavslut/…/bild`) utan inloggning | 401 |
 | `/.env`, `/.local/…`, `/prisma/…` | 404 |
 | `POST /api/internal/sweeps` utan token / fel token / rätt token | 403 / 403 / 200 (utan `SWEEP_SECRET` är vägen avstängd) |
 | `GET /api/health` med och utan databas | `{"status":"ok"}` (200) / `{"status":"error"}` (503) |
-| Säkerhetsrubriker | `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` (kamera och plats bara för egen sida) |
+| Säkerhetsrubriker | `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` (kamera bara för egen sida, plats och mikrofon av) |
 | Sessionscookie | `httpOnly`, `secure` i drift, `sameSite=lax` |
 | Ingen `X-Powered-By` | Ja |
+
+## Tillägg: QR-incheckning, foton och inloggningslappar (dec 2026)
+
+Gjort i koden och testat i testsviten; **inte** provat med riktig telefon över https och inte granskat av någon utomstående.
+- Skyltens nyckel är slumpad (144 bit), jämförs i konstant tid, loggas aldrig och kan bytas direkt av Admin.
+- Foton: bara JPEG, högst 4 MB, **all metadata (EXIF/GPS) tas bort på servern**, sparas privat (inte i en publik mapp), öppnas bara av Admin eller personen själv, och raderas automatiskt efter inställd tid.
+- Inloggningslappar: 192 bit slump, bara SHA-256 sparas, gäller en gång och i 3 dygn, aldrig för administratörer, att öppna länken loggar inte in (kräver knapptryck), allt loggas utan koden.
+- Kvar att pröva: skyltens läsbarhet på papper, att kameran fungerar i alla mobilers webbläsare, och att `APP_URL` är rätt i drift.
 
 ## Finns i koden (och testas av testsviten)
 

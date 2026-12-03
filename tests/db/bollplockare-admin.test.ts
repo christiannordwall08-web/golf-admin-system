@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { localToInstant } from "@/domain/time";
-import { type Pt, interiorPoint, offsetPoint } from "@/modules/bollplockare/domain/geo";
-import { clockIn, clockOut, getMyClockState } from "@/modules/bollplockare/server/clock";
+import { getMyClockState } from "@/modules/bollplockare/server/clock";
 import { getBollplockareLive } from "@/modules/bollplockare/server/live";
 import {
   approveWorkEntry,
@@ -13,24 +12,18 @@ import {
   workEntriesToCsv,
 } from "@/modules/bollplockare/server/reports";
 import { scheduleBollplockare } from "@/modules/bollplockare/server/scheduling";
-import { getSettings, saveWorkArea, setDayOverride } from "@/modules/bollplockare/server/settings";
-import { purgeOldPositions, runBollplockareSweeps } from "@/modules/bollplockare/server/sweeps";
+import { setDayOverride } from "@/modules/bollplockare/server/settings";
+import { LEGACY_POSITION_RETENTION_DAYS, purgeOldPositions, runBollplockareSweeps } from "@/modules/bollplockare/server/sweeps";
 import { authenticate } from "@/server/auth/login";
 import { ConflictError, ForbiddenError, ValidationError } from "@/server/errors";
 import { createEmployeeAccount, generatePersonalCode, resetPersonalCode } from "@/server/services/accounts";
 import { listMyNotifications } from "@/server/services/notifications";
 import { createShift } from "@/server/services/shifts";
+import { qrKit } from "./qr-kit";
 import { makeAdmin, makeEmployee, resetDb, testDb } from "./helpers";
 
 const db = testDb();
-const SW: Pt = [59.0, 15.0];
-const NW = offsetPoint(SW, 300, 0);
-const NE = offsetPoint(NW, 400, 90);
-const SE = offsetPoint(NE, 300, 180);
-const RING = [SW, NW, NE, SE];
-const inside = interiorPoint([RING]);
-const east = (m: number): Pt => offsetPoint(offsetPoint(SE, 150, 0), m, 90);
-const pos = (p: Pt, accuracyM = 8) => ({ kind: "position" as const, lat: p[0], lng: p[1], accuracyM, fixAt: null });
+const kit = qrKit(db);
 const at = (date: string, time: string, sec = 0) => new Date(localToInstant(date, time).getTime() + sec * 1000);
 
 // Datum långt bakåt så att databasens egen klocka (now()) alltid ligger efter utcheckningen när Admin godkänner.
@@ -47,7 +40,6 @@ async function world() {
   const erik = await makeEmployee(db, { firstName: "Erik", lastName: "Andersson", category: "BOLLPLOCKARE" });
   const olle = await makeEmployee(db, { firstName: "Olle", lastName: "Berg", category: "BOLLPLOCKARE" });
   const lisa = await makeEmployee(db, { firstName: "Lisa", lastName: "Golf", category: "GOLFSHOP" });
-  await saveWorkArea(db, admin, { polygons: [RING.map((p) => [...p])], marginMeters: 40, expectedVersion: 0 });
   const r = await createShift(db, admin, { employeeId: erik.employee.id, date: D, from: "11:00", to: "15:00", publish: true, now: SETUP });
   if (!r.ok) throw new Error("setup");
   const eAct = { id: erik.user!.id, role: "BOLLPLOCKARE" as const };
@@ -60,11 +52,11 @@ async function world() {
  * som skapas direkt i databasen: admin kan fortfarande granska och ogiltigförklara dem, och tiden räknas rätt med dem.
  */
 async function finishedShift(w: Awaited<ReturnType<typeof world>>, out = "21:32") {
-  await clockIn(db, w.eAct, { sample: pos(inside), now: at(D, "19:45") });
+  await kit.in(w.eAct, at(D, "19:45"));
   const session = await db.bollplockareSession.findFirstOrThrow();
-  await db.gpsPause.create({ data: { sessionId: session.id, startedAt: at(D, "20:30"), endedAt: at(D, "20:35"), endedBy: "RETURNED", distanceM: 20, lat: east(60)[0], lng: east(60)[1], accuracyM: 8 } });
+  await db.gpsPause.create({ data: { sessionId: session.id, startedAt: at(D, "20:30"), endedAt: at(D, "20:35"), endedBy: "RETURNED", distanceM: 20, lat: 59.001, lng: 15.001, accuracyM: 8 } });
   await db.bollplockareSession.update({ where: { id: session.id }, data: { needsReview: true, reviewReasons: ["Geografisk paus"] } });
-  const r = await clockOut(db, w.eAct, { sample: pos(inside), now: at(D, out) });
+  const r = await kit.out(w.eAct, at(D, out));
   if (!r.ok) throw new Error("clockout");
   return r.entryId;
 }
@@ -92,13 +84,13 @@ describe("påminnelser och kontroller (sweeps)", () => {
 
     await resetDb(db);
     const w2 = await world();
-    await clockIn(db, w2.eAct, { sample: pos(inside), now: at(D, "19:45") });
+    await kit.in(w2.eAct, at(D, "19:45"));
     expect((await runBollplockareSweeps(db, at(D, "20:35"))).noShows).toBe(0);
   });
 
   it("glömd utcheckning: påminnelse efter 2 timmar till bollplockaren och admin (en gång), passet ändras inte av påminnelsen", async () => {
     const w = await world();
-    await clockIn(db, w.eAct, { sample: pos(inside), now: at(D, "19:45") });
+    await kit.in(w.eAct, at(D, "19:45"));
     expect((await runBollplockareSweeps(db, at(D, "21:30"))).clockOutReminders).toBe(0); // 105 min < 120
     const r = await runBollplockareSweeps(db, at(D, "21:50"));
     expect(r.clockOutReminders).toBe(1);
@@ -109,14 +101,14 @@ describe("påminnelser och kontroller (sweeps)", () => {
     expect((await listMyNotifications(db, w.adminUser.id)).filter((n) => n.type === "CLOCK_OUT_REMINDER")).toHaveLength(1);
     const entry = await db.workTimeEntry.findFirstOrThrow();
     expect([entry.registeredEndsAt, entry.registeredMinutes, entry.status]).toEqual([null, 0, "PRELIMINARY"]); // inget avslutat av påminnelsen
-    const out = await clockOut(db, w.eAct, { sample: pos(inside), now: at(D, "22:00") });
+    const out = await kit.out(w.eAct, at(D, "22:00"));
     expect(out).toMatchObject({ ok: true, registeredMinutes: 135 });
     expect((await db.bollplockareSession.findFirstOrThrow()).reviewReasons).toContain("Påmind om utcheckning");
   });
 
   it("glömmer man helt stänger servern passet vid längsta pass (inte längre) och märker det för granskning", async () => {
     const w = await world();
-    await clockIn(db, w.eAct, { sample: pos(inside), now: at(D, "19:45") });
+    await kit.in(w.eAct, at(D, "19:45"));
     const r = await runBollplockareSweeps(db, at(D, "23:50"));
     expect(r.autoClosed).toBe(1);
     const entry = await db.workTimeEntry.findFirstOrThrow({ include: { bollplockareSession: true } });
@@ -130,7 +122,7 @@ describe("påminnelser och kontroller (sweeps)", () => {
     const session = await db.bollplockareSession.findFirstOrThrow({ where: { entryId } });
     const pause = await db.gpsPause.findFirstOrThrow({ where: { sessionId: session.id } });
     expect(pause.lat).not.toBeNull();
-    const retention = (await getSettings(db)).gpsRetentionDays;
+    const retention = LEGACY_POSITION_RETENTION_DAYS;
     expect(await purgeOldPositions(db, new Date(pause.createdAt.getTime() + (retention - 1) * 86_400_000), retention)).toBe(0);
     expect(await purgeOldPositions(db, new Date(pause.createdAt.getTime() + (retention + 1) * 86_400_000), retention)).toBe(1);
     const after = await db.gpsPause.findFirstOrThrow();
@@ -154,7 +146,7 @@ describe("granska, godkänn och korrigera arbetstid", () => {
 
   it("pågående pass kan inte godkännas; bollplockare kan inte godkänna eller korrigera", async () => {
     const w = await world();
-    await clockIn(db, w.eAct, { sample: pos(inside), now: at(D, "19:45") });
+    await kit.in(w.eAct, at(D, "19:45"));
     const open = await db.workTimeEntry.findFirstOrThrow();
     await expect(approveWorkEntry(db, w.admin, open.id)).rejects.toBeInstanceOf(ValidationError);
     await expect(approveWorkEntry(db, w.eAct, open.id)).rejects.toBeInstanceOf(ForbiddenError);
@@ -227,8 +219,8 @@ describe("historik, filter, månadsrapport och löneunderlag", () => {
     const w = await world();
     const id1 = await finishedShift(w);
     await createShift(db, w.admin, { employeeId: w.olle.employee.id, date: "2026-11-11", from: "11:00", to: "15:00", publish: true, now: SETUP });
-    await clockIn(db, w.oAct, { sample: pos(inside), now: at("2026-11-11", "19:50") });
-    await clockOut(db, w.oAct, { sample: pos(inside), now: at("2026-11-11", "21:20") });
+    await kit.in(w.oAct, at("2026-11-11", "19:50"));
+    await kit.out(w.oAct, at("2026-11-11", "21:20"));
     const id2 = (await db.workTimeEntry.findFirstOrThrow({ where: { employeeId: w.olle.employee.id } })).id;
     return { w, id1, id2 };
   }
@@ -297,8 +289,8 @@ describe("adminens översikt", () => {
     expect(await states(at(D, "12:00"))).toEqual({ "Erik Andersson": "SCHEDULED", "Olle Berg": "SCHEDULED" });
     expect(await states(at(D, "19:50"))).toEqual({ "Erik Andersson": "AWAITING_CHECK_IN", "Olle Berg": "AWAITING_CHECK_IN" });
 
-    await clockIn(db, w.eAct, { sample: pos(inside), now: at(D, "19:45") });
-    await clockIn(db, w.oAct, { sample: pos(inside), now: at(D, "19:46") });
+    await kit.in(w.eAct, at(D, "19:45"));
+    await kit.in(w.oAct, at(D, "19:46"));
     const live = await getBollplockareLive(db, w.admin, at(D, "20:00", 50));
     expect(await states(at(D, "20:00", 50))).toEqual({ "Erik Andersson": "ACTIVE", "Olle Berg": "ACTIVE" });
     const erik = live.people.find((p) => p.name === "Erik Andersson")!;
@@ -310,13 +302,13 @@ describe("adminens översikt", () => {
     expect(late.overdue).toBe(true);
     expect(late.autoCloseAt).toEqual(at(D, "22:45"));
 
-    // utcheckat utanför området: klart men kräver granskning, med anledningen synlig
-    await clockOut(db, w.eAct, { sample: pos(east(150)), now: at(D, "22:00"), away: { endedAtTime: "21.30", note: "Åkte hem" } });
-    await clockOut(db, w.oAct, { sample: pos(inside), now: at(D, "21:00") });
+    // utcheckat utan foto: klart men kräver granskning, med anledningen synlig
+    await kit.out(w.eAct, at(D, "22:00"), { skipPhoto: true, photo: null });
+    await kit.out(w.oAct, at(D, "21:00"));
     const done = (await getBollplockareLive(db, w.admin, at(D, "22:01"))).people;
     expect(done.find((p) => p.name === "Olle Berg")).toMatchObject({ state: "COMPLETED", registeredMinutes: 74, needsReview: false });
-    expect(done.find((p) => p.name === "Erik Andersson")).toMatchObject({ registeredMinutes: 105, needsReview: true });
-    expect(done.find((p) => p.name === "Erik Andersson")!.reviewReasons.some((r) => r.includes("Förklaring: Åkte hem"))).toBe(true);
+    expect(done.find((p) => p.name === "Erik Andersson")).toMatchObject({ registeredMinutes: 135, needsReview: true });
+    expect(done.find((p) => p.name === "Erik Andersson")!.reviewReasons).toContain("Foto saknas");
   });
 });
 
@@ -368,7 +360,7 @@ describe("databasens egna spärrar", () => {
   it("en person kan inte ha två pågående GPS-registreringar, och historiken kan inte ändras", async () => {
     const w = await world();
     await createShift(db, w.admin, { employeeId: w.erik.employee.id, date: "2026-11-11", from: "11:00", to: "15:00", publish: true, now: SETUP });
-    await clockIn(db, w.eAct, { sample: pos(inside), now: at(D, "19:45") });
+    await kit.in(w.eAct, at(D, "19:45"));
     const shift2 = await db.shift.findFirstOrThrow({ where: { localDate: new Date("2026-11-11") } });
     await expect(
       db.workTimeEntry.create({ data: { shiftId: shift2.id, employeeId: w.erik.employee.id, workDate: shift2.localDate, category: "BOLLPLOCKARE", source: "GPS", scheduledStartsAt: shift2.startsAt, scheduledEndsAt: shift2.endsAt, scheduledMinutes: 0, registeredStartsAt: at("2026-11-11", "19:45"), registeredMinutes: 0 } }),
@@ -380,7 +372,7 @@ describe("databasens egna spärrar", () => {
 
   it("överlappande pauser och pauser med slut före start nekas", async () => {
     const w = await world();
-    await clockIn(db, w.eAct, { sample: pos(inside), now: at(D, "19:45") });
+    await kit.in(w.eAct, at(D, "19:45"));
     const s = await db.bollplockareSession.findFirstOrThrow();
     await db.gpsPause.create({ data: { sessionId: s.id, startedAt: at(D, "20:00"), endedAt: at(D, "20:10") } });
     await expect(db.gpsPause.create({ data: { sessionId: s.id, startedAt: at(D, "20:05"), endedAt: at(D, "20:15") } })).rejects.toThrow();

@@ -66,7 +66,7 @@ Blanda aldrig ihop dessa (spec kapitel 7):
 | Begrepp | Var | Anmärkning |
 |---|---|---|
 | Schemalagd tid | `Shift.startsAt/endsAt`, snapshot i `WorkTimeEntry.scheduledMinutes` | Planen. |
-| Preliminärt registrerad tid | `WorkTimeEntry.registeredMinutes` | Från schemat (Golfshop) eller GPS (Bollplockare). Ger ingen ersättning. |
+| Preliminärt registrerad tid | `WorkTimeEntry.registeredMinutes` | Från schemat (Golfshop) eller QR-incheckning (Bollplockare; källan heter `GPS` av historiska skäl). Ger ingen ersättning. |
 | Godkänd arbetstid | `WorkTimeEntry.approvedMinutes` | Sätts av Admin. **Bara denna ger ersättning.** `null` tills godkänd. |
 | Korrigerad arbetstid | `WorkTimeCorrection` | Logg över varje ändring (före, efter, orsak, vem). Status `CORRECTED` på posten. |
 
@@ -152,8 +152,8 @@ frånvaro markeras som `ABSENT` och ger ingen post med godkänd tid.
    därefter ändras siffrorna bara via `PayrollAdjustment` med orsak, vem och när.
 4. Ändrad timlön gäller bara från ett senare datum (`planRateChange`). Tidigare pass räknas med den lön som gällde då.
 
-## Bollplockare, driving range och GPS (se BOLLPLOCKARE-GPS.md)
-Nya tabeller: `BollplockareSettings`, `BollplockareDayOverride`, `GpsWorkArea`, `BollplockareSession` (1:1 med `WorkTimeEntry`), `GpsPause`, `GpsEvent` (append-only).
+## Bollplockare, driving range och QR-incheckning (se BOLLPLOCKARE-INCHECKNING.md)
+Tabeller: `BollplockareSettings` (inkl. skyltens nyckel och fotoinställningar), `BollplockareDayOverride`, `BollplockareSession` (1:1 med `WorkTimeEntry`; metod, namnintyg, foto, vittne), `GpsEvent` (append-only, heter så av historiska skäl), `LoginSlip` (personliga inloggningslappar). `GpsWorkArea` och `GpsPause` finns kvar för äldre rader men skrivs inte längre.
 Ändrade gemensamma modeller (additivt): `Shift.openEnded`, `ShiftSwapRequest.kind` (`DIRECT/OPEN/EXCHANGE/CHANGE`) och `counterShiftId`,
 `WorkTimeCorrection.detail`, nya `NotificationType`-värden, `User.receivesDailyClosings`, `Employee.fixedSalary`, `DailyClosing.dayTotalOre/note`.
 Pass utan fast sluttid (`openEnded`) har 0 schemalagda minuter; deras arbetstid är den registrerade (`WorkTimeEntry.registeredMinutes`).
