@@ -4,7 +4,7 @@ import { CATEGORY_LABEL, type WorkCategory } from "@/domain/roles";
 import { formatDateLong, formatTimeRange, localToInstant, stockholmDateOf } from "@/domain/time";
 import { formatDuration } from "@/domain/money";
 import { cn } from "@/lib/utils";
-import { DayDropZone } from "./planner";
+import { DayDropZone, RemoveShiftButton } from "./planner";
 import { AdminTag, ApprovalBadge, CategoryBadge, DraftBadge, PhaseBadge } from "./shift-badges";
 import type { ShiftPhase } from "@/domain/hours";
 
@@ -29,7 +29,12 @@ export type CalendarShift = {
   note?: string | null;
   /** Mitt eget pass (kollegors schema): markeras tydligt. */
   mine?: boolean;
+  /** Bara i Admins schema: krävs för att kunna ta bort passet direkt i kalendern. */
+  version?: number;
 };
+
+/** Kan tas bort direkt i kalendern: kommande eller pågående pass som inte redan är inställda. */
+const removable = (s: CalendarShift) => s.version !== undefined && s.phase === "UPCOMING";
 
 /** Publicerat pass som ännu inte är bekräftat av personen och som inte har varit: visas med en tydlig markering. */
 export const isUnconfirmed = (s: Pick<CalendarShift, "approvalStatus" | "publicationStatus" | "phase">) =>
@@ -157,13 +162,18 @@ export function ScheduleCalendar({
                                 s.phase === "COMPLETED" && "opacity-75",
                               )}
                             >
-                              {shiftHref ? (
-                                <Link href={shiftHref(s.id)} className="block rounded-md px-1.5 py-1 hover:bg-white/50">
-                                  {inner}
-                                </Link>
-                              ) : (
-                                <div className="px-1.5 py-1">{inner}</div>
-                              )}
+                              <div className="flex items-start">
+                                {shiftHref ? (
+                                  <Link href={shiftHref(s.id)} className="block min-w-0 flex-1 rounded-md px-1.5 py-1 hover:bg-white/50">
+                                    {inner}
+                                  </Link>
+                                ) : (
+                                  <div className="min-w-0 flex-1 px-1.5 py-1">{inner}</div>
+                                )}
+                                {removable(s) ? (
+                                  <RemoveShiftButton id={s.id} version={s.version!} draft={s.publicationStatus === "DRAFT"} label={`${s.employeeName ?? "passet"} ${s.localDate}`} />
+                                ) : null}
+                              </div>
                             </li>
                           );
                         })
@@ -212,6 +222,9 @@ export function ScheduleCalendar({
                         <Link href={shiftHref(s.id)} className="ml-auto text-sm font-medium text-brand-700 hover:underline">
                           Ändra
                         </Link>
+                      ) : null}
+                      {removable(s) ? (
+                        <RemoveShiftButton id={s.id} version={s.version!} draft={s.publicationStatus === "DRAFT"} label={`${s.employeeName ?? "passet"} ${s.localDate}`} />
                       ) : null}
                     </li>
                   ))}

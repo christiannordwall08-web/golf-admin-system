@@ -1,5 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
+import { decryptFile, encryptFile } from "@/server/crypto/file-encryption";
 
 /**
  * Filförvaring bakom ett litet gränssnitt, så att lokal disk kan bytas mot en molntjänst (S3 m.fl.) utan att resten
@@ -49,9 +50,32 @@ export class LocalFileStorage implements FileStorage {
   }
 }
 
+/**
+ * Krypterar allt som sparas (AES-256-GCM, se src/server/crypto/file-encryption.ts) och dekrypterar vid läsning.
+ * Den som kommer åt disken eller en backup ser bara chiffertext. Äldre okrypterade filer läses som de är.
+ */
+export class EncryptedFileStorage implements FileStorage {
+  constructor(
+    private readonly inner: FileStorage,
+    private readonly crypto: { encrypt(b: Uint8Array, key: string): Uint8Array; decrypt(b: Uint8Array, key: string): Uint8Array },
+  ) {}
+
+  async put(key: string, bytes: Uint8Array): Promise<void> {
+    await this.inner.put(key, this.crypto.encrypt(bytes, key));
+  }
+
+  async get(key: string): Promise<Uint8Array> {
+    return this.crypto.decrypt(await this.inner.get(key), key);
+  }
+
+  async delete(key: string): Promise<void> {
+    await this.inner.delete(key);
+  }
+}
+
 let shared: FileStorage | undefined;
-/** Appens förvaring. Mapp: STORAGE_DIR (standard `.storage` i projektet). */
+/** Appens förvaring: krypterad, på disk i STORAGE_DIR (standard `.storage` i projektet). */
 export function getStorage(): FileStorage {
-  shared ??= new LocalFileStorage(process.env.STORAGE_DIR ?? ".storage");
+  shared ??= new EncryptedFileStorage(new LocalFileStorage(process.env.STORAGE_DIR ?? ".storage"), { encrypt: encryptFile, decrypt: decryptFile });
   return shared;
 }

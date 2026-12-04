@@ -20,6 +20,9 @@ model User {
   failedLoginCount      Int       @default(0)
   lockedUntil           DateTime? @db.Timestamptz(3)
   lastLoginAt           DateTime? @db.Timestamptz(3)
+  /// Profilbild: lagringsnyckel i den krypterade förvaringen (null = ingen bild, initialer visas).
+  avatarKey             String?
+  avatarUpdatedAt       DateTime? @db.Timestamptz(3)
   /// Får notis (och ser bilden direkt) när personalen skickar in ett dagsavslut. Gäller administratörer.
   receivesDailyClosings Boolean   @default(false)
   timeOffDecisions      TimeOffRequest[] @relation("TimeOffDecidedBy")
@@ -43,6 +46,11 @@ model User {
   employees     Employee[]
   sessions      Session[]
   notifications Notification[]
+  pushSubscriptions PushSubscription[]
+  chatMessages      ChatMessage[]        @relation("ChatAuthor")
+  chatReads         ChatReadState[]
+  chatDirectA       ChatChannel[]        @relation("ChatDirectA")
+  chatDirectB       ChatChannel[]        @relation("ChatDirectB")
 
   // Inversa sidor för "utfört av"-kolumner (historik ska alltid kunna kopplas till en användare)
   auditLogs               AuditLog[]
@@ -107,6 +115,9 @@ model Employee {
   /// Kontaktuppgift – inte inloggning (inloggning är User.email).
   email                  String?
   phone                  String?
+  /// Anhörig att kontakta vid en olycka (fylls i av personen själv, syns bara för Admin).
+  emergencyContactName   String?
+  emergencyContactPhone  String?
   employmentStartDate    DateTime?        @db.Date
   employmentEndDate      DateTime?        @db.Date
   /// Om true får den anställda se sin egen preliminära ersättning (aldrig andras).
@@ -119,6 +130,9 @@ model Employee {
   fixedSalary            Boolean          @default(false)
   /// true = ingår i Admins schemaförslag (golfshopens juniorer). Admin väljer vilka, aldrig automatiskt.
   inScheduleSuggestions  Boolean          @default(false)
+  /// Personens anställningsnummer i lönesystemet (Fortnox, Visma m.fl.). Behövs för PAXml-exporten (anstid).
+  /// Samma för alla anställningar hos samma person. Inte unikt i databasen: en person kan ha två anställningar.
+  payrollEmployeeNumber  String?
   isTestData             Boolean          @default(false)
   createdAt              DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt              DateTime         @updatedAt @db.Timestamptz(3)

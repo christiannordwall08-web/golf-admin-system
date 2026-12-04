@@ -199,7 +199,7 @@ function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulat
           <p className="mt-1 text-xs text-ink-muted">Tid sedan incheckning ({hhmm(active.startedAt)})</p>
           <p className={cn("mt-3 text-sm", t.text)}>
             {active.overdue
-              ? `Är du klar? Checka ut när du plockat klart. Glömmer du det stängs passet automatiskt kl ${hhmm(active.autoCloseAt)} och admin måste granska tiden.`
+              ? `Är du klar? Checka ut när du plockat klart. Glömmer du det stängs passet automatiskt kl ${hhmm(active.autoCloseAt)} och Admin måste granska tiden.`
               : "Checka ut när alla bollar är plockade. Din position kontrolleras bara vid in- och utcheckning."}
           </p>
         </div>
@@ -240,7 +240,7 @@ function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulat
               className="h-12 rounded-lg border border-line bg-white px-3 text-base"
               placeholder="Glömde checka ut, åkte hem"
             />
-            <p className="text-xs text-orange-900">Passet skickas till admin för granskning. Ingen tid betalas ut förrän admin har godkänt den.</p>
+            <p className="text-xs text-orange-900">Passet skickas till Admin för granskning. Ingen tid betalas ut förrän Admin har godkänt den.</p>
             <div className="grid grid-cols-2 gap-3">
               <button type="button" onClick={() => { setAwayForm(null); setError(null); }} className="h-14 rounded-xl border border-line bg-white text-base font-medium">Avbryt</button>
               <button type="submit" disabled={pending === "out"} className="h-14 rounded-xl bg-danger-600 text-base font-semibold text-white disabled:opacity-60">
@@ -276,9 +276,9 @@ function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulat
       <section aria-label="Arbetspasset är slutfört" className="flex flex-col gap-4">
         <div className={cn("rounded-2xl border-2 p-5 text-center", fin.needsReview ? "border-orange-300 bg-orange-50" : "border-brand-300 bg-brand-50")}>
           {fin.needsReview ? <ShieldAlert className="mx-auto size-10 text-orange-700" aria-hidden /> : <CheckCircle2 className="mx-auto size-10 text-brand-700" aria-hidden />}
-          <h2 className={cn("mt-2 text-xl font-semibold", fin.needsReview ? "text-orange-900" : "text-brand-900")}>{fin.needsReview ? "Passet är utcheckat och granskas av admin" : "Bra jobbat, passet är slutfört"}</h2>
+          <h2 className={cn("mt-2 text-xl font-semibold", fin.needsReview ? "text-orange-900" : "text-brand-900")}>{fin.needsReview ? "Passet är utcheckat och granskas av Admin" : "Bra jobbat, passet är slutfört"}</h2>
           <p className={cn("mt-1 text-sm", fin.needsReview ? "text-orange-900" : "text-brand-800")}>
-            {fin.needsReview ? "Admin tittar på tiden innan den godkänns." : "Din tid är sparad och skickad till admin för godkännande."}
+            {fin.needsReview ? "Admin tittar på tiden innan den godkänns." : "Din tid är sparad och skickad till Admin för godkännande."}
           </p>
         </div>
         <dl className="grid grid-cols-2 gap-3 text-sm">
@@ -288,16 +288,16 @@ function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulat
             <dt className="text-xs text-ink-muted">Registrerad arbetstid</dt>
             <dd className="mt-1 text-3xl font-semibold tabular-nums">{formatMinutes(fin.registeredMinutes)}</dd>
           </div>
-          <div className="col-span-2"><Fact label="Läge" value={"status" in fin && fin.status !== "PRELIMINARY" ? "Godkänt av admin" : "Väntar på admin"} /></div>
+          <div className="col-span-2"><Fact label="Läge" value={"status" in fin && fin.status !== "PRELIMINARY" ? "Godkänt av Admin" : "Väntar på Admin"} /></div>
         </dl>
         {fin.needsReview ? (
           <p className="rounded-xl border border-line bg-white p-3 text-sm text-ink-muted">
-            Admin kollar tiden eftersom{" "}
+            Admin granskar tiden eftersom{" "}
             {fin.reviewReasons.some((r) => r.startsWith("Utcheckad utanför")) ? "du checkade ut utanför rangen"
               : fin.reviewReasons.some((r) => r.startsWith("Glömd utcheckning")) ? "passet stängdes av sig självt när du inte checkade ut"
               : fin.reviewReasons.some((r) => r.startsWith("Utcheckad utan")) ? "appen inte kunde se var du var"
               : "något ser ovanligt ut"}
-            . Du får betalt för tiden när admin har godkänt den.
+            . Du får betalt för tiden när Admin har godkänt den.
           </p>
         ) : null}
         <p className="text-center text-xs text-ink-muted">Din position kontrollerades vid in- och utcheckning. Inga positioner sparas.</p>
@@ -316,7 +316,7 @@ function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulat
         </div>
         {!state.areaConfigured ? (
           <div className="flex gap-2 rounded-xl border border-orange-300 bg-orange-50 p-3 text-sm text-orange-900">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> Arbetsområdet är inte inställt än. Kontakta admin, du kan inte checka in förrän det är gjort.
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> Arbetsområdet är inte inställt än. Kontakta Admin, du kan inte checka in förrän det är gjort.
           </div>
         ) : null}
         {error ? <ErrorBox message={error.message} /> : null}
@@ -353,7 +353,7 @@ function ClockPanelInner({ initial, simulation }: { initial: PanelState; simulat
     CLOSED_DAY: "Rangen är stängd idag.",
     CANCELLED: "Dagens pass är inställt.",
     NOT_PUBLISHED: "Dagens pass är inte publicerat än.",
-    WINDOW_ENDED: "Arbetsdagen är över. Kontakta admin om du har arbetat.",
+    WINDOW_ENDED: "Arbetsdagen är över. Kontakta Admin om du har arbetat.",
   };
   return (
     <section aria-label="Inget pass" className="flex flex-col gap-4">

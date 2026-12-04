@@ -2,6 +2,9 @@ import { type PersonSummary, type SuggestDay, type SuggestPerson, type Suggestio
 import { isWeekendOrHoliday, swedishHolidayName } from "@/domain/swedish-holidays";
 import { addDaysToDateString, dateStringToDbDate, dbDateToString, localToInstant, monthBounds, stockholmDateOf } from "@/domain/time";
 import { writeAudit } from "@/server/audit";
+import type { WorkCategory } from "@/domain/roles";
+import { openEndedWindow } from "@/modules/bollplockare/domain/range-time";
+import { getRangeDay } from "@/modules/bollplockare/server/settings";
 import type { DbClient, PrismaClient } from "@/server/db-client";
 import { ValidationError } from "@/server/errors";
 import { assertCan, fullName } from "@/server/queries/mappers";
@@ -9,11 +12,14 @@ import type { Actor } from "./pay-rates";
 import { createShift } from "./shifts";
 
 /**
- * Schemaförslag för golfshopens juniorer (de Admin valt: `Employee.inScheduleSuggestions`). Samlar in det som behövs, kör uträkningen i
- * src/domain/schedule-suggest.ts och kan lägga in resultatet som UTKAST. Inget publiceras, fastställs eller skickas till personalen
- * härifrån: Admin granskar, ändrar och publicerar själv. Bara golfshopen, aldrig bollplockare eller andra anställda.
+ * Schemaförslag för golfshopens juniorer och för bollplockarna (de Admin valt: `Employee.inScheduleSuggestions`), en grupp i taget.
+ * Samlar in det som behövs, kör uträkningen i src/domain/schedule-suggest.ts och kan lägga in resultatet som UTKAST. Inget publiceras,
+ * fastställs eller skickas till personalen härifrån: Admin granskar, ändrar och publicerar själv.
+ * Bollplockarnas pass har ingen fast sluttid: passtiden är rangens öppettider den dagen, och dagar då rangen är stängd föreslås inte.
  */
 export type SuggestParams = {
+  /** Vilken grupp förslaget gäller. Saknas = golfshopen. */
+  category?: WorkCategory;
   year: number;
   month: number;
   /** Veckodagar som ska bemannas: 1 = måndag … 7 = söndag. */
@@ -59,12 +65,22 @@ function datesOfMonth(year: number, month: number): string[] {
 
 async function collect(db: DbClient, p: SuggestParams, now: Date) {
   validate(p);
+  const category: WorkCategory = p.category ?? "GOLFSHOP";
   const today = stockholmDateOf(now);
   const dates = datesOfMonth(p.year, p.month);
-  const wanted = dates.filter((d) => d >= today && (p.weekdays.includes(isoWeekday(d)) || (p.includeHolidays && swedishHolidayName(d) !== null)));
+  const candidates = dates.filter((d) => d >= today && (p.weekdays.includes(isoWeekday(d)) || (p.includeHolidays && swedishHolidayName(d) !== null)));
+  // Passtiden per dag: golfshopen har den tid Admin angett, bollplockarna rangens öppettider (stängda dagar tas bort).
+  const slot = new Map<string, { s: Date; e: Date }>();
+  for (const d of candidates) {
+    if (category === "BOLLPLOCKARE") {
+      const w = openEndedWindow(await getRangeDay(db, d));
+      if (w) slot.set(d, { s: w.startsAt, e: w.endsAt });
+    } else slot.set(d, { s: localToInstant(d, p.from), e: localToInstant(d, p.to) });
+  }
+  const wanted = candidates.filter((d) => slot.has(d));
 
   const employees = await db.employee.findMany({
-    where: { category: "GOLFSHOP", status: "ACTIVE", inScheduleSuggestions: true },
+    where: { category, status: "ACTIVE", inScheduleSuggestions: true },
     select: { id: true, userId: true, firstName: true, lastName: true, availabilitySubmissions: { where: { year: p.year, month: p.month } } },
     orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
   });
@@ -87,7 +103,6 @@ async function collect(db: DbClient, p: SuggestParams, now: Date) {
     }),
   ]);
 
-  const slot = new Map(wanted.map((d) => [d, { s: localToInstant(d, p.from), e: localToInstant(d, p.to) }]));
   const people: SuggestPerson[] = employees.map((e) => {
     const sub = e.availabilitySubmissions[0];
     const cannot = new Set((sub?.cannotDates ?? []).map(dbDateToString));
@@ -100,12 +115,12 @@ async function collect(db: DbClient, p: SuggestParams, now: Date) {
     for (const sh of shifts.filter((x) => x.assignedEmployeeId === e.id)) {
       const date = dbDateToString(sh.localDate);
       if (sh.startsAt >= monthStart && sh.startsAt < monthEnd) {
-        if (sh.category === "GOLFSHOP") {
+        if (sh.category === category) {
           existing.shifts++;
           if (isWeekendOrHoliday(date)) existing.weekendShifts++;
           existing.dates.add(date);
         }
-      } else if (sh.startsAt < monthStart && sh.category === "GOLFSHOP" && !sh.openEnded) {
+      } else if (sh.startsAt < monthStart && sh.category === category && (category === "BOLLPLOCKARE" || !sh.openEnded)) {
         history.minutes += Math.round((sh.endsAt.getTime() - sh.startsAt.getTime()) / 60_000);
         if (isWeekendOrHoliday(date)) history.weekendShifts++;
       }
@@ -116,7 +131,7 @@ async function collect(db: DbClient, p: SuggestParams, now: Date) {
 
   const personIds = new Set(ids);
   const alreadyOn = new Map<string, number>();
-  for (const sh of shifts) if (personIds.has(sh.assignedEmployeeId) && sh.category === "GOLFSHOP" && sh.startsAt >= monthStart && sh.startsAt < monthEnd) {
+  for (const sh of shifts) if (personIds.has(sh.assignedEmployeeId) && sh.category === category && sh.startsAt >= monthStart && sh.startsAt < monthEnd) {
     const d = dbDateToString(sh.localDate);
     alreadyOn.set(d, (alreadyOn.get(d) ?? 0) + 1);
   }
@@ -161,7 +176,7 @@ export async function applyScheduleSuggestion(db: PrismaClient, actor: Actor, pa
     actorId: actor.id,
     action: "SCHEDULE_SUGGESTION_APPLIED",
     entityType: "Schedule",
-    metadata: { year: params.year, month: params.month, created, skipped: skipped.length, unfilled: view.suggestion.unfilled.length },
+    metadata: { category: params.category ?? "GOLFSHOP", year: params.year, month: params.month, created, skipped: skipped.length, unfilled: view.suggestion.unfilled.length },
   });
   return { created, skipped };
 }

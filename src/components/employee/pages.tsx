@@ -139,7 +139,7 @@ export async function EmployeeSchedule({ category, searchParams }: { category: W
         <Card className="mb-6 border-2 border-warning-200">
           <CardHeader>
             <CardTitle>Du har {toApprove.length} pass att bekräfta</CardTitle>
-            <CardDescription>Tryck &quot;Jag kommer&quot; så vet admin att du kan jobba. Kan du inte? Be en kollega ta passet under Passbyten.</CardDescription>
+            <CardDescription>Tryck &quot;Jag kommer&quot; så vet Admin att du kan jobba. Kan du inte? Be en kollega ta passet under Passbyten.</CardDescription>
             {toApprove.length > 1 ? (
               <form action={approveAllShiftsAction} className="mt-2">
                 <input type="hidden" name="category" value={category} />
@@ -196,11 +196,11 @@ export async function EmployeeHours({ category, searchParams }: { category: Work
       <section aria-label="Sammanfattning" className="mb-6 grid gap-4 sm:grid-cols-3">
         <StatCard label="Jobbat hittills" value={formatDuration(my.summary.completedMinutes)} icon={Clock} hint="Enligt schemat" />
         <StatCard label="Kvar att jobba" value={formatDuration(my.summary.remainingMinutes)} icon={Hourglass} hint="Resten av månaden" />
-        <StatCard label="Godkänt av admin" value={formatDuration(my.approvedMinutes)} icon={ShieldCheck} hint="Det här får du betalt för" />
+        <StatCard label="Godkänt av Admin" value={formatDuration(my.approvedMinutes)} icon={ShieldCheck} hint="Det här får du betalt för" />
       </section>
       {my.estimatedCompensationOre !== null ? (
         <Notice tone="success" title={`Ungefärlig ersättning hittills: ${formatSek(my.estimatedCompensationOre)}`} className="mb-6">
-          Det här är ett överslag på dina egna pass. Det du får betalt för är det admin godkänner.
+          Det här är ett överslag på dina egna pass. Det du får betalt för är det Admin godkänner.
         </Notice>
       ) : null}
       {my.shifts.length === 0 ? (

@@ -14,6 +14,7 @@ import {
   resetTwoFactorAction,
   setAdminAction,
   setPayTypeAction,
+  setPayrollNumberAction,
   setSuggestionAction,
   setStatusAction,
   updateDetailsAction,
@@ -70,6 +71,23 @@ export function PayTypeForm({ employeeId, pay }: { employeeId: string; pay: "HOU
           {options.map(([value, label]) => (
             <label key={value} className="flex items-center gap-2 text-sm"><input type="radio" name="pay" value={value} defaultChecked={pay === value} className="size-4 accent-brand-700" />{label}</label>
           ))}
+          <SubmitButton pendingText="Sparar…" variant="secondary" size="sm">Spara</SubmitButton>
+        </div>
+      </form>
+    </Section>
+  );
+}
+
+/** Anställningsnumret i lönesystemet. Krävs för PAXml-exporten av en låst månad. */
+export function PayrollNumberForm({ employeeId, value }: { employeeId: string; value: string | null }) {
+  const [state, action] = useActionState<ManageState, FormData>(setPayrollNumberAction, {});
+  return (
+    <Section title="Anställningsnummer i lönesystemet" hint="Samma nummer som i lönesystemet (t.ex. Fortnox). Behövs för att exportera löneunderlaget som PAXml.">
+      <form action={action} className="flex flex-col gap-3">
+        <input type="hidden" name="employeeId" value={employeeId} />
+        <Result state={state} />
+        <div className="flex flex-wrap items-end gap-3">
+          <div><Label htmlFor="payrollEmployeeNumber">Anställningsnummer</Label><Input id="payrollEmployeeNumber" name="payrollEmployeeNumber" defaultValue={value ?? ""} maxLength={20} pattern="[A-Za-z0-9\-]{0,20}" placeholder="t.ex. 12" autoComplete="off" className="w-40" /></div>
           <SubmitButton pendingText="Sparar…" variant="secondary" size="sm">Spara</SubmitButton>
         </div>
       </form>
@@ -168,7 +186,7 @@ export function WorkplaceForm({ employeeId, missing, hasAccount }: { employeeId:
 export function SuggestionForm({ employeeId, name, included, hasAccount }: { employeeId: string; name: string; included: boolean; hasAccount: boolean }) {
   const [state, action] = useActionState<ManageState, FormData>(setSuggestionAction, {});
   return (
-    <Section title="Schemaförslag" hint={included ? `${name} ingår i schemaförslag: systemet föreslår pass åt ${name} när du ber om ett förslag. Du bestämmer alltid själv vad som läggs in.` : `Låt systemet föreslå pass åt ${name} (för golfshopens juniorer). Förslaget är bara ett utkast som du granskar.`}>
+    <Section title="Schemaförslag" hint={included ? `${name} ingår i schemaförslag: systemet föreslår pass åt ${name} när du ber om ett förslag. Du bestämmer alltid själv vad som läggs in.` : `Låt systemet föreslå pass åt ${name}. Förslaget är bara ett utkast som du granskar.`}>
       <form action={action} className="flex flex-col gap-3">
         <input type="hidden" name="employeeId" value={employeeId} />
         <input type="hidden" name="include" value={included ? "false" : "true"} />

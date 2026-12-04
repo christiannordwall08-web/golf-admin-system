@@ -94,6 +94,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
               : "Gör så här när månaden är slut: 1) hämta golfshopens tid, 2) godkänn tiden, 3) stäng månaden för lön. Bara godkänd tid ger ersättning."}
           </p>
           <MonthPanel month={monthParam(ym)} locked={payrollMonth.status === "LOCKED"} />
+          {payrollMonth.status === "LOCKED" ? (
+            <p className="text-sm text-ink-muted">
+              <a href={`/admin/rapporter/export?m=${monthParam(ym)}&format=paxml`} className="font-medium text-brand-700 hover:underline">Ladda ner PAXml till lönesystemet</a>
+              {" "}· Godkända timmar per person och dag (tidkod ARB). Alla med tid behöver ett anställningsnummer under Personal. Semesterersättningen räknar lönesystemet själv; Excel visar den som kontroll. Justeringar efter låsningen följer inte med i PAXml utan läggs in för hand.
+            </p>
+          ) : null}
         </CardContent>
       </Card>
 

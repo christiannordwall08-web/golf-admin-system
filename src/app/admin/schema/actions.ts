@@ -240,6 +240,36 @@ const quickSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
 
+const quickRemoveSchema = z.object({ id: z.string().min(1).max(60), version: z.number().int().min(1) });
+
+/**
+ * × på ett pass i schemat: ställer in passet (samma regler som "Ställ in" på passets sida: inte om det har tid registrerad,
+ * inte i en låst månad, och personen får en notis om passet var publicerat). Passet finns kvar i historiken.
+ * Pass som redan varit kräver passets egen sida (med bekräftelse).
+ */
+export async function quickRemoveShiftAction(input: { id: string; version: number }): Promise<QuickCreateResult> {
+  try {
+    const session = await requirePermission("schedule:write");
+    const parsed = quickRemoveSchema.safeParse(input);
+    if (!parsed.success) return { ok: false, message: "Ogiltigt pass." };
+    const result = await cancelShift(getDb(), { id: session.user.id, role: session.user.actingRole }, parsed.data.id, {
+      expectedVersion: parsed.data.version,
+      reason: "Borttaget i schemat",
+      confirmWarnings: false,
+    });
+    if (!result.ok) {
+      const first = result.issues[0]?.message ?? "Passet kunde inte tas bort.";
+      return { ok: false, message: result.needsConfirm ? `${first} Öppna passet om du ändå vill ställa in det.` : first };
+    }
+    return { ok: true, message: "Passet är borttaget ur schemat." };
+  } catch (e) {
+    if (e instanceof UnauthenticatedError) redirect("/login");
+    if (e instanceof ConflictError) return { ok: false, message: "Passet ändrades nyss. Ladda om sidan och försök igen." };
+    if (e instanceof AppError) return { ok: false, message: e.message };
+    throw e;
+  }
+}
+
 /**
  * Dra ett namn till en dag: skapar ett UTKAST med standardtiden (11.00–15.00). Samma regler som "Nytt pass" gäller
  * (ingen dubbelbokning, rätt arbetskategori, bara aktiva). Dagar som passerat kräver "Nytt pass" med bekräftelse.

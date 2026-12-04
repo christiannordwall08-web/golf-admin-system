@@ -7,8 +7,10 @@ import { getSessionUser, mustSetUpTwoFactor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { buildReportWorkbook } from "@/server/services/monthly-report";
 import { listPayrollAdjustments } from "@/server/services/payroll-adjustments";
+import { exportLockedMonthPaxml } from "@/server/services/payroll-export";
+import { AppError, ForbiddenError } from "@/server/errors";
 
-/** Löneunderlag som CSV eller Excel (?format=xlsx): en rad per arbetspass, namn på varje rad. Kräver adminsession och behörighet; ingen cachelagring. */
+/** Löneunderlag som CSV, Excel (?format=xlsx) eller PAXml för lönesystemet (?format=paxml, bara låst månad): en rad per arbetspass, namn på varje rad. Kräver adminsession och behörighet; ingen cachelagring. */
 export async function GET(request: NextRequest) {
   const session = await getSessionUser();
   if (!session) return new Response("Inte inloggad", { status: 401 });
@@ -18,6 +20,27 @@ export async function GET(request: NextRequest) {
   const ym = parseMonthParam(sp.get("m") ?? undefined, new Date());
   const first = `${monthParam(ym)}-01`;
   const last = addDaysToDateString(`${monthParam(shiftMonth(ym, 1))}-01`, -1);
+  if (sp.get("format") === "paxml") {
+    const kod = sp.get("kod")?.toUpperCase();
+    const result = await exportLockedMonthPaxml(getDb(), { id: session.user.id, role: session.user.actingRole }, {
+      year: ym.year, month: ym.month, timeCode: kod && /^[A-ZÅÄÖ0-9_]{2,12}$/.test(kod) ? kod : undefined,
+    }).catch((e: unknown) => (e instanceof AppError ? e : Promise.reject(e)));
+    if (result instanceof AppError) return new Response(result.message, { status: result instanceof ForbiddenError ? 403 : 409 });
+    if (!result.ok) {
+      const message = result.reason === "NOT_LOCKED"
+        ? "Lås månaden innan du exporterar till lönesystemet."
+        : `Anställningsnummer i lönesystemet saknas för: ${result.names.join(", ")}. Fyll i dem under Personal.`;
+      return new Response(message, { status: 409, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    }
+    return new Response(result.xml, {
+      headers: {
+        "Content-Type": "application/xml; charset=utf-8",
+        "Content-Disposition": `attachment; filename="loneunderlag-${monthParam(ym)}.xml"`,
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
   const statusParam = sp.get("status");
   const status = statusParam === "NEEDS_REVIEW" || statusParam === "PRELIMINARY" || statusParam === "APPROVED" ? statusParam : "ALL";
   const anstalld = sp.get("anstalld");

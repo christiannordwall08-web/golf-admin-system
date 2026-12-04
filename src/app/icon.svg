@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a8048"/>
+      <stop offset="1" stop-color="#2a6135"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- green: lugn kulle i nederkant -->
+  <path d="M0 392 C120 352 230 344 330 356 C410 366 470 384 512 398 V512 H0 Z" fill="#245a2f"/>
+  <!-- hål -->
+  <ellipse cx="204" cy="374" rx="36" ry="9" fill="#173d20"/>
+  <!-- flaggstång -->
+  <rect x="196" y="110" width="16" height="266" rx="8" fill="#ffffff"/>
+  <!-- flagga -->
+  <path d="M212 116 L340 154 L212 196 Z" fill="#c83a30"/>
+</svg>

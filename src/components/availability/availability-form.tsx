@@ -129,7 +129,7 @@ export function AvailabilityForm({
           <Input id="wantedShifts" name="wantedShifts" type="number" min={0} max={31} inputMode="numeric" defaultValue={initial.wantedShifts ?? ""} placeholder="till exempel 6" />
         </div>
         <div>
-          <Label htmlFor="note">Något mer admin ska veta? (valfritt)</Label>
+          <Label htmlFor="note">Något mer Admin ska veta? (valfritt)</Label>
           <Input id="note" name="note" maxLength={300} defaultValue={initial.note} placeholder="till exempel: hellre helger" />
         </div>
       </div>

@@ -6,6 +6,7 @@ import type { DbClient, PrismaClient } from "@/server/db-client";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { fullName } from "@/server/queries/mappers";
 import { adminUserIds, notify } from "./notifications";
+import { releaseShiftsForTimeOff } from "./open-shifts";
 import type { Actor } from "./pay-rates";
 
 /**
@@ -147,14 +148,18 @@ export async function cancelTimeOffRequest(db: PrismaClient, actor: Actor, id: s
   });
 }
 
-/** Admin godkänner eller nekar. Ett nej kräver en kort anledning. Personen får en notis. */
+/**
+ * Admin godkänner eller nekar. Ett nej kräver en kort anledning. Personen får en notis.
+ * Vid godkännande med `releaseShifts: true` (kryssrutan i Admins formulär, förvald när det finns pass som krockar) ställs personens kommande pass under perioden in och de publicerade
+ * läggs ut som lediga pass i samma transaktion (`releaseShiftsForTimeOff`), så att någon annan kan ta dem.
+ */
 export async function decideTimeOffRequest(
   db: PrismaClient,
   actor: Actor,
   id: string,
-  input: { approve: boolean; comment?: string },
+  input: { approve: boolean; comment?: string; releaseShifts?: boolean },
   now: Date = new Date(),
-): Promise<void> {
+): Promise<{ cancelledShifts: number; releasedShifts: number }> {
   if (!can(actor.role, "timeoff:decide")) throw new ForbiddenError();
   const comment = input.comment?.trim() || null;
   if (!input.approve && (!comment || comment.length < 3)) throw new ValidationError("Skriv en kort anledning när du nekar.");
@@ -162,22 +167,28 @@ export async function decideTimeOffRequest(
   if (!r) throw new NotFoundError("Ansökan finns inte.");
   if (r.status !== "PENDING") throw new ValidationError("Ansökan är redan avgjord eller avbruten.");
   const status = input.approve ? "APPROVED" : "DENIED";
-  await db.$transaction(async (tx) => {
+  return db.$transaction(async (tx) => {
     // Villkoret i where gör att två admins som svarar samtidigt inte kan båda lyckas.
     const { count } = await tx.timeOffRequest.updateMany({ where: { id, status: "PENDING" }, data: { status, decidedById: actor.id, decidedAt: now, decisionComment: comment } });
     if (count === 0) throw new ValidationError("Ansökan är redan avgjord eller avbruten.");
     await writeAudit(tx, { actorId: actor.id, action: input.approve ? "TIME_OFF_APPROVED" : "TIME_OFF_DENIED", entityType: "TimeOffRequest", entityId: id, metadata: { startDate: dbDateToString(r.startDate), endDate: dbDateToString(r.endDate) } });
+    const released =
+      input.approve && input.releaseShifts === true
+        ? await releaseShiftsForTimeOff(tx, { employeeId: r.employeeId, startDate: dbDateToString(r.startDate), endDate: dbDateToString(r.endDate), actorUserId: actor.id, now })
+        : { cancelled: 0, released: 0, notified: 0 };
     if (r.employee.userId) {
+      const removed = released.cancelled === 0 ? "" : released.cancelled === 1 ? ". Ditt pass under perioden är borttaget ur schemat." : `. Dina ${released.cancelled} pass under perioden är borttagna ur schemat.`;
       await notify(tx, {
         userIds: [r.employee.userId],
         type: "TIME_OFF_DECIDED",
         title: input.approve ? "Din ledighet är godkänd" : "Din ledighet är nekad",
-        body: `${TIME_OFF_KIND_LABEL[r.kind]} ${periodLabel(dbDateToString(r.startDate), dbDateToString(r.endDate))}${comment ? `. ${comment}` : ""}`,
+        body: `${TIME_OFF_KIND_LABEL[r.kind]} ${periodLabel(dbDateToString(r.startDate), dbDateToString(r.endDate))}${comment ? `. ${comment}` : ""}${removed}`,
         linkPath: timeOffEmployeePath(r.employee.category),
         entityType: "TimeOffRequest",
         entityId: id,
       });
     }
+    return { cancelledShifts: released.cancelled, releasedShifts: released.released };
   });
 }
 

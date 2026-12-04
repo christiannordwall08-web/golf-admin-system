@@ -7,11 +7,31 @@ import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { Select } from "@/components/ui/select";
 import { SubmitButton } from "@/components/ui/submit-button";
+import { isBlurry, laplacianVariance, rgbaToGray, sampleSize } from "@/domain/image-sharpness";
 import { type ClosingFormState, submitClosingAction } from "./actions";
+
+/** Mäter skärpan i webbläsaren (ingen bild skickas någonstans för detta). Null om webbläsaren inte klarar det. */
+async function measureSharpness(file: File): Promise<number | null> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const { width, height } = sampleSize(bitmap.width, bitmap.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+    return laplacianVariance(rgbaToGray(ctx.getImageData(0, 0, width, height).data, width, height), width, height);
+  } catch {
+    return null;
+  }
+}
 
 export function ClosingForm({ dates }: { dates: { value: string; label: string }[] }) {
   const [state, formAction] = useActionState<ClosingFormState, FormData>(submitClosingAction, {});
   const [preview, setPreview] = useState<string | null>(null);
+  const [sharpness, setSharpness] = useState<number | null>(null);
 
   return (
     // key: formuläret nollställs (inklusive vald bild) först efter en lyckad inskickning.
@@ -51,8 +71,16 @@ export function ClosingForm({ dates }: { dates: { value: string; label: string }
               if (old) URL.revokeObjectURL(old);
               return file ? URL.createObjectURL(file) : null;
             });
+            setSharpness(null);
+            if (file) void measureSharpness(file).then(setSharpness);
           }}
         />
+        <input type="hidden" name="sharpness" value={sharpness ?? ""} />
+        {isBlurry(sharpness) ? (
+          <div className="mt-2">
+            <Notice tone="warning">Bilden ser suddig ut. Ta gärna en ny bild där alla siffror syns skarpt. Du kan ändå skicka den, men då märks den för kontroll.</Notice>
+          </div>
+        ) : null}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">

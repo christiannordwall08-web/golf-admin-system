@@ -25,7 +25,7 @@ import { claimOpenShiftAction, withdrawClaimAction } from "./actions";
  */
 const FLASH: Record<string, string> = {
   fick: "Passet är ditt! Det ligger nu i ditt schema.",
-  anmald: "Du är intresseanmäld. Du får en notis när admin har valt.",
+  anmald: "Du är intresseanmäld. Du får en notis när Admin har valt.",
   aterkallad: "Din intresseanmälan är återkallad.",
 };
 

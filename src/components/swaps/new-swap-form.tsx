@@ -31,7 +31,7 @@ export function NewSwapForm({ category, shifts, colleagues, colleagueShifts, shi
   const theirShifts = colleague ? colleagueShifts.filter((s) => s.employeeId === colleague.id) : [];
   const kind = target === EVERYONE ? "OPEN" : target === ADMIN ? "CHANGE" : colleague ? (ask === "SWAP" ? "EXCHANGE" : "DIRECT") : "";
   const first = colleague?.label.split(" ")[0] ?? "";
-  const submitText = target === EVERYONE ? "Skicka till alla kollegor" : target === ADMIN ? "Skicka till admin" : colleague ? `Skicka till ${first}` : "Skicka förfrågan";
+  const submitText = target === EVERYONE ? "Skicka till alla kollegor" : target === ADMIN ? "Skicka till Admin" : colleague ? `Skicka till ${first}` : "Skicka förfrågan";
   const messageLabel = colleague ? `Meddelande till ${first} (krävs)` : "Anledning (krävs)";
 
   return (
@@ -62,7 +62,7 @@ export function NewSwapForm({ category, shifts, colleagues, colleagueShifts, shi
           <option value="">Välj kollega…</option>
           {colleagues.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
           <option value={EVERYONE}>Alla kollegor (den första som tackar ja tar passet)</option>
-          <option value={ADMIN}>Ingen kollega, be admin om en ändring</option>
+          <option value={ADMIN}>Ingen kollega, be Admin om en ändring</option>
         </Select>
       </div>
 
@@ -100,7 +100,7 @@ export function NewSwapForm({ category, shifts, colleagues, colleagueShifts, shi
       </div>
 
       <p className="text-xs text-ink-muted">
-        {colleague ? `${first} får en notis och svarar ja eller nej. ` : ""}Inget ändras i schemat förrän admin har godkänt.
+        {colleague ? `${first} får en notis och svarar ja eller nej. ` : ""}Inget ändras i schemat förrän Admin har godkänt.
       </p>
       <Button type="submit" size="lg" disabled={pending || !kind || (kind === "EXCHANGE" && theirShifts.length === 0)}>
         {pending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}

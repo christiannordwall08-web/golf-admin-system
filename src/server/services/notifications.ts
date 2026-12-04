@@ -42,6 +42,8 @@ export async function notify(db: DbClient, input: NotificationInput): Promise<nu
       ...(input.at ? { createdAt: input.at } : {}),
     })),
   });
+  // Pushnotiser (om de är påslagna) skickas strax efter, när transaktionen är klar. Laddas här för att undvika cirkulär import.
+  if (r.count > 0) void import("./push").then((m) => m.schedulePushDelivery()).catch(() => undefined);
   return r.count;
 }
 

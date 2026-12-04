@@ -324,7 +324,7 @@ export async function clockOut(
     if (!input.away) {
       const message =
         verdict.status === "OUTSIDE"
-          ? `Du är ${meters(verdict.distanceM)} utanför arbetsområdet. Har du redan slutat och åkt hem? Ange när du slutade och en kort förklaring, så skickas passet till admin för granskning.`
+          ? `Du är ${meters(verdict.distanceM)} utanför arbetsområdet. Har du redan slutat och åkt hem? Ange när du slutade och en kort förklaring, så skickas passet till Admin för granskning.`
           : verdict.status === "UNRELIABLE"
             ? "Appen kan inte avgöra var du är just nu. Gå ut på rangen och försök igen, eller ange när du slutade och en kort förklaring."
             : "Din position kunde inte hämtas. Försök igen, eller ange när du slutade och en kort förklaring.";
