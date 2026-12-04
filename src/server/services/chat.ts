@@ -82,6 +82,8 @@ export async function countUnreadChat(db: DbClient, viewer: ChatViewer): Promise
 }
 
 async function loadChannel(db: DbClient, viewer: ChatViewer, channelId: string) {
+  // Grupperna skapas av migrationen, men återskapas här om de saknas (t.ex. i en tömd testdatabas).
+  if (DEFAULT_GROUPS.some((g) => g.id === channelId)) await ensureDefaultChannels(db);
   const c = await db.chatChannel.findUnique({ where: { id: channelId }, select: { id: true, kind: true, name: true, audience: true, userAId: true, userBId: true } });
   const access = c && (c.kind === "GROUP" ? { kind: "GROUP" as const, audience: c.audience! } : { kind: "DIRECT" as const, userAId: c.userAId!, userBId: c.userBId! });
   if (!c || !access || !canSeeChannel(viewer, access)) throw new NotFoundError("Chatten finns inte.");
