@@ -32,7 +32,7 @@ export function OvertimeForm({ category, shifts }: { category: WorkCategory; shi
           <Input id="ot-note" name="note" required maxLength={300} placeholder="till exempel: kassan stämde inte" />
         </div>
       </div>
-      <div><SubmitButton pendingText="Skickar…">Skicka till admin</SubmitButton></div>
+      <div><SubmitButton pendingText="Skickar…">Skicka till Admin</SubmitButton></div>
     </form>
   );
 }

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { requirePermission, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError, UnauthenticatedError } from "@/server/errors";
-import { assignOpenShift, cancelOpenShift, createOpenShift, updateSchedulingSettings } from "@/server/services/open-shifts";
+import { assignOpenShift, assignOpenShiftTo, cancelOpenShift, createOpenShift, updateSchedulingSettings } from "@/server/services/open-shifts";
 
 /**
  * Server Actions för lediga pass (Admin). Behörighet kontrolleras här (requirePermission) OCH i tjänsten.
@@ -80,6 +80,22 @@ export async function assignOpenShiftAction(formData: FormData): Promise<void> {
     message = e.message;
   }
   revalidatePath("/admin/lediga-pass");
+  redirect(`/admin/lediga-pass/${id}${message ? `?fel=${encodeURIComponent(message)}` : "?klart=tillsatt"}`);
+}
+
+/** "Jag väljer": Admin ger passet direkt till en person ur listan (även någon som inte anmält intresse). */
+export async function assignOpenShiftToAction(formData: FormData): Promise<void> {
+  const s = await requirePermission("openshift:manage");
+  const id = text(formData, "id");
+  let message = "";
+  try {
+    await assignOpenShiftTo(getDb(), toActor(s), id, text(formData, "employeeId"));
+  } catch (e) {
+    if (!(e instanceof AppError)) throw e;
+    message = e.message;
+  }
+  revalidatePath("/admin/lediga-pass");
+  revalidatePath("/admin/schema");
   redirect(`/admin/lediga-pass/${id}${message ? `?fel=${encodeURIComponent(message)}` : "?klart=tillsatt"}`);
 }
 

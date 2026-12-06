@@ -1,3 +1,4 @@
+import { Avatar } from "@/components/ui/avatar";
 import { LogOut } from "lucide-react";
 import type { ReactNode } from "react";
 import { logoutAction } from "@/app/login/actions";
@@ -23,7 +24,7 @@ export function AppShell({
   bottomNav = false,
   children,
 }: {
-  user: { displayName: string; roleLabel: string };
+  user: { displayName: string; roleLabel: string; avatarUrl?: string | null };
   nav: NavItem[];
   /** Vilken panel som visas (för förhandsvisningens växlare). */
   previewCurrent: PreviewMode;
@@ -80,8 +81,13 @@ export function AppShell({
         </div>
         <div className="border-t border-line pt-4">
           {areaSwitch}
-          <p className="truncate text-sm font-medium text-ink">{user.displayName}</p>
-          <p className="mb-2 text-xs text-ink-muted">{user.roleLabel}</p>
+          <div className="mb-2 flex items-center gap-2.5">
+            <Avatar name={user.displayName} url={user.avatarUrl ?? null} size={36} />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium text-ink">{user.displayName}</p>
+              <p className="text-xs text-ink-muted">{user.roleLabel}</p>
+            </div>
+          </div>
           {signOut}
         </div>
       </aside>

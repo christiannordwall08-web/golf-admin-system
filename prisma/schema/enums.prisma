@@ -89,6 +89,8 @@ enum DailyClosingStatus {
 }
 
 enum NotificationType {
+  CHAT_DIRECT_MESSAGE
+  CHAT_PINNED
   SCHEDULE_PUBLISHED
   SHIFT_APPROVAL_NEEDED
   SHIFT_CHANGED
@@ -154,4 +156,17 @@ enum SwapKind {
   OPEN
   EXCHANGE
   CHANGE
+}
+
+/// Vilka som ser en gruppchatt. Direktchattar har deltagare i stället.
+enum ChatAudience {
+  ALL
+  GOLFSHOP
+  BOLLPLOCKARE
+  ADMINS
+}
+
+enum ChatKind {
+  GROUP
+  DIRECT
 }

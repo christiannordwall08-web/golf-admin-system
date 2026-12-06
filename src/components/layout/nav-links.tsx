@@ -5,12 +5,14 @@ import {
   CalendarDays,
   CalendarPlus,
   Camera,
+  ChartColumn,
   Clock,
   FileSpreadsheet,
   LayoutDashboard,
   type LucideIcon,
   Map as MapIcon,
   MapPin,
+  MessagesSquare,
   Settings,
   Store,
   User,
@@ -36,6 +38,8 @@ export const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   settings: Settings,
   user: User,
   open: CalendarPlus,
+  chart: ChartColumn,
+  chat: MessagesSquare,
 };
 
 export function NavLinks({ items, onNavigate }: { items: NavItem[]; onNavigate?: () => void }) {

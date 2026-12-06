@@ -8,7 +8,7 @@ import { requirePermission, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError, UnauthenticatedError, ValidationError } from "@/server/errors";
 import type { PayMode } from "@/server/services/accounts";
-import { addWorkplace, setAdminAccess, setEmploymentStatus, setInScheduleSuggestions, setPayType, updateEmployeeDetails } from "@/server/services/employee-admin";
+import { addWorkplace, setAdminAccess, setEmploymentStatus, setInScheduleSuggestions, setPayType, setPayrollEmployeeNumber, updateEmployeeDetails } from "@/server/services/employee-admin";
 import { changeHourlyRate } from "@/server/services/pay-rates";
 import { adminResetTwoFactor } from "@/server/services/two-factor";
 
@@ -50,6 +50,15 @@ export async function changeRateAction(_prev: ManageState, formData: FormData): 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) throw new ValidationError("Ange från vilket datum den nya timlönen gäller.");
     await changeHourlyRate(getDb(), actor, { employeeId: id, hourlyRateOre: ore, effectiveFrom: from, reason: field(formData, "reason").trim().slice(0, 200) || undefined });
     return "Timlönen är ändrad. Redan arbetade pass behåller sin gamla timlön.";
+  });
+}
+
+export async function setPayrollNumberAction(_prev: ManageState, formData: FormData): Promise<ManageState> {
+  const id = field(formData, "employeeId");
+  return run("payrates:write", id, async (actor) => {
+    const cleared = field(formData, "payrollEmployeeNumber").trim() === "";
+    await setPayrollEmployeeNumber(getDb(), actor, id, field(formData, "payrollEmployeeNumber"));
+    return cleared ? "Anställningsnumret är borttaget." : "Anställningsnumret är sparat.";
   });
 }
 

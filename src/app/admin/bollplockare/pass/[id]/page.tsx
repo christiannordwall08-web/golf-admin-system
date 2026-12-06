@@ -69,8 +69,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <CardHeader><CardTitle>Så vet vi att personen var på plats</CardTitle><CardDescription>Personen scannade koden på skylten. Ingen position har använts.</CardDescription></CardHeader>
         <CardContent className="grid gap-4 text-sm sm:grid-cols-2">
           <div className="flex flex-col gap-2">
-            <p><span className="text-ink-muted">Incheckning</span><br /><b>{s?.checkInMethod === "QR" ? "Scannade koden på skylten" : s?.checkInMethod === "MANUAL" ? "Registrerad av admin" : s?.checkInMethod === "GPS" || !s?.checkInMethod ? "Äldre pass (GPS-kontroll)" : s.checkInMethod}</b></p>
-            <p><span className="text-ink-muted">Utcheckning</span><br /><b>{!ended ? "Pågår" : s?.checkOutMethod === "QR" ? "Scannade koden på skylten" : s?.checkOutMethod === "AUTO" || (s?.reviewReasons ?? []).some((r) => r.startsWith("Glömd utcheckning")) ? "Stängdes automatiskt (glömd utcheckning)" : s?.checkOutMethod === "MANUAL" ? "Registrerad av admin" : "Äldre pass (GPS-kontroll)"}</b></p>
+            <p><span className="text-ink-muted">Incheckning</span><br /><b>{s?.checkInMethod === "QR" ? "Scannade koden på skylten" : s?.checkInMethod === "MANUAL" ? "Registrerad av Admin" : s?.checkInMethod === "GPS" || !s?.checkInMethod ? "Äldre pass (GPS-kontroll)" : s.checkInMethod}</b></p>
+            <p><span className="text-ink-muted">Utcheckning</span><br /><b>{!ended ? "Pågår" : s?.checkOutMethod === "QR" ? "Scannade koden på skylten" : s?.checkOutMethod === "AUTO" || (s?.reviewReasons ?? []).some((r) => r.startsWith("Glömd utcheckning")) ? "Stängdes automatiskt (glömd utcheckning)" : s?.checkOutMethod === "MANUAL" ? "Registrerad av Admin" : "Äldre pass (GPS-kontroll)"}</b></p>
             <p><span className="text-ink-muted">Intyg (namnet personen skrev)</span><br /><b>{s?.attestedName ?? "–"}</b></p>
             <p>
               <span className="text-ink-muted">Närvaro kontrollerad av en person</span><br />

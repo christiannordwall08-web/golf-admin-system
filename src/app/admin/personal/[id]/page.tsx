@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { MonthNav } from "@/components/layout/month-nav";
 import { ResetCodeButton } from "@/app/admin/bollplockare/_components/forms";
 import { LoginSlipButton } from "@/app/admin/bollplockare/_components/login-slip-button";
-import { AdminForm, DetailsForm, PayTypeForm, RateForm, StatusForm, SuggestionForm, TwoFactorResetForm, WorkplaceForm } from "./_components/manage-forms";
+import { AdminForm, DetailsForm, PayTypeForm, PayrollNumberForm, RateForm, StatusForm, SuggestionForm, TwoFactorResetForm, WorkplaceForm } from "./_components/manage-forms";
 import { ApprovalBadge, CategoryBadge, PhaseBadge } from "@/components/schedule/shift-badges";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,7 +20,9 @@ import { formatDateLong, formatMonthYear, formatTimeRange, localToInstant, stock
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { NotFoundError } from "@/server/errors";
-import { getEmployeeProfile } from "@/server/queries/profile";
+import { getEmployeeProfile, getEmployeeYear } from "@/server/queries/profile";
+import { ScheduleCalendar } from "@/components/schedule/schedule-calendar";
+import type { YearSummary } from "@/domain/employee-year";
 
 export const metadata: Metadata = { title: "Personalprofil" };
 
@@ -37,8 +39,12 @@ export default async function EmployeeProfilePage({
   const ym = parseMonthParam(sp.m, now);
 
   let p;
+  let year: YearSummary;
   try {
-    p = await getEmployeeProfile(getDb(), toActor(session), id, { ...ym, now });
+    [p, year] = await Promise.all([
+      getEmployeeProfile(getDb(), toActor(session), id, { ...ym, now }),
+      getEmployeeYear(getDb(), toActor(session), id, { year: ym.year, now }),
+    ]);
   } catch (e) {
     if (e instanceof NotFoundError) notFound();
     throw e;
@@ -65,7 +71,7 @@ export default async function EmployeeProfilePage({
 
       <section aria-label="Sammanfattning" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Timlön idag" value={p.currentHourlyRateOre === null ? (p.hourlyPaid ? "Saknas" : p.fixedSalary ? "Fast lön" : "Ej timlön") : `${formatSek(p.currentHourlyRateOre)}/h`} hint={!p.hourlyPaid ? "Ingår inte i timlön" : undefined} />
-        <StatCard label="Genomfört i månaden" value={formatDuration(p.summary.completedMinutes)} hint={p.category === "BOLLPLOCKARE" ? "Registrerad tid (klocka in/ut), godkänd där admin godkänt" : `${p.summary.completedCount} pass · enligt schema`} />
+        <StatCard label="Genomfört i månaden" value={formatDuration(p.summary.completedMinutes)} hint={p.category === "BOLLPLOCKARE" ? "Registrerad tid (klocka in/ut), godkänd där Admin godkänt" : `${p.summary.completedCount} pass · enligt schema`} />
         <StatCard label="Kommande i månaden" value={formatDuration(p.summary.remainingMinutes)} hint={`${p.summary.remainingCount} pass`} />
         <StatCard label="Preliminär ersättning" value={!p.hourlyPaid && p.currentHourlyRateOre === null ? "–" : formatSek(p.estimatedCompensationOre)} hint={!p.hourlyPaid && p.currentHourlyRateOre === null ? "Ingår inte i timlön" : p.shiftsMissingRate > 0 ? `Timlön saknas för ${p.shiftsMissingRate} genomförda pass` : "Genomförda pass, ej godkänd"} />
       </section>
@@ -94,6 +100,7 @@ export default async function EmployeeProfilePage({
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
                 <dt className="text-ink-muted">E-post</dt><dd>{p.email ?? "–"}</dd>
                 <dt className="text-ink-muted">Telefon</dt><dd>{p.phone ?? "–"}</dd>
+                <dt className="text-ink-muted">Anhörig</dt><dd>{p.emergencyContact ? `${p.emergencyContact.name}, ${p.emergencyContact.phone}` : "–"}</dd>
                 <dt className="text-ink-muted">Anställd sedan</dt><dd>{p.employmentStartDate ?? "–"}</dd>
                 <dt className="text-ink-muted">Inloggning</dt><dd>{p.hasAccount ? "Finns" : "Inget konto än"}</dd>
               </dl>
@@ -119,6 +126,7 @@ export default async function EmployeeProfilePage({
           <CardContent className="flex flex-col gap-5">
             {p.hourlyPaid ? <RateForm employeeId={p.employeeId} currentRate={p.currentHourlyRateOre === null ? null : `${formatSek(p.currentHourlyRateOre)}/h`} today={stockholmDateOf(now)} /> : null}
             <PayTypeForm employeeId={p.employeeId} pay={p.pay} />
+            {p.hourlyPaid ? <PayrollNumberForm employeeId={p.employeeId} value={p.payrollEmployeeNumber} /> : null}
             <DetailsForm employeeId={p.employeeId} hasAccount={p.hasAccount} values={{ firstName: p.firstName, lastName: p.lastName, email: p.email ?? "", phone: p.phone ?? "" }} />
             <WorkplaceForm
               employeeId={p.employeeId}
@@ -126,15 +134,44 @@ export default async function EmployeeProfilePage({
               missing={(["GOLFSHOP", "BOLLPLOCKARE"] as const).filter((c) => c !== p.category && !p.otherEmploymentCategories.includes(c)).map((c) => ({ value: c, label: CATEGORY_LABEL[c] }))}
             />
             <AdminForm employeeId={p.employeeId} hasAccount={p.hasAccount} isAdmin={p.accountRole === "ADMIN"} isSelf={p.userId === session.user.id} name={p.firstName} />
-            {p.category === "GOLFSHOP" && p.status === "ACTIVE" && !p.isAdmin ? <SuggestionForm employeeId={p.employeeId} name={p.firstName} included={p.inScheduleSuggestions} hasAccount={p.hasAccount} /> : null}
+            {p.status === "ACTIVE" && !p.isAdmin ? <SuggestionForm employeeId={p.employeeId} name={p.firstName} included={p.inScheduleSuggestions} hasAccount={p.hasAccount} /> : null}
             <TwoFactorResetForm employeeId={p.employeeId} name={p.firstName} enabled={p.twoFactorEnabled} isSelf={p.userId === session.user.id} />
             <StatusForm employeeId={p.employeeId} active={p.status === "ACTIVE"} endDate={p.employmentEndDate} name={p.firstName} isSelf={p.userId === session.user.id} today={stockholmDateOf(now)} />
           </CardContent>
         </Card>
 
+        <YearCard year={year} hourlyPaid={p.hourlyPaid} />
+
         <Card className="mt-6">
           <CardHeader>
-            <CardTitle>Pass i {formatMonthYear(ym.year, ym.month)}</CardTitle>
+            <CardTitle>Kalender {formatMonthYear(ym.year, ym.month)}</CardTitle>
+            <CardDescription>Klicka på ett pass för att ändra det. Byt månad uppe till höger.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ScheduleCalendar
+              ym={ym}
+              now={now}
+              emptyText="Inga pass den här månaden."
+              shiftHref={(shiftId) => `/admin/schema/pass/${shiftId}`}
+              shifts={p.shifts.map((s) => ({
+                id: s.id,
+                localDate: s.localDate,
+                startsAt: s.startsAt,
+                endsAt: s.endsAt,
+                minutes: s.minutes,
+                category: p.category,
+                phase: s.phase,
+                approvalStatus: s.approvalStatus,
+                openEnded: s.openEnded,
+                note: s.note,
+              }))}
+            />
+          </CardContent>
+        </Card>
+
+        <Card className="mt-6">
+          <CardHeader>
+            <CardTitle>Pass i {formatMonthYear(ym.year, ym.month)} som lista</CardTitle>
             <CardDescription>Varje pass med timlön och preliminär ersättning (bara genomförda pass).</CardDescription>
           </CardHeader>
           <CardContent className="p-0">
@@ -175,5 +212,46 @@ export default async function EmployeeProfilePage({
           </CardContent>
         </Card>
     </>
+  );
+}
+
+const MONTH_SHORT = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+
+/** Året i siffror: totalt och en stapel per månad (godkända timmar). Bara godkänd tid ger ersättning. */
+function YearCard({ year, hourlyPaid }: { year: YearSummary; hourlyPaid: boolean }) {
+  const max = Math.max(...year.months.map((m) => m.approvedMinutes), 1);
+  return (
+    <Card className="mt-6">
+      <CardHeader>
+        <CardTitle>Hittills {year.year}</CardTitle>
+        <CardDescription>Godkänd tid och ersättning enligt timlönen som gällde varje dag. Preliminär tid räknas inte.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-6">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard label="Genomförda pass" value={String(year.shiftsDone)} hint={`${year.shiftsUpcoming} kommande`} />
+          <StatCard label="Godkänd tid" value={formatDuration(year.approvedMinutes)} />
+          <StatCard
+            label="Godkänd ersättning"
+            value={hourlyPaid ? formatSek(year.compensationOre) : "–"}
+            hint={!hourlyPaid ? "Ingår inte i timlön" : year.entriesMissingRate > 0 ? `Timlön saknas för ${year.entriesMissingRate} dagar` : "Före skatt, utan semesterersättning"}
+          />
+          <StatCard label="Inställda / frånvaro" value={`${year.shiftsCancelled} / ${year.shiftsAbsent}`} />
+        </div>
+        <figure>
+          <figcaption className="mb-2 text-sm font-medium">Godkända timmar per månad</figcaption>
+          <ul className="grid gap-1.5">
+            {year.months.map((m) => (
+              <li key={m.month} className="grid grid-cols-[2.5rem_minmax(0,1fr)_4.5rem] items-center gap-3 text-sm">
+                <span className="text-ink-muted">{MONTH_SHORT[m.month - 1]}</span>
+                <span className="h-3 overflow-hidden rounded-full bg-stone-100" aria-hidden>
+                  <span className="block h-full rounded-full bg-brand-600" style={{ width: `${(m.approvedMinutes / max) * 100}%` }} />
+                </span>
+                <span className="text-right tabular-nums whitespace-nowrap">{m.approvedMinutes ? formatDuration(m.approvedMinutes) : "–"}</span>
+              </li>
+            ))}
+          </ul>
+        </figure>
+      </CardContent>
+    </Card>
   );
 }

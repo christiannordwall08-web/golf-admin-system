@@ -62,7 +62,7 @@ export default async function PersonReportPage({ params, searchParams }: { param
       </div>
 
       <section aria-label="Sammanfattning" className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Antal pass" value={t.sessions} hint={t.correctedSessions > 0 ? `${t.correctedSessions} korrigerade av admin` : "Inga korrigeringar"} />
+        <StatCard label="Antal pass" value={t.sessions} hint={t.correctedSessions > 0 ? `${t.correctedSessions} korrigerade av Admin` : "Inga korrigeringar"} />
         <StatCard label="Godkänd tid" value={formatDuration(t.approvedMinutes)} hint={t.pendingMinutes > 0 ? `${formatDuration(t.pendingMinutes)} väntar på godkännande` : `Registrerad: ${formatDuration(t.registeredMinutes)}`} />
         <StatCard label="Timlön" value={rate} hint={t.overtimeMinutes > 0 ? `Varav extra tid: ${formatDuration(t.overtimeMinutes)}` : "Ingen extra tid"} />
         <StatCard label="Ersättning före skatt" value={formatSek(t.totalOre)} hint={t.adjustmentOre !== 0 ? `Inklusive justering ${formatSek(t.adjustmentOre)}` : "Godkänd tid × timlön"} />

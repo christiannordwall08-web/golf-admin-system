@@ -173,7 +173,7 @@ function ClockPanelInner({ initial, token }: { initial: PanelState; token?: stri
           <p className="mt-1 text-xs text-ink-muted">Tid sedan incheckning ({hhmm(active.startedAt)})</p>
           <p className={cn("mt-3 text-sm", t.text)}>
             {active.overdue
-              ? `Är du klar? Scanna koden på skylten för att checka ut. Glömmer du det stängs passet automatiskt kl ${hhmm(active.autoCloseAt)} och admin måste granska tiden.`
+              ? `Är du klar? Scanna koden på skylten för att checka ut. Glömmer du det stängs passet automatiskt kl ${hhmm(active.autoCloseAt)} och Admin måste granska tiden.`
               : "När alla bollar är plockade scannar du koden på skylten igen för att checka ut."}
           </p>
         </div>
@@ -211,7 +211,7 @@ function ClockPanelInner({ initial, token }: { initial: PanelState; token?: stri
                   </button>
                   {state.settings.photoRequired ? (
                     <button type="button" onClick={() => setSkipPhoto((v) => !v)} className="mt-2 text-xs text-ink-muted underline">
-                      {skipPhoto ? "Jag vill ta ett foto ändå" : "Jag kan inte ta något foto (admin får veta)"}
+                      {skipPhoto ? "Jag vill ta ett foto ändå" : "Jag kan inte ta något foto (Admin får veta)"}
                     </button>
                   ) : null}
                 </>
@@ -261,9 +261,9 @@ function ClockPanelInner({ initial, token }: { initial: PanelState; token?: stri
       <section aria-label="Arbetspasset är slutfört" className="flex flex-col gap-4">
         <div className={cn("rounded-2xl border-2 p-5 text-center", fin.needsReview ? "border-orange-300 bg-orange-50" : "border-brand-300 bg-brand-50")}>
           {fin.needsReview ? <ShieldAlert className="mx-auto size-10 text-orange-700" aria-hidden /> : <CheckCircle2 className="mx-auto size-10 text-brand-700" aria-hidden />}
-          <h2 className={cn("mt-2 text-xl font-semibold", fin.needsReview ? "text-orange-900" : "text-brand-900")}>{fin.needsReview ? "Passet är utcheckat och granskas av admin" : "Bra jobbat, passet är slutfört"}</h2>
+          <h2 className={cn("mt-2 text-xl font-semibold", fin.needsReview ? "text-orange-900" : "text-brand-900")}>{fin.needsReview ? "Passet är utcheckat och granskas av Admin" : "Bra jobbat, passet är slutfört"}</h2>
           <p className={cn("mt-1 text-sm", fin.needsReview ? "text-orange-900" : "text-brand-800")}>
-            {fin.needsReview ? "Admin tittar på tiden innan den godkänns." : "Din tid är sparad och skickad till admin för godkännande."}
+            {fin.needsReview ? "Admin tittar på tiden innan den godkänns." : "Din tid är sparad och skickad till Admin för godkännande."}
           </p>
         </div>
         <dl className="grid grid-cols-2 gap-3 text-sm">
@@ -273,7 +273,7 @@ function ClockPanelInner({ initial, token }: { initial: PanelState; token?: stri
             <dt className="text-xs text-ink-muted">Registrerad arbetstid</dt>
             <dd className="mt-1 text-3xl font-semibold tabular-nums">{formatMinutes(fin.registeredMinutes)}</dd>
           </div>
-          <div className="col-span-2"><Fact label="Läge" value={"status" in fin && fin.status !== "PRELIMINARY" ? "Godkänt av admin" : "Väntar på admin"} /></div>
+          <div className="col-span-2"><Fact label="Läge" value={"status" in fin && fin.status !== "PRELIMINARY" ? "Godkänt av Admin" : "Väntar på Admin"} /></div>
         </dl>
         {fin.needsReview ? (
           <p className="rounded-xl border border-line bg-white p-3 text-sm text-ink-muted">
@@ -282,7 +282,7 @@ function ClockPanelInner({ initial, token }: { initial: PanelState; token?: stri
               : fin.reviewReasons.includes("Foto saknas") ? "det saknas ett foto"
               : fin.reviewReasons.includes("Mycket kort tid") ? "passet var väldigt kort"
               : "något ser ovanligt ut"}
-            . Du får betalt för tiden när admin har godkänt den.
+            . Du får betalt för tiden när Admin har godkänt den.
           </p>
         ) : null}
       </section>
@@ -338,7 +338,7 @@ function ClockPanelInner({ initial, token }: { initial: PanelState; token?: stri
     CLOSED_DAY: "Rangen är stängd idag.",
     CANCELLED: "Dagens pass är inställt.",
     NOT_PUBLISHED: "Dagens pass är inte publicerat än.",
-    WINDOW_ENDED: "Arbetsdagen är över. Kontakta admin om du har arbetat.",
+    WINDOW_ENDED: "Arbetsdagen är över. Kontakta Admin om du har arbetat.",
   };
   return (
     <section aria-label="Inget pass" className="flex flex-col gap-4">

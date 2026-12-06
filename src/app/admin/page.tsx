@@ -16,7 +16,12 @@ import { getDb } from "@/server/db";
 import { getAdminDashboard } from "@/server/queries/dashboard";
 import { getClosingForDate } from "@/server/services/daily-closing";
 import { getPublishDue } from "@/server/services/schedule-flow";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, MessagesSquare } from "lucide-react";
+import { BarChart } from "@/components/charts/bar-chart";
+import { addDaysToDateString } from "@/domain/time";
+import { chatViewer } from "@/server/chat-viewer";
+import { countUnreadChat } from "@/server/services/chat";
+import { getClosingsForPeriod } from "@/server/services/closing-export";
 
 export const metadata: Metadata = { title: "Översikt" };
 
@@ -30,6 +35,11 @@ export default async function AdminHome() {
   ]);
   // "Att göra": det som väntar på admin, med en knapp till rätt ställe. Visar bara det som har något att göra.
   const db = getDb();
+  const today = stockholmDateOf(now);
+  const [chatUnread, recent] = await Promise.all([
+    countUnreadChat(db, chatViewer(session)),
+    getClosingsForPeriod(db, toActor(session), { kind: "custom", from: addDaysToDateString(today, -13), to: today, label: "", key: "" }, now),
+  ]);
   const [publishDue, overtimePending, timeOffPending, needsReview] = await Promise.all([
     getPublishDue(db, now),
     db.overtimeRequest.count({ where: { status: "PENDING" } }),
@@ -43,14 +53,17 @@ export default async function AdminHome() {
     { n: overtimePending, text: (n: number) => `${n} ${n === 1 ? "rapport om extra tid väntar" : "rapporter om extra tid väntar"} på ditt svar`, href: "/admin/rapporter?extra=1#extra-tid", cta: "Svara" },
     { n: needsReview, text: (n: number) => `${n} ${n === 1 ? "bollplockarpass" : "bollplockarpass"} behöver kontrolleras`, href: "/admin/rapporter?kat=bollplockare&status=NEEDS_REVIEW", cta: "Kontrollera" },
     { n: d.actions.draftShifts, text: (n: number) => `${n} ${n === 1 ? "pass är" : "pass är"} inlagda men inte publicerade (personalen ser dem inte än)`, href: "/admin/schema", cta: "Öppna schemat" },
+    { n: chatUnread, text: (n: number) => `${n} ${n === 1 ? "oläst meddelande" : "olästa meddelanden"} i chatten`, href: "/admin/chatt", cta: "Läs" },
   ].filter((t) => t.n > 0);
+  const hour = Number(new Intl.DateTimeFormat("sv-SE", { hour: "numeric", timeZone: "Europe/Stockholm" }).format(now));
+  const greeting = hour < 10 ? "God morgon" : hour >= 18 ? "God kväll" : "Hej";
   const ongoing = d.today.filter((s) => s.phase === "ONGOING").length;
   const todayPeople = new Set(d.today.map((s) => s.employeeId)).size;
 
   return (
     <>
       <PageHeader
-        title={`Hej ${session.user.firstName ?? "Admin"}`}
+        title={`${greeting} ${session.user.firstName ?? ""}`.trim()}
         description={`Översikt över personal, timmar och schema · ${formatMonthYear(d.year, d.month)}`}
         actions={
           <>
@@ -76,8 +89,32 @@ export default async function AdminHome() {
         ) : null}
       </Card>
 
+      <section aria-label="Idag" className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rise-in"><StatCard label="Jobbar idag" value={todayPeople} icon={CalendarClock} hint={`${d.today.length} pass · ${ongoing} pågår just nu enligt schema`} /></div>
+        <div className="rise-in [animation-delay:60ms]"><StatCard label="Dagens summa" value={closingToday ? formatSek(closingToday.dayTotalOre) : "–"} icon={Wallet} hint={closingToday ? "Från dagens dagsavslut" : "Inget dagsavslut inskickat än"} /></div>
+        <div className="rise-in [animation-delay:120ms]"><StatCard label="Att svara på" value={d.actions.openSwapRequests + timeOffPending + overtimePending} icon={Repeat} hint="Byten, ledighet och extra tid" /></div>
+        <div className="rise-in [animation-delay:180ms]"><StatCard label="Olästa i chatten" value={chatUnread} icon={MessagesSquare} hint="Från personal och grupper" /></div>
+      </section>
+
+      <Card className="mb-6">
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
+          <div><CardTitle>Omsättning, senaste två veckorna</CardTitle><CardDescription>Dagens summa ur dagsavsluten. Streckad linje = avslut saknas.</CardDescription></div>
+          <Link href="/admin/ekonomi" className={buttonVariants({ variant: "secondary", size: "sm" })}>Ekonomi <ArrowRight className="size-4" aria-hidden /></Link>
+        </CardHeader>
+        <CardContent>
+          <BarChart
+            title="Omsättning per dag, senaste två veckorna"
+            data={recent.days.map((x) => ({ key: x.date, label: `${Number(x.date.slice(8))}/${Number(x.date.slice(5, 7))}`, value: x.totalOre, detail: x.missing ? "avslut saknas" : undefined }))}
+            formatValue={formatSek}
+            formatAxis={(v) => (v >= 1_000_00 ? `${Math.round(v / 1_000_00)} tkr` : `${Math.round(v / 100)} kr`)}
+            labelEvery={2}
+            emptyText="Inga dagsavslut de senaste två veckorna."
+          />
+        </CardContent>
+      </Card>
+
       <details className="group mb-6 rounded-card border border-line bg-white shadow-card">
-        <summary className="cursor-pointer px-5 py-3 text-sm font-medium text-ink-muted">Siffror för månaden (tryck för att visa)</summary>
+        <summary className="cursor-pointer px-5 py-3 text-sm font-medium text-ink-muted">Fler siffror för månaden</summary>
       <section aria-label="Nyckeltal" className="grid gap-4 p-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Personer (aktiva)" value={d.employees.total} icon={Users} hint={`Golfshop ${d.employees.golfshop} · Bollplockare ${d.employees.bollplockare} · Admin ${d.employees.admins} (anställningar)`} />
         <StatCard label="Schemalagda idag" value={todayPeople} icon={CalendarClock} hint={`${d.today.length} pass`} />

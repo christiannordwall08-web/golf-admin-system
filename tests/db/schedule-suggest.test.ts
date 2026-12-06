@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { dbDateToString } from "@/domain/time";
 import { ForbiddenError, ValidationError } from "@/server/errors";
 import { saveMyAvailability } from "@/server/services/availability";
+import { setDayOverride } from "@/modules/bollplockare/server/settings";
 import { setInScheduleSuggestions } from "@/server/services/employee-admin";
 import { listMyNotifications } from "@/server/services/notifications";
 import { applyScheduleSuggestion, getScheduleSuggestion } from "@/server/services/schedule-suggest";
@@ -30,9 +31,8 @@ async function world() {
 }
 
 describe("vem som ingår", () => {
-  it("bara golfshopens anställda med konto, och bara Admin väljer", async () => {
+  it("bara anställda med konto, och bara Admin väljer", async () => {
     const w = await world();
-    await expect(setInScheduleSuggestions(db, w.admin, w.ball.employee.id, true)).rejects.toThrow(/bara golfshopens/);
     const noAccount = await makeEmployee(db, { firstName: "Utan", lastName: "Konto", category: "GOLFSHOP", withUser: false });
     await expect(setInScheduleSuggestions(db, w.admin, noAccount.employee.id, true)).rejects.toThrow(/inget konto/);
     await expect(setInScheduleSuggestions(db, w.act(w.hanna.user!), w.hanna.employee.id, false)).rejects.toBeInstanceOf(ForbiddenError);
@@ -146,5 +146,28 @@ describe("lägga in förslaget", () => {
     expect(r.created).toBe(0);
     expect(r.skipped).toHaveLength(16);
     expect(r.skipped[0].reason).toMatch(/låst/);
+  });
+});
+
+describe("schemaförslag för bollplockare", () => {
+  it("egen grupp, följer rangens öppettider och föreslår inte stängda dagar", async () => {
+    const w = await world();
+    const mk = (n: string) => makeEmployee(db, { firstName: n, lastName: "B", category: "BOLLPLOCKARE" });
+    const [ali, ebba] = [await mk("Ali"), await mk("Ebba")];
+    for (const b of [ali, ebba]) await setInScheduleSuggestions(db, w.admin, b.employee.id, true);
+    await setDayOverride(db, w.admin, { date: "2026-12-05", closed: true });
+    const params = { ...PARAMS, category: "BOLLPLOCKARE" as const, perDay: 1 };
+    const v = await getScheduleSuggestion(db, w.admin, params, NOW);
+    expect(v.people.map((p) => p.name).sort()).toEqual(["Ali B", "Ebba B"]); // inga juniorer, inte Bo (ej vald)
+    expect(v.dayCount).toBe(7); // åtta helgdagar, lördag 5/12 stängd
+    expect(v.suggestion.assignments.some((a) => a.date === "2026-12-05")).toBe(false);
+    expect(v.people.map((p) => p.added).sort()).toEqual([3, 4]);
+
+    const r = await applyScheduleSuggestion(db, w.admin, params, NOW);
+    expect(r.created).toBe(7);
+    const shifts = await db.shift.findMany({ where: { category: "BOLLPLOCKARE" } });
+    expect(shifts.every((s) => s.openEnded && s.publicationStatus === "DRAFT")).toBe(true);
+    // Golfshopens förslag påverkas inte av bollplockarna.
+    expect((await getScheduleSuggestion(db, w.admin, PARAMS, NOW)).people).toHaveLength(4);
   });
 });

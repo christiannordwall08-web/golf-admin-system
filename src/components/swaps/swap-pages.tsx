@@ -36,9 +36,9 @@ export function SwapStatusBadge({ status }: { status: SwapRow["status"] }) {
 function statusExplanation(r: SwapRow, canRespond: boolean): string {
   switch (r.status) {
     case "AWAITING_COLLEAGUE":
-      return canRespond ? "Förfrågan väntar på ditt svar nedan. Inget ändras i schemat förrän admin har godkänt." : `Väntar på svar från ${r.colleague ?? "någon av kollegorna"}. Passen ändras inte förrän admin har godkänt.`;
+      return canRespond ? "Förfrågan väntar på ditt svar nedan. Inget ändras i schemat förrän Admin har godkänt." : `Väntar på svar från ${r.colleague ?? "någon av kollegorna"}. Passen ändras inte förrän Admin har godkänt.`;
     case "AWAITING_ADMIN":
-      return r.kind === "CHANGE" ? "Väntar på att admin avgör." : `${r.colleague ?? "En kollega"} har tackat ja. Nu väntar det på att admin godkänner. Passen ändras först då.`;
+      return r.kind === "CHANGE" ? "Väntar på att Admin avgör." : `${r.colleague ?? "En kollega"} har tackat ja. Nu väntar det på att Admin godkänner. Passen ändras först då.`;
     case "APPROVED":
       return r.kind === "CHANGE" ? "Admin har godkänt ändringsbegäran." : "Godkänt av admin. Schemat är uppdaterat.";
     case "DECLINED_BY_COLLEAGUE":
@@ -71,7 +71,7 @@ export async function SwapListPage({ actor, category, base }: { actor: Actor; ca
   );
   return (
     <>
-      <PageHeader title="Passbyten" description="Be en kollega ta ditt pass, eller byt pass med en kollega. Kollegan svarar och admin godkänner." actions={<Link href={`${base}/ny`} className={buttonVariants({ variant: "primary" })}>Nytt passbyte</Link>} />
+      <PageHeader title="Passbyten" description="Be en kollega ta ditt pass, eller byt pass med en kollega. Kollegan svarar och Admin godkänner." actions={<Link href={`${base}/ny`} className={buttonVariants({ variant: "primary" })}>Nytt passbyte</Link>} />
       {waiting.length > 0 ? (
         <Card className="mb-6 border-warning-200">
           <CardContent className="p-0">
@@ -91,7 +91,7 @@ export async function SwapListPage({ actor, category, base }: { actor: Actor; ca
       <Card>
         <CardContent className="p-0">
           <h2 className="border-b border-line px-4 py-2 text-sm font-semibold">Mina förfrågningar</h2>
-          {mine.length === 0 ? <EmptyState icon={ArrowLeftRight} title="Inga passbyten ännu">Du kan be en kollega ta ett pass, byta pass med en kollega eller be admin om en ändring.</EmptyState> : <ul className="divide-y divide-line">{mine.map((r) => <Row key={r.id} r={r} />)}</ul>}
+          {mine.length === 0 ? <EmptyState icon={ArrowLeftRight} title="Inga passbyten ännu">Du kan be en kollega ta ett pass, byta pass med en kollega eller be Admin om en ändring.</EmptyState> : <ul className="divide-y divide-line">{mine.map((r) => <Row key={r.id} r={r} />)}</ul>}
         </CardContent>
       </Card>
     </>
@@ -171,7 +171,7 @@ export async function SwapDetailPage({ actor, id, category, backHref, admin = fa
           <form action={respondSwapAction} className="flex flex-col gap-3">
             <input type="hidden" name="id" value={id} /><input type="hidden" name="category" value={cat} />
             <input name="comment" maxLength={500} placeholder="Valfri kommentar" className="h-10 rounded-lg border border-line bg-white px-3 text-sm" />
-            <p className="text-xs text-ink-muted">Passen ändras först när admin har godkänt.</p>
+            <p className="text-xs text-ink-muted">Passen ändras först när Admin har godkänt.</p>
             <div className="grid grid-cols-2 gap-3">
               <Button type="submit" name="decision" value="accept" size="lg">{r.kind === "EXCHANGE" ? "Ja, vi byter" : "Ja, jag tar det"}</Button>
               <Button type="submit" name="decision" value="decline" variant="secondary" size="lg">Nej</Button>
@@ -219,7 +219,7 @@ export async function SwapDetailPage({ actor, id, category, backHref, admin = fa
       {d.canCancel ? (
         <form action={cancelSwapAction}>
           <input type="hidden" name="id" value={id} /><input type="hidden" name="category" value={cat} />
-          <ConfirmSubmitButton variant="ghost" confirmText="Avbryta förfrågan? Kollegan och admin får veta det." pendingText="Avbryter…">Avbryt förfrågan</ConfirmSubmitButton>
+          <ConfirmSubmitButton variant="ghost" confirmText="Avbryta förfrågan? Kollegan och Admin får veta det." pendingText="Avbryter…">Avbryt förfrågan</ConfirmSubmitButton>
         </form>
       ) : null}
     </div>

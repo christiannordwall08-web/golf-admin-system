@@ -23,7 +23,7 @@ export const metadata: Metadata = { title: "Schemaförslag" };
 
 const ym = (year: number, month: number) => `${year}-${String(month).padStart(2, "0")}`;
 
-type SP = { m?: string; dagar?: string | string[]; antal?: string; fran?: string; till?: string; roda?: string; go?: string; fel?: string };
+type SP = { kat?: string; m?: string; dagar?: string | string[]; antal?: string; fran?: string; till?: string; roda?: string; go?: string; fel?: string };
 
 function parse(sp: SP, now: Date): SuggestParams {
   const cur = stockholmYearMonth(now);
@@ -31,8 +31,10 @@ function parse(sp: SP, now: Date): SuggestParams {
   const m = /^(\d{4})-(\d{2})$/.exec(sp.m ?? "");
   const base = m ? { year: Number(m[1]), month: Number(m[2]) } : next;
   const days = (Array.isArray(sp.dagar) ? sp.dagar : sp.dagar ? sp.dagar.split(",") : ["6", "7"]).map(Number).filter((d) => d >= 1 && d <= 7);
+  const ball = sp.kat === "bollplockare";
   return {
     ...base,
+    category: ball ? "BOLLPLOCKARE" : "GOLFSHOP",
     weekdays: days.length > 0 ? [...new Set(days)].sort() : [6, 7],
     perDay: Math.min(6, Math.max(1, Number(sp.antal) || 2)),
     from: /^\d{2}:\d{2}$/.test(sp.fran ?? "") ? (sp.fran as string) : "11:00",
@@ -66,16 +68,26 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
   const byDate = new Map<string, NonNullable<typeof view>["suggestion"]["assignments"]>();
   for (const a of view?.suggestion.assignments ?? []) byDate.set(a.date, [...(byDate.get(a.date) ?? []), a]);
   const name = new Map((view?.people ?? []).map((x) => [x.personId, x.name]));
-  const hidden = { year: p.year, month: p.month, weekdays: p.weekdays.join(","), perDay: p.perDay, from: p.from, to: p.to, holidays: p.includeHolidays ? "1" : "0" };
+  const ball = p.category === "BOLLPLOCKARE";
+  const group = ball ? "bollplockarna" : "juniorerna";
+  const kat = ball ? "bollplockare" : "golfshop";
+  const hidden = { kat, year: p.year, month: p.month, weekdays: p.weekdays.join(","), perDay: p.perDay, from: p.from, to: p.to, holidays: p.includeHolidays ? "1" : "0" };
 
   return (
     <>
-      <Link href={`/admin/schema?kat=golfshop&m=${ym(p.year, p.month)}`} className="mb-3 inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink"><ArrowLeft className="size-4" aria-hidden /> Schema</Link>
-      <PageHeader title="Schemaförslag" description="Systemet föreslår en rättvis fördelning av golfshopens pass. Du granskar, och bestämmer själv vad som läggs in." />
+      <Link href={`/admin/schema?kat=${kat}&m=${ym(p.year, p.month)}`} className="mb-3 inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink"><ArrowLeft className="size-4" aria-hidden /> Schema</Link>
+      <PageHeader title="Schemaförslag" description={`Systemet föreslår en rättvis fördelning av ${ball ? "bollplockarnas" : "golfshopens"} pass. Du granskar, och bestämmer själv vad som läggs in.`} />
+
+      <div className="mb-4 flex flex-wrap gap-2" role="navigation" aria-label="Grupp">
+        {(["golfshop", "bollplockare"] as const).map((k) => (
+          <Link key={k} href={`/admin/schema/forslag?kat=${k}&m=${ym(p.year, p.month)}`} aria-current={kat === k ? "page" : undefined} className={kat === k ? "rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white" : "rounded-full border border-line bg-white px-3.5 py-1.5 text-sm font-medium text-ink-muted hover:bg-brand-50"}>{k === "golfshop" ? "Golfshop" : "Bollplockare"}</Link>
+        ))}
+      </div>
 
       <Notice tone="info" title="Så fungerar det" className="mb-6">
         <ul className="mt-1 list-disc pl-5">
-          <li>Förslaget gäller bara de juniorer du valt (under <Link href="/admin/personal" className="underline">Personal</Link>, personens profil, Schemaförslag).</li>
+          <li>Förslaget gäller bara de {group} du valt (under <Link href="/admin/personal" className="underline">Personal</Link>, personens profil, Schemaförslag).</li>
+          {ball ? <li>Bollplockarnas pass följer rangens öppettider. Dagar då rangen är stängd föreslås inte.</li> : null}
           <li>Det tar hänsyn till deras önskemål, ledighet, pass som redan ligger inne och hur många pass och helger de haft de senaste månaderna.</li>
           <li>Inget skickas, publiceras eller fastställs. Du lägger in förslaget som <b>utkast</b> och kan ändra allt innan du publicerar.</li>
         </ul>
@@ -84,10 +96,11 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
       {error ? <Notice tone="danger" className="mb-4">{error.slice(0, 300)}</Notice> : null}
 
       <Card className="mb-6">
-        <CardHeader><CardTitle>1. Vad ska bemannas?</CardTitle><CardDescription>Välj månad och vilka dagar som behöver juniorer.</CardDescription></CardHeader>
+        <CardHeader><CardTitle>1. Vad ska bemannas?</CardTitle><CardDescription>Välj månad och vilka dagar som behöver {group}.</CardDescription></CardHeader>
         <CardContent>
           <form method="get" className="flex flex-col gap-4">
             <input type="hidden" name="go" value="1" />
+            <input type="hidden" name="kat" value={kat} />
             <div className="grid gap-4 sm:grid-cols-4">
               <div>
                 <Label htmlFor="m">Månad</Label>
@@ -99,14 +112,20 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
                 <Label htmlFor="antal">Personer per dag</Label>
                 <Input id="antal" name="antal" type="number" min={1} max={6} defaultValue={p.perDay} />
               </div>
-              <div>
-                <Label htmlFor="fran">Från</Label>
-                <Input id="fran" name="fran" type="time" defaultValue={p.from} />
-              </div>
-              <div>
-                <Label htmlFor="till">Till</Label>
-                <Input id="till" name="till" type="time" defaultValue={p.to} />
-              </div>
+              {ball ? (
+                <p className="self-end pb-2 text-sm text-ink-muted sm:col-span-2">Tiden följer rangens öppettider varje dag.</p>
+              ) : (
+                <>
+                  <div>
+                    <Label htmlFor="fran">Från</Label>
+                    <Input id="fran" name="fran" type="time" defaultValue={p.from} />
+                  </div>
+                  <div>
+                    <Label htmlFor="till">Till</Label>
+                    <Input id="till" name="till" type="time" defaultValue={p.to} />
+                  </div>
+                </>
+              )}
             </div>
             <fieldset>
               <legend className="mb-1 text-sm font-medium">Dagar som ska bemannas</legend>
@@ -127,7 +146,7 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
 
       {view ? (
         view.people.length === 0 ? (
-          <Notice tone="warning" title="Ingen ingår i schemaförslag än">Välj vilka juniorer som ska ingå under Personal, personens profil, Schemaförslag. De måste ha ett konto.</Notice>
+          <Notice tone="warning" title="Ingen ingår i schemaförslag än">Välj vilka {group} som ska ingå under Personal, personens profil, Schemaförslag. De måste ha ett konto.</Notice>
         ) : (
           <>
             <Card className="mb-6">
@@ -135,14 +154,14 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
               <CardContent className="p-0">
                 <TableWrap className="rounded-none border-0 shadow-none">
                   <Table>
-                    <thead><tr><Th>Person</Th><Th align="right">Nya pass</Th><Th align="right">Totalt i månaden</Th><Th align="right">Timmar (nya)</Th><Th align="right">Helgpass</Th><Th>Önskemål</Th></tr></thead>
+                    <thead><tr><Th>Person</Th><Th align="right">Nya pass</Th><Th align="right">Totalt i månaden</Th>{ball ? null : <Th align="right">Timmar (nya)</Th>}<Th align="right">Helgpass</Th><Th>Önskemål</Th></tr></thead>
                     <tbody>
                       {view.people.map((x) => (
                         <tr key={x.personId}>
                           <Td className="font-medium">{x.name}</Td>
                           <Td align="right">{x.added}</Td>
                           <Td align="right">{x.total}</Td>
-                          <Td align="right">{formatDuration(x.addedMinutes)}</Td>
+                          {ball ? null : <Td align="right">{formatDuration(x.addedMinutes)}</Td>}
                           <Td align="right">{x.weekendTotal}</Td>
                           <Td>
                             {x.submitted ? <Badge tone="success">Lämnat</Badge> : <Badge tone="warning">Inte lämnat</Badge>}
@@ -195,7 +214,7 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
                     <ConfirmSubmitButton confirmText={`Lägga in ${view.suggestion.assignments.length} pass som utkast i schemat för ${formatMonthYear(p.year, p.month)}? Inget publiceras.`} pendingText="Lägger in…">
                       Lägg in som utkast
                     </ConfirmSubmitButton>
-                    <Link href={`/admin/schema/forslag?m=${ym(p.year, p.month)}`} className="text-sm text-ink-muted underline">Börja om</Link>
+                    <Link href={`/admin/schema/forslag?kat=${kat}&m=${ym(p.year, p.month)}`} className="text-sm text-ink-muted underline">Börja om</Link>
                   </form>
                 </CardContent>
               </Card>

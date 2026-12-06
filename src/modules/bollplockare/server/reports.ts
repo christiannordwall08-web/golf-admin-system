@@ -1,3 +1,4 @@
+import { HOLIDAY_PAY_PERCENT, holidayPayOre } from "@/domain/payroll-export";
 import { type WorkCategory, can } from "@/domain/roles";
 import { compensationOre } from "@/domain/money";
 import { type RatePeriod, resolveRateForDate } from "@/domain/pay-rates";
@@ -172,7 +173,11 @@ export const CSV_HEADER = [
   "Anställd", "Datum", "Arbetskategori", "Rangens stängningstid", "Incheckning", "Utcheckning", "Total tid (min)", "Obetald rast (min)",
   "Registrerad tid (min)", "Registrerad tid (tim)", "Godkänd tid (min)", "Godkänd tid (tim)", "Status", "Kräver granskning",
   "Geografiska avvikelser (antal)", "Manuellt korrigerad", "Timlön (kr)", "Ersättning (kr)", "Övertid (min)",
+  // Procentregeln (semesterlagen): visas som kontroll. Lönesystemet räknar den själv, lägg inte in den två gånger.
+  `Semesterersättning ${HOLIDAY_PAY_PERCENT} % (kr)`,
 ] as const;
+
+const holidayOre = (ore: number | null) => (ore === null ? null : holidayPayOre(ore));
 
 const STATUS_SV: Record<WorkEntryStatus, string> = { PRELIMINARY: "Preliminär", APPROVED: "Godkänd", CORRECTED: "Korrigerad och godkänd", ABSENT: "Frånvaro", VOID: "Ogiltig" };
 export const statusLabel = (s: WorkEntryStatus) => STATUS_SV[s];
@@ -187,11 +192,11 @@ export function workEntriesToCsv(rows: readonly WorkEntryRow[], adjustments: rea
       r.startedAt ? formatTime(r.startedAt) : "", r.endedAt ? formatTime(r.endedAt) : r.open ? "Pågår" : "",
       r.totalMinutes, r.pausedMinutes, r.registeredMinutes, hoursFromMinutes(r.registeredMinutes),
       r.approvedMinutes, hoursFromMinutes(r.approvedMinutes), statusLabel(r.status), r.needsReview, r.pauseCount, r.corrected,
-      kr(r.hourlyRateOre), kr(r.compensationOre), r.overtimeMinutes,
+      kr(r.hourlyRateOre), kr(r.compensationOre), r.overtimeMinutes, kr(holidayOre(r.compensationOre)),
     ]).concat(
       // Justeringar i låst månad: egna rader som tydligt kallas justering. Tid och belopp är plus eller minus.
       adjustments.map((a) => [
-        a.employeeName, a.date, "", "", "", "", "", "", "", "", a.minutesDelta, hoursFromMinutes(a.minutesDelta), `Justering: ${a.reason}`, false, 0, false, "", kr(a.amountDeltaOre), "",
+        a.employeeName, a.date, "", "", "", "", "", "", "", "", a.minutesDelta, hoursFromMinutes(a.minutesDelta), `Justering: ${a.reason}`, false, 0, false, "", kr(a.amountDeltaOre), "", kr(holidayOre(a.amountDeltaOre)),
       ]),
     ),
   );
@@ -211,9 +216,9 @@ export function workEntriesToSheet(
       r.startedAt ? formatTime(r.startedAt) : "", r.endedAt ? formatTime(r.endedAt) : r.open ? "Pågår" : "",
       r.totalMinutes, r.pausedMinutes, r.registeredMinutes, hours(r.registeredMinutes),
       r.approvedMinutes, hours(r.approvedMinutes), statusLabel(r.status), r.needsReview, r.pauseCount, r.corrected,
-      kr(r.hourlyRateOre), kr(r.compensationOre), r.overtimeMinutes,
+      kr(r.hourlyRateOre), kr(r.compensationOre), r.overtimeMinutes, kr(holidayOre(r.compensationOre)),
     ]),
-    ...adjustments.map((a) => [a.employeeName, a.date, "", "", "", "", "", "", "", "", a.minutesDelta, hours(a.minutesDelta), `Justering: ${a.reason}`, false, 0, false, null, kr(a.amountDeltaOre), null]),
+    ...adjustments.map((a) => [a.employeeName, a.date, "", "", "", "", "", "", "", "", a.minutesDelta, hours(a.minutesDelta), `Justering: ${a.reason}`, false, 0, false, null, kr(a.amountDeltaOre), null, kr(holidayOre(a.amountDeltaOre))]),
   ];
 }
 

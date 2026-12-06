@@ -15,9 +15,31 @@ model Notification {
   readAt     DateTime?        @db.Timestamptz(3)
   createdAt  DateTime         @default(now()) @db.Timestamptz(3)
 
+  /// När notisen skickades som pushnotis (null = inte skickad, eller push är avstängt).
+  pushedAt   DateTime?        @db.Timestamptz(3)
+
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([userId, readAt, createdAt])
+}
+
+/// En telefon eller webbläsare som tar emot pushnotiser för en användare. Bara push-tjänstens adress och nycklar sparas,
+/// inget om enheten utöver en kort beskrivning. Tas bort när användaren stänger av push eller tjänsten säger att den är borta.
+model PushSubscription {
+  id          String    @id @default(cuid())
+  userId      String
+  /// Push-tjänstens adress (https, bara kända push-tjänster godtas).
+  endpoint    String    @unique
+  p256dh      String
+  auth        String
+  /// T.ex. "iPhone" eller "Chrome på Mac" (för listan i Mitt konto).
+  label       String?
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  lastSentAt  DateTime? @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 /// Append-only (trigger i databasen förbjuder UPDATE/DELETE). Skriv aldrig lösenord,

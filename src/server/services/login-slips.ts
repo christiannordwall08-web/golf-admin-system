@@ -19,7 +19,7 @@ import type { Actor } from "./pay-rates";
 export const LOGIN_SLIP_DAYS = 3;
 
 const hashSlip = (token: string) => createHash("sha256").update(token).digest("hex");
-export const LOGIN_SLIP_BAD = "Lappen fungerar inte längre. Be admin om en ny.";
+export const LOGIN_SLIP_BAD = "Lappen fungerar inte längre. Be Admin om en ny.";
 
 export async function createLoginSlip(
   db: PrismaClient,

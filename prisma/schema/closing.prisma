@@ -18,6 +18,8 @@ model DailyClosing {
   dayTotalOre          Int
   /// Valfri kommentar från den som skickade in.
   note                 String?
+  /// Skärpa mätt i webbläsaren (Laplace-varians, src/domain/image-sharpness.ts). Under gränsen märks avslutet "Kan vara suddig". Null = inte mätt.
+  sharpnessScore       Int?
   status               DailyClosingStatus @default(SUBMITTED)
   uploadedAt           DateTime           @default(now()) @db.Timestamptz(3)
   reviewedAt           DateTime?          @db.Timestamptz(3)

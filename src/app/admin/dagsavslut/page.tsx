@@ -17,6 +17,7 @@ import { formatDateLong, formatDateShort, formatMonthYear, formatTime, localToIn
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { getClosingsArchive, getClosingsMonth } from "@/server/services/daily-closing";
+import { periodQuery, quickPeriods } from "@/domain/report-period";
 import { markReviewedAction } from "./actions";
 
 export const metadata: Metadata = { title: "Dagsavslut" };
@@ -41,6 +42,22 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
         description={`Bilder och dagens summa som personalen skickat in · ${formatMonthYear(ym.year, ym.month)}`}
         actions={<MonthNav basePath="/admin/dagsavslut" params={{ anstalld: person?.id }} ym={ym} now={now} />}
       />
+
+      <Card className="mb-6 p-4">
+        <h2 className="text-sm font-semibold">Underlag till redovisningen</h2>
+        <p className="mt-0.5 text-xs text-ink-muted">Ett paket per vecka eller månad: PDF med sammanställning och alla bilder, och Excel med summa per dag. Ladda ner och skicka till redovisningsfirman. Saknade och suddiga avslut är märkta.</p>
+        <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {quickPeriods(now).map(({ label, period }) => (
+            <li key={label} className="flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2 text-sm">
+              <span><span className="font-medium">{label}</span><span className="block text-xs text-ink-muted">{period.label}</span></span>
+              <span className="flex gap-2">
+                <a href={`/admin/dagsavslut/export?${periodQuery(period)}&format=pdf`} className="font-medium text-brand-700 hover:underline">PDF</a>
+                <a href={`/admin/dagsavslut/export?${periodQuery(period)}&format=xlsx`} className="font-medium text-brand-700 hover:underline">Excel</a>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </Card>
 
       <div className="mb-6 flex flex-col gap-4 rounded-card border border-line bg-white p-4 shadow-card">
         <form method="get" className="flex flex-wrap items-end gap-3">
@@ -130,6 +147,7 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
                       <p className="mt-1 tabular-nums">Summa: <b>{formatSek(c.dayTotalOre)}</b>{i > 0 ? <span className="ml-2 text-ink-muted">(tidigare inskickat)</span> : null}</p>
                       {c.note ? <p className="mt-1 italic text-ink-muted">”{c.note}”</p> : null}
                       <div className="mt-3 flex flex-wrap items-center gap-2">
+                        {c.blurry ? <Badge tone="warning">Kan vara suddig: kontrollera siffrorna</Badge> : null}
                         {c.status === "REVIEWED" ? (
                           <Badge tone="success">Granskat av {c.reviewedByName}{c.reviewedAt ? ` ${formatDateShort(c.reviewedAt)}` : ""}</Badge>
                         ) : (
@@ -140,6 +158,7 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
                         )}
                         <a href={`/api/dagsavslut/${c.id}/bild`} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-brand-700 hover:underline">Öppna bild</a>
                         <a href={`/api/dagsavslut/${c.id}/bild?ladda=1`} className="text-sm font-medium text-brand-700 hover:underline">Ladda ner</a>
+                        <a href={`/api/dagsavslut/${c.id}/pdf`} className="text-sm font-medium text-brand-700 hover:underline">PDF</a>
                       </div>
                     </div>
                   </li>

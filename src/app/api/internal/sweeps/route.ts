@@ -6,6 +6,7 @@ import { getStorage } from "@/server/storage/file-storage";
 import { registerScheduledTime } from "@/server/services/payroll";
 import { runMonthEndSweeps } from "@/server/services/monthly-report";
 import { runScheduleSweeps } from "@/server/services/schedule-flow";
+import { deliverPendingPush, pushConfig, webPushSender } from "@/server/services/push";
 
 /**
  * Schemalagda kontroller (påminnelser, uteblivna incheckningar, rensning av gamla foton och positioner). Hämtar även Golfshops tid från schemat. Anropas av en cron-tjänst:
@@ -28,5 +29,8 @@ export async function POST(request: Request) {
   const scheduleFlow = await runScheduleSweeps(db);
   // Vid månadsskiftet: föregående månads rapport är klar att granska.
   const monthEnd = await runMonthEndSweeps(db);
-  return Response.json({ ...result, scheduledTime, scheduleFlow, monthEnd }, { headers: { "Cache-Control": "no-store" } });
+  // Pushnotiser som inte hann skickas direkt (t.ex. vid en omstart). Gör ingenting om push inte är påslaget.
+  const config = pushConfig();
+  const push = config ? await deliverPendingPush(db, webPushSender(config)) : null;
+  return Response.json({ ...result, scheduledTime, scheduleFlow, monthEnd, push }, { headers: { "Cache-Control": "no-store" } });
 }

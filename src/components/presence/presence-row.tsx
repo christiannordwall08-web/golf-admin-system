@@ -29,7 +29,7 @@ export function PresenceRow({ entryId, name, since, active, status, byName, note
           {asking ? (
             <>
               <Input name="note" required minLength={3} maxLength={200} placeholder="Vad ser du? (till exempel: finns inte på rangen)" className="h-9 max-w-xs flex-1 text-sm" aria-label="Förklaring" autoFocus />
-              <Button type="submit" name="status" value="MISSING" size="sm" variant="danger">Skicka till admin</Button>
+              <Button type="submit" name="status" value="MISSING" size="sm" variant="danger">Skicka till Admin</Button>
               <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(false)}>Avbryt</Button>
             </>
           ) : (

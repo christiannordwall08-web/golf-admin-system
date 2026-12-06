@@ -17,8 +17,8 @@ import { formatDateShort, formatTime } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError } from "@/server/errors";
-import { getOpenShiftForAdmin } from "@/server/services/open-shifts";
-import { assignOpenShiftAction, cancelOpenShiftAction } from "../actions";
+import { getOpenShiftForAdmin, listOpenShiftCandidates } from "@/server/services/open-shifts";
+import { assignOpenShiftAction, assignOpenShiftToAction, cancelOpenShiftAction } from "../actions";
 
 export const metadata: Metadata = { title: "Ledigt pass" };
 
@@ -48,6 +48,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   });
   if (!os) notFound();
   const pending = os.claims.filter((c) => c.status === "PENDING");
+  const candidates = os.status === "OPEN" ? await listOpenShiftCandidates(getDb(), toActor(session), os.id) : [];
+  const groupLabel = os.category === "GOLFSHOP" ? "butiken" : "bollplockarna";
 
   return (
     <div className="mx-auto w-full max-w-2xl">
@@ -129,6 +131,45 @@ export default async function Page({ params, searchParams }: { params: Promise<{
           )}
         </CardContent>
       </Card>
+
+      {os.status === "OPEN" ? (
+        <Card className="mb-4">
+          <CardContent className="p-0">
+            <div className="border-b border-line px-5 py-3">
+              <h2 className="text-sm font-semibold">Välj själv bland alla i {groupLabel}</h2>
+              <p className="text-sm text-ink-muted">Överst de som kan ta passet och har minst antal pass den månaden. Den som inte anmält sig själv bekräftar passet i sitt schema.</p>
+            </div>
+            {candidates.length === 0 ? (
+              <EmptyState icon={Users} title={`Inga aktiva anställda i ${groupLabel}`} />
+            ) : (
+              <ul className="divide-y divide-line">
+                {candidates.map((c) => (
+                  <li key={c.employeeId} className={`flex flex-wrap items-center gap-3 px-5 py-3 ${c.blockedBy ? "opacity-60" : ""}`}>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-medium">{c.name}</span>
+                      <span className="block text-sm text-ink-muted">
+                        {c.shiftsThisMonth} pass den månaden
+                        {c.blockedBy ? ` · ${c.blockedBy}` : ""}
+                        {!c.hasLogin ? " · Ingen inloggning (får ingen notis)" : ""}
+                      </span>
+                    </span>
+                    {c.claimed ? <Badge tone="info">Intresseanmäld</Badge> : null}
+                    {c.blockedBy ? null : (
+                      <form action={assignOpenShiftToAction}>
+                        <input type="hidden" name="id" value={os.id} />
+                        <input type="hidden" name="employeeId" value={c.employeeId} />
+                        <SubmitButton size="sm" variant={c.claimed ? "primary" : "secondary"} pendingText="Tillsätter…">
+                          Ge passet
+                        </SubmitButton>
+                      </form>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
 
       {os.status === "OPEN" ? (
         <Card>

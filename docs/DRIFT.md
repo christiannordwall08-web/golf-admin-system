@@ -25,7 +25,7 @@ Välj region i EU/Sverige (personuppgifter, se docs/BOLLPLOCKARE-INCHECKNING.md 
 | `DATABASE_URL` | `postgresql://användare:lösenord@värd:5432/golf_admin` |
 | `APP_URL` | Appens publika adress, t.ex. `https://golf.example.se` |
 | `SWEEP_SECRET` | Minst 24 slumpade tecken. Utan värde är den schemalagda vägen avstängd (404). |
-| `APP_SECRET` | Minst 32 slumpade tecken (`openssl rand -base64 48`). Krypterar tvåfaktorshemligheter och signerar inloggningssteget. **Krävs för tvåfaktor. Byt den aldrig efter att någon slagit på tvåfaktor** (då måste alla nollställas). Spara den på ett säkert ställe, med backupen. |
+| `APP_SECRET` | Minst 32 slumpade tecken (`openssl rand -base64 48`). Krypterar tvåfaktorshemligheter, signerar inloggningssteget och **krypterar alla uppladdade bilder (dagsavslut)**. **Krävs i drift: utan den går det inte att skicka in dagsavslut. Byt den aldrig** efter att någon slagit på tvåfaktor eller skickat in ett avslut (då går bilderna inte att läsa och alla tvåfaktorer måste nollställas). Spara den på ett säkert ställe, med backupen. |
 | `TRUST_PROXY` | `true` när appen står bakom en omvänd proxy som sätter `X-Forwarded-For` (Caddy gör det). Slår på begränsning av felaktiga inloggningar per anslutning (20 per 15 minuter). Utan proxy: lämna av. |
 | `REQUIRE_ADMIN_2FA` | `true` kräver tvåfaktor av alla administratörer: den som saknar den når bara Mitt konto tills den är påslagen. Rekommenderas när alla administratörer har satt upp den. |
 | `STORAGE_DIR` | Mapp för uppladdade bilder (standard `.storage`; i Docker `/data/storage`). |
@@ -125,3 +125,11 @@ Dessa är medvetet inte byggda, eftersom de kräver en extern tjänst, ett konto
 - **E-post vid glömt lösenord.** Kräver en avsändare (SMTP-konto eller e-posttjänst) och en domän. Tills dess återställer en administratör koden (Personal, Ny personlig kod).
 - **GPS och platsspårning.** Borttaget: incheckningen sker med QR-kod på en skylt, och ingen plats läses eller sparas.
 - **Excel och PDF.** Löneunderlaget exporteras som CSV för svensk Excel (semikolon, decimalkomma, UTF-8). PDF görs med "Skriv ut / PDF" i Godkänn tid & lön. En riktig .xlsx-fil kräver ett extra bibliotek.
+
+## App på hemskärmen och pushnotiser
+
+- Appen är installerbar (manifest + service worker `public/sw.js`). Service workern cachar **inga** sidor eller data, den finns för installation och push. Den registreras bara i drift och på https.
+- **Push** är av tills dessa är satta: `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` (skapa med `npx web-push generate-vapid-keys`) och `WEB_PUSH_SUBJECT` (`mailto:` till den som ansvarar). Byt inte nycklarna i onödan: alla enheter måste då slå på notiser igen.
+- Varje person slår på notiser per enhet under Mitt konto/Profil. På iPhone krävs iOS 16.4+ och att appen lagts till på hemskärmen.
+- Samma notiser som i appen skickas som push, strax efter att de skapats. In- och utklockningar skickas aldrig. Notiser som inte hann gå iväg (t.ex. vid omstart) skickas av den schemalagda kontrollen, men aldrig om de är äldre än en timme.
+- Servern skickar bara till kända push-tjänster (Apple, Google, Mozilla, Microsoft). Döda prenumerationer (svar 404/410) tas bort.

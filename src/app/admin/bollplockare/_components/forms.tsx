@@ -68,7 +68,7 @@ export function SettingsForm({ settings }: { settings: BollplockareSettingsData 
           <Input id="signName" name="signName" maxLength={40} defaultValue={settings.signName} required />
           <p className="mt-1 text-xs text-ink-muted">Står på skylten med QR-koden, till exempel rangens namn.</p>
         </div>
-        {num("Påminnelse \"du är fortfarande incheckad\" efter (minuter)", "clockOutReminderMinutes", settings.clockOutReminderMinutes, "Bollplockaren och admin påminns. Tiden ändras aldrig av påminnelsen.", 30, 1440)}
+        {num("Påminnelse \"du är fortfarande incheckad\" efter (minuter)", "clockOutReminderMinutes", settings.clockOutReminderMinutes, "Bollplockaren och Admin påminns. Tiden ändras aldrig av påminnelsen.", 30, 1440)}
         {num("Längsta pass (minuter)", "maxShiftMinutes", settings.maxShiftMinutes, "Glömmer någon checka ut stängs passet automatiskt efter så här lång tid och märks för granskning.", 60, 1440)}
         {num("Utebliven incheckning efter stängning (minuter)", "noShowAfterMinutes", settings.noShowAfterMinutes, "Admin notifieras om ingen checkat in.", 5, 480)}
         </div>
@@ -133,7 +133,7 @@ export function PlanForm({ people, defaultFrom, defaultTo }: { people: { id: str
         <Label htmlFor="extraDates">Enstaka datum (valfritt, ÅÅÅÅ-MM-DD, separera med mellanslag)</Label>
         <Input id="extraDates" name="extraDates" placeholder="2026-12-24 2026-12-31" />
       </div>
-      <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="publish" className="mt-1 accent-brand-700" /><span><b>Publicera direkt</b> (annars blir de utkast som bara admin ser)</span></label>
+      <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="publish" className="mt-1 accent-brand-700" /><span><b>Publicera direkt</b> (annars blir de utkast som bara Admin ser)</span></label>
       <p className="text-xs text-ink-muted">Ingen sluttid anges: bollplockarna arbetar tills bollarna är plockade och incheckning öppnar före rangens stängningstid. Stängda dagar och dubbelbokningar hoppas över.</p>
       <div><SubmitButton pendingText="Lägger in…">Lägg in dagarna</SubmitButton></div>
     </form>

@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ValidationError } from "@/server/errors";
 import { listMyNotifications } from "@/server/services/notifications";
-import { assignOpenShift, claimOpenShift, createOpenShift } from "@/server/services/open-shifts";
+import { assignOpenShift, assignOpenShiftTo, claimOpenShift, createOpenShift, listOpenShiftCandidates } from "@/server/services/open-shifts";
+import { createShift } from "@/server/services/shifts";
 import { cancelTimeOffRequest, createTimeOffRequest, decideTimeOffRequest } from "@/server/services/time-off";
 import { makeAdmin, makeEmployee, resetDb, testDb } from "./helpers";
 
@@ -60,5 +61,82 @@ describe("lediga pass och ledighet", () => {
     await decideTimeOffRequest(db, w.admin, r.id, { approve: true }, NOW);
     await expect(assignOpenShift(db, w.admin, id, claim.id, NOW)).rejects.toThrow(/ledigt den dagen/);
     expect(await db.shift.count({ where: { assignedEmployeeId: w.erik.employee.id } })).toBe(0);
+  });
+});
+
+describe("godkänd ledighet: personens pass blir lediga pass", () => {
+  it("publicerade pass ställs in och läggs ut som lediga pass, utkast ställs bara in, kollegan får notis", async () => {
+    const w = await world();
+    const published = await createShift(db, w.admin, { employeeId: w.erik.employee.id, date: DAY, from: "11:00", to: "15:00", publish: true, now: NOW });
+    const draft = await createShift(db, w.admin, { employeeId: w.erik.employee.id, date: "2026-11-26", from: "11:00", to: "15:00", publish: false, now: NOW });
+    if (!published.ok || !draft.ok) throw new Error("shift");
+    const r = await createTimeOffRequest(db, w.eAct, { category: "GOLFSHOP", kind: "VACATION", startDate: DAY, endDate: "2026-11-26" }, NOW);
+
+    const res = await decideTimeOffRequest(db, w.admin, r.id, { approve: true, releaseShifts: true }, NOW);
+    expect(res).toEqual({ cancelledShifts: 2, releasedShifts: 1 });
+    expect((await db.shift.findUniqueOrThrow({ where: { id: published.shiftId } })).workStatus).toBe("CANCELLED");
+    expect((await db.shift.findUniqueOrThrow({ where: { id: draft.shiftId } })).workStatus).toBe("CANCELLED");
+
+    const open = await db.openShift.findMany();
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ category: "GOLFSHOP", status: "OPEN", localDate: new Date(`${DAY}T00:00:00Z`) });
+    expect((await listMyNotifications(db, w.olle.user!.id)).some((n) => n.type === "OPEN_SHIFT_POSTED")).toBe(true);
+    expect((await listMyNotifications(db, w.erik.user!.id)).some((n) => n.type === "OPEN_SHIFT_POSTED")).toBe(false);
+    expect((await listMyNotifications(db, w.erik.user!.id)).find((n) => n.type === "TIME_OFF_DECIDED")?.body).toMatch(/2 pass/);
+
+    // Olle kan ta passet direkt (förvalt först till kvarn)
+    expect(await claimOpenShift(db, w.oAct, open[0]!.id, NOW)).toMatchObject({ assigned: true });
+  });
+
+  it("utan releaseShifts (och vid nej) rörs inga pass", async () => {
+    const w = await world();
+    const s = await createShift(db, w.admin, { employeeId: w.erik.employee.id, date: DAY, from: "11:00", to: "15:00", publish: true, now: NOW });
+    if (!s.ok) throw new Error("shift");
+    const r1 = await leave(w.eAct);
+    expect(await decideTimeOffRequest(db, w.admin, r1.id, { approve: true }, NOW)).toEqual({ cancelledShifts: 0, releasedShifts: 0 });
+    expect((await db.shift.findUniqueOrThrow({ where: { id: s.shiftId } })).workStatus).toBe("SCHEDULED");
+    expect(await db.openShift.count()).toBe(0);
+  });
+
+  it("pass som redan börjat rörs inte", async () => {
+    const w = await world();
+    const s = await createShift(db, w.admin, { employeeId: w.erik.employee.id, date: DAY, from: "11:00", to: "15:00", publish: true, now: NOW });
+    if (!s.ok) throw new Error("shift");
+    const r = await leave(w.eAct);
+    const during = new Date("2026-11-25T11:00:00Z"); // 12.00 svensk tid, passet pågår
+    expect(await decideTimeOffRequest(db, w.admin, r.id, { approve: true, releaseShifts: true }, during)).toEqual({ cancelledShifts: 0, releasedShifts: 0 });
+  });
+});
+
+describe("Jag väljer: Admin ger passet direkt", () => {
+  it("listan visar alla i gruppen, de som kan först; den som inte anmält sig måste bekräfta passet", async () => {
+    const w = await world();
+    const pia = await makeEmployee(db, { firstName: "Pia", lastName: "X", category: "GOLFSHOP" });
+    await createShift(db, w.admin, { employeeId: pia.employee.id, date: DAY, from: "12:00", to: "16:00", publish: true, now: NOW });
+    const { id } = await w.post(false);
+    await claimOpenShift(db, w.oAct, id, NOW);
+
+    const list = await listOpenShiftCandidates(db, w.admin, id, NOW);
+    expect(list.map((c) => c.name.split(" ")[0])).toEqual(["Olle", "Erik", "Pia"]);
+    expect(list[0]).toMatchObject({ claimed: true, blockedBy: null });
+    expect(list[2]?.blockedBy).toMatch(/krockar/);
+    await expect(assignOpenShiftTo(db, w.admin, id, pia.employee.id, NOW)).rejects.toBeInstanceOf(ValidationError);
+    await expect(listOpenShiftCandidates(db, w.eAct, id, NOW)).rejects.toThrow();
+
+    const { shiftId } = await assignOpenShiftTo(db, w.admin, id, w.erik.employee.id, NOW);
+    const shift = await db.shift.findUniqueOrThrow({ where: { id: shiftId }, include: { approvals: true } });
+    expect(shift.assignedEmployeeId).toBe(w.erik.employee.id);
+    expect(shift.approvalStatus).toBe("PENDING");
+    expect(shift.approvals).toHaveLength(0);
+    // Olle hade anmält sig men fick inte passet
+    expect((await db.openShiftClaim.findFirstOrThrow({ where: { openShiftId: id, employeeId: w.olle.employee.id } })).status).toBe("REJECTED");
+  });
+
+  it("ger Admin passet till den som anmält sig räknas det som godkänt av personen", async () => {
+    const w = await world();
+    const { id } = await w.post(false);
+    await claimOpenShift(db, w.oAct, id, NOW);
+    const { shiftId } = await assignOpenShiftTo(db, w.admin, id, w.olle.employee.id, NOW);
+    expect((await db.shift.findUniqueOrThrow({ where: { id: shiftId } })).approvalStatus).toBe("APPROVED");
   });
 });

@@ -32,7 +32,7 @@ export type ClockErrorCode =
 export type ClockFailure = { ok: false; code: ClockErrorCode; message: string; secondsUntil?: number; opensAt?: Date };
 
 const fail = (code: ClockErrorCode, message: string, extra: Partial<ClockFailure> = {}): ClockFailure => ({ ok: false, code, message, ...extra });
-export const BAD_CODE_MESSAGE = "Koden stämmer inte. Scanna koden på skylten på rangen igen. Har skylten bytts ut? Be admin om en ny.";
+export const BAD_CODE_MESSAGE = "Koden stämmer inte. Scanna koden på skylten på rangen igen. Har skylten bytts ut? Be Admin om en ny.";
 
 async function bollplockareOf(db: DbClient, actor: Actor) {
   if (!can(actor.role, "worktime:clock")) throw new ForbiddenError();

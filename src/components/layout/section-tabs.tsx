@@ -37,11 +37,11 @@ export const scheduleTabs = (area: "golfshop" | "bollplockare"): SectionTab[] =>
   { href: `/${area}/lag`, label: "Alla som jobbar" },
 ];
 
-/** Flikarna för passbyten och lediga pass (lediga pass finns bara i golfshopen). */
-export const swapTabs = (area: "golfshop" | "bollplockare"): SectionTab[] =>
-  area === "golfshop"
-    ? [{ href: "/golfshop/byten", label: "Passbyten" }, { href: "/golfshop/lediga-pass", label: "Lediga pass att ta" }]
-    : [{ href: "/bollplockare/byten", label: "Passbyten" }];
+/** Flikarna för passbyten och lediga pass (samma i båda grupperna). */
+export const swapTabs = (area: "golfshop" | "bollplockare"): SectionTab[] => [
+  { href: `/${area}/byten`, label: "Passbyten" },
+  { href: `/${area}/lediga-pass`, label: "Lediga pass att ta" },
+];
 
 /** Flikarna för Admins förfrågningar. */
 export const adminRequestTabs = (counts: { swaps?: number; timeOff?: number } = {}): SectionTab[] => [

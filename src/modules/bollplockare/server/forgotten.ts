@@ -98,7 +98,7 @@ export async function autoCloseForgottenEntries(db: PrismaClient, now: Date, opt
           userIds: [s.entry.employee.userId],
           type: "CLOCK_OUT_REMINDER",
           title: "Ditt pass stängdes automatiskt",
-          body: `Du checkade inte ut. Passet stängdes kl ${formatTime(r.endedAt)} (längsta pass). Admin bekräftar sluttiden. Säg till admin om du slutade tidigare eller senare.`,
+          body: `Du checkade inte ut. Passet stängdes kl ${formatTime(r.endedAt)} (längsta pass). Admin bekräftar sluttiden. Säg till Admin om du slutade tidigare eller senare.`,
           linkPath: "/bollplockare/timmar",
           entityType: "WorkTimeEntry",
           entityId: fresh.entry.id,

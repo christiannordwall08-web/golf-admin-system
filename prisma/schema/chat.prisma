@@ -1,0 +1,52 @@
+/// Chatt mellan personal och Admin (se docs/CHATT.md). Gruppchattar syns för en målgrupp; direktchattar är mellan två
+/// personer där minst en är administratör. Inga bilagor, inga externa tjänster.
+model ChatChannel {
+  id        String       @id @default(cuid())
+  kind      ChatKind
+  /// Bara gruppchattar har namn och målgrupp.
+  name      String?
+  audience  ChatAudience?
+  /// Direktchatt: de två deltagarna, userAId < userBId (en chatt per par, unik).
+  userAId   String?
+  userBId   String?
+  createdAt DateTime     @default(now()) @db.Timestamptz(3)
+  /// Senaste meddelandet (för sortering och oläst).
+  lastMessageAt DateTime? @db.Timestamptz(3)
+
+  userA    User?           @relation("ChatDirectA", fields: [userAId], references: [id], onDelete: Restrict)
+  userB    User?           @relation("ChatDirectB", fields: [userBId], references: [id], onDelete: Restrict)
+  messages ChatMessage[]
+  reads    ChatReadState[]
+
+  @@unique([userAId, userBId])
+}
+
+model ChatMessage {
+  id         String    @id @default(cuid())
+  channelId  String
+  authorId   String
+  body       String
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  /// Borttaget (av författaren eller Admin). Texten töms, raden finns kvar så att tråden går att följa.
+  deletedAt  DateTime? @db.Timestamptz(3)
+  /// Fäst av Admin: visas överst i chatten.
+  pinnedAt   DateTime? @db.Timestamptz(3)
+  pinnedById String?
+
+  channel ChatChannel @relation(fields: [channelId], references: [id], onDelete: Restrict)
+  author  User        @relation("ChatAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([channelId, createdAt])
+}
+
+/// Hur långt en person har läst i en chatt (för olästa).
+model ChatReadState {
+  channelId  String
+  userId     String
+  lastReadAt DateTime @db.Timestamptz(3)
+
+  channel ChatChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([channelId, userId])
+}

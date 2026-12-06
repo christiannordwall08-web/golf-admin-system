@@ -243,12 +243,35 @@ export async function setInScheduleSuggestions(db: PrismaClient, actor: Actor, e
   if (!e) throw new NotFoundError("Personen finns inte.");
   if (e.inScheduleSuggestions === include) return;
   if (include) {
-    if (e.category !== "GOLFSHOP") throw new ValidationError("Schemaförslag gäller bara golfshopens anställda.");
     if (e.status !== "ACTIVE") throw new ValidationError("Personen är inte aktiv.");
     if (!e.userId) throw new ValidationError("Personen har inget konto än. Skapa ett konto först, så att hen kan lämna önskemål.");
   }
   await db.$transaction(async (tx) => {
     await tx.employee.update({ where: { id: e.id }, data: { inScheduleSuggestions: include } });
     await writeAudit(tx, { actorId: actor.id, action: "SCHEDULE_SUGGESTION_MEMBERSHIP_CHANGED", entityType: "Employee", entityId: e.id, after: { included: include } });
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Anställningsnummer i lönesystemet
+// ---------------------------------------------------------------------------------------------------------------------
+
+const payrollNumberSchema = z.union([z.literal(""), z.string().trim().regex(/^[A-Za-z0-9-]{1,20}$/, "Anställningsnumret får bara innehålla siffror, bokstäver och bindestreck (högst 20 tecken).")]);
+
+/**
+ * Sätter personens anställningsnummer i lönesystemet (för PAXml-exporten). Gäller alla personens anställningar, eftersom
+ * lönesystemet har ett nummer per person. Tom sträng tar bort numret. Revisionsloggen får fältnamnet, inte numret.
+ */
+export async function setPayrollEmployeeNumber(db: PrismaClient, actor: Actor, employeeId: string, raw: string): Promise<void> {
+  requireAdmin(actor, "payrates:write");
+  const parsed = payrollNumberSchema.safeParse(raw.trim());
+  if (!parsed.success) throw new ValidationError(parsed.error.issues[0]?.message ?? "Ogiltigt anställningsnummer.");
+  const value = parsed.data || null;
+  const e = await db.employee.findUnique({ where: { id: employeeId }, select: { id: true, userId: true } });
+  if (!e) throw new NotFoundError("Personen finns inte.");
+  await db.$transaction(async (tx) => {
+    const ids = e.userId ? (await tx.employee.findMany({ where: { userId: e.userId }, select: { id: true } })).map((x) => x.id) : [e.id];
+    await tx.employee.updateMany({ where: { id: { in: ids } }, data: { payrollEmployeeNumber: value } });
+    await writeAudit(tx, { actorId: actor.id, action: "EMPLOYEE_UPDATED", entityType: "Employee", entityId: e.id, metadata: { changed: ["payrollEmployeeNumber"], cleared: value === null } });
   });
 }

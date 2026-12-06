@@ -38,7 +38,7 @@ export default async function LoginSlipPage({ params }: { params: Promise<{ toke
                 <QrCode className="mt-0.5 size-6 shrink-0 text-danger-700" aria-hidden />
                 <div>
                   <h1 className="text-lg font-semibold">Lappen fungerar inte</h1>
-                  <p className="mt-1 text-sm text-ink-muted">Den är redan använd, har gått ut eller har ersatts av en ny. Be admin om en ny lapp.</p>
+                  <p className="mt-1 text-sm text-ink-muted">Den är redan använd, har gått ut eller har ersatts av en ny. Be Admin om en ny lapp.</p>
                 </div>
               </div>
             )}

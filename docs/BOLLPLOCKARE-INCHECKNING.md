@@ -59,7 +59,7 @@ För den som saknar e-post, tappat sin kod eller ska komma igång vid skylten.
 - Aldrig för administratörer (de använder lösenord och tvåfaktor), aldrig för inaktiva eller spärrade konton, aldrig om personen inte längre är anställd.
 - Skapande och användning loggas (`LOGIN_SLIP_CREATED`, `LOGIN_SLIP_USED`), utan koden. Lämna lappen personligen. Den som har lappen kan logga in som personen tills den används eller går ut.
 
-## 6. Datamodell (migrationerna `20261202100000_qr_checkin`, `20261202110000_login_slip`)
+## 6. Datamodell (migrationerna `20261203100000_qr_checkin`, `20261203110000_login_slip`)
 
 | Tabell / fält | Innehåll |
 |---|---|

@@ -34,7 +34,7 @@ export default async function Page() {
   return (
     <>
       <SectionTabs tabs={adminRequestTabs()} active="/admin/ledighet" />
-      <PageHeader title="Ledighet" description="Ansökningar om ledighet och dagar då personalen inte kan jobba. Ett svar ändrar inga pass: krockar visas så att du kan ordna dem." />
+      <PageHeader title="Ledighet" description="Ansökningar om ledighet och dagar då personalen inte kan jobba. När du godkänner kan personens pass under perioden läggas ut som lediga pass, så att någon annan kan ta dem." />
       <Card className="mb-6">
         <CardHeader><CardTitle>Väntar på svar ({pending.length})</CardTitle></CardHeader>
         <CardContent className="p-0">
@@ -48,7 +48,7 @@ export default async function Page() {
                     {r.note ? <span className="text-ink-muted italic">{r.note}</span> : null}
                   </div>
                   <Conflicts r={r} />
-                  <DecideForm id={r.id} />
+                  <DecideForm id={r.id} conflicts={r.conflicts.length} />
                 </li>
               ))}
             </ul>
