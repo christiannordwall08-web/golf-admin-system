@@ -88,7 +88,8 @@ describe("obetald rast", () => {
     const csv = workEntriesToCsv(rows, [{ employeeName: "Eva Shop", date: "2026-11-30", minutesDelta: 15, amountDeltaOre: 3750, reason: "Rättning" }]);
     const [head, line, adj] = csv.replace("﻿", "").trim().split(/\r?\n/);
     expect(head).toContain("Obetald rast (min)");
-    expect(head.endsWith("Övertid (min)")).toBe(true);
+    expect(head).toContain(";Övertid (min);");
+    expect(head.endsWith("Semesterersättning 12 % (kr)")).toBe(true); // kontrollkolumnen ligger sist
     expect(line.split(";").length).toBe(head.split(";").length);
     expect(adj.split(";").length).toBe(head.split(";").length); // även justeringsraden har rätt antal kolumner
     void s;
