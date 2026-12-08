@@ -7,4 +7,4 @@ Sidan **Ekonomi** (`/admin/ekonomi`, bara Admin) visar per vecka eller månad:
 - **Lön av omsättningen**, saknade dagsavslut, diagram per dag och tolv månader bakåt.
 - **Rapporten** är fasta regler i `src/domain/economy.ts` (`buildObservations`, gränser i `RULES`), ingen AI. Samma siffror ger alltid samma text. Rapporten skrivs ut eller sparas som PDF med Skriv ut.
 
-Vinst mot inköpspris saknas: inköpspriserna finns inte i systemet än.
+Vinst mot inköpspris saknas här. Vinst, kostnader och jämförelser per verksamhetsdel finns på sidan Statistik, se docs/STATISTIK.md.

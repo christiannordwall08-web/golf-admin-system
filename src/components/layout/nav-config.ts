@@ -56,6 +56,7 @@ export const NAV_BY_ROLE: Record<UserRole, NavItem[]> = {
     { href: "/admin/bollplockare/installningar", label: "Rangens inställningar", icon: "settings", also: ["/admin/bollplockare/skylt"] },
     { href: "/admin/rapporter", label: "Godkänn tid & lön", icon: "report", group: "Lön och kontroll" },
     { href: "/admin/dagsavslut", label: "Dagsavslut", icon: "camera" },
+    { href: "/admin/statistik", label: "Statistik", icon: "chart" },
     { href: "/admin/ekonomi", label: "Ekonomi", icon: "chart" },
     { href: "/admin/logg", label: "Ändringslogg", icon: "report" },
     { href: "/admin/konto", label: "Mitt konto", icon: "user", group: "Du" },

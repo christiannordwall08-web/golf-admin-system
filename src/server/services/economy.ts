@@ -2,6 +2,7 @@ import { DateTime } from "luxon";
 import { monthParam, shiftMonth } from "@/domain/calendar";
 import { type EconomyDay, type EconomyTotals, type Observation, buildObservations, totalsOf } from "@/domain/economy";
 import { compensationOre } from "@/domain/money";
+import type { WorkCategory } from "@/domain/roles";
 import { type ReportPeriod, monthPeriod, previousPeriod } from "@/domain/report-period";
 import { can } from "@/domain/roles";
 import { STOCKHOLM_TZ, dateStringToDbDate, dbDateToString } from "@/domain/time";
@@ -30,8 +31,8 @@ function assertAllowed(actor: Actor) {
 }
 
 /** Lön per arbetsdag: godkänd tid ger godkänd ersättning, annan avslutad tid räknas preliminärt (registrerad tid × timlön). */
-async function laborByDate(db: DbClient, actor: Actor, from: string, to: string): Promise<Map<string, { approved: number; preliminary: number }>> {
-  const rows = await listWorkEntries(db, actor, { from, to, status: "ALL" });
+export async function laborByDate(db: DbClient, actor: Actor, from: string, to: string, category?: WorkCategory): Promise<Map<string, { approved: number; preliminary: number }>> {
+  const rows = await listWorkEntries(db, actor, { from, to, status: "ALL", ...(category ? { category } : {}) });
   const out = new Map<string, { approved: number; preliminary: number }>();
   for (const r of rows) {
     if (r.open || r.hourlyRateOre === null) continue;

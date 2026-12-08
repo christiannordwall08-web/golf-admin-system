@@ -98,6 +98,25 @@ export function ClosingForm({ dates }: { dates: { value: string; label: string }
         </div>
       </div>
 
+      <fieldset className="rounded-2xl border border-line bg-white p-4">
+        <legend className="px-1 text-sm font-semibold text-ink">Från kvittot (för statistiken)</legend>
+        <p className="mb-3 text-sm text-ink-muted">Skriv av raderna på kvittot. Golfshopen och rangen ska tillsammans bli dagens summa. Du kan lämna det tomt, men då syns inte dagen i statistiken per verksamhet.</p>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div>
+            <Label htmlFor="shop">Golfshopen (kr)</Label>
+            <Input id="shop" name="shop" inputMode="decimal" autoComplete="off" placeholder="t.ex. 9 000" defaultValue={state.values?.shop} />
+          </div>
+          <div>
+            <Label htmlFor="range">Rangen (kr)</Label>
+            <Input id="range" name="range" inputMode="decimal" autoComplete="off" placeholder="t.ex. 3 345,50" defaultValue={state.values?.range} />
+          </div>
+          <div>
+            <Label htmlFor="vat">Varav moms (kr)</Label>
+            <Input id="vat" name="vat" inputMode="decimal" autoComplete="off" placeholder="t.ex. 2 469" defaultValue={state.values?.vat} />
+          </div>
+        </div>
+      </fieldset>
+
       <div>
         <Label htmlFor="note">Kommentar (valfritt)</Label>
         <Input id="note" name="note" maxLength={500} defaultValue={state.values?.note} placeholder="t.ex. kassadifferens, regn på eftermiddagen" />

@@ -30,6 +30,10 @@ export type SubmitClosingInput = {
   workDate: string;
   /** Dagens summa i ören. */
   dayTotalOre: number;
+  /** Uppdelning och moms ur kvittot (valfria, se parseClosingSplit). */
+  shopSalesOre?: number | null;
+  rangeSalesOre?: number | null;
+  vatOre?: number | null;
   note?: string | null;
   /** Skärpa mätt i webbläsaren (null = inte mätt). Ett råd, aldrig ett stopp. */
   sharpnessScore?: number | null;
@@ -60,6 +64,14 @@ export async function submitDailyClosing(
   if (!Number.isSafeInteger(input.dayTotalOre) || input.dayTotalOre < 0 || input.dayTotalOre > MAX_DAY_TOTAL_ORE) {
     throw new ValidationError("Dagens summa är ogiltig.");
   }
+  const shopSalesOre = input.shopSalesOre ?? null;
+  const rangeSalesOre = input.rangeSalesOre ?? null;
+  const vatOre = input.vatOre ?? null;
+  if ((shopSalesOre === null) !== (rangeSalesOre === null)) throw new ValidationError("Fyll i både golfshopen och rangen, eller ingen av dem.");
+  if (shopSalesOre !== null && rangeSalesOre !== null && (shopSalesOre < 0 || rangeSalesOre < 0 || shopSalesOre + rangeSalesOre !== input.dayTotalOre)) {
+    throw new ValidationError("Golfshopen och rangen ska tillsammans vara dagens summa.");
+  }
+  if (vatOre !== null && (!Number.isSafeInteger(vatOre) || vatOre < 0 || vatOre > input.dayTotalOre)) throw new ValidationError("Momsen är ogiltig.");
   const note = input.note?.trim() || null;
   if (note && note.length > 500) throw new ValidationError("Kommentaren får vara högst 500 tecken.");
 
@@ -88,6 +100,9 @@ export async function submitDailyClosing(
           sizeBytes: input.bytes.length,
           sha256,
           dayTotalOre: input.dayTotalOre,
+          shopSalesOre,
+          rangeSalesOre,
+          vatOre,
           note,
           sharpnessScore: input.sharpnessScore ?? null,
           uploadedAt: now,
@@ -98,7 +113,7 @@ export async function submitDailyClosing(
         action: "DAILY_CLOSING_SUBMITTED",
         entityType: "DailyClosing",
         entityId: closing.id,
-        after: { workDate: input.workDate, dayTotalOre: input.dayTotalOre, sizeBytes: input.bytes.length, mime: kind.mime, blurry: isBlurry(input.sharpnessScore) },
+        after: { workDate: input.workDate, dayTotalOre: input.dayTotalOre, shopSalesOre, rangeSalesOre, vatOre, sizeBytes: input.bytes.length, mime: kind.mime, blurry: isBlurry(input.sharpnessScore) },
       });
       await notify(tx, {
         userIds: await closingRecipientIds(tx),
