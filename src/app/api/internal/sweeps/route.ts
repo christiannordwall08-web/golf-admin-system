@@ -6,6 +6,7 @@ import { getStorage } from "@/server/storage/file-storage";
 import { registerScheduledTime } from "@/server/services/payroll";
 import { runMonthEndSweeps } from "@/server/services/monthly-report";
 import { runScheduleSweeps } from "@/server/services/schedule-flow";
+import { deliverPendingEmails, emailConfig, smtpSender } from "@/server/services/email";
 import { deliverPendingPush, pushConfig, webPushSender } from "@/server/services/push";
 
 /**
@@ -32,5 +33,8 @@ export async function POST(request: Request) {
   // Pushnotiser som inte hann skickas direkt (t.ex. vid en omstart). Gör ingenting om push inte är påslaget.
   const config = pushConfig();
   const push = config ? await deliverPendingPush(db, webPushSender(config)) : null;
-  return Response.json({ ...result, scheduledTime, scheduleFlow, monthEnd, push }, { headers: { "Cache-Control": "no-store" } });
+  // Mejl som inte hann skickas direkt eller som misslyckades. Gör ingenting om mejl inte är påslaget.
+  const mail = emailConfig();
+  const email = mail ? await deliverPendingEmails(db, smtpSender(mail), process.env.APP_URL ?? "http://localhost:3000") : null;
+  return Response.json({ ...result, scheduledTime, scheduleFlow, monthEnd, push, email }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -18,6 +18,9 @@ model Notification {
   /// När notisen skickades som pushnotis (null = inte skickad, eller push är avstängt).
   pushedAt   DateTime?        @db.Timestamptz(3)
 
+  /// När notisen skickades som mejl (null = inte skickad, eller mejl är avstängt). Bara vissa notistyper mejlas (src/domain/email.ts).
+  emailedAt DateTime? @db.Timestamptz(3)
+
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([userId, readAt, createdAt])
