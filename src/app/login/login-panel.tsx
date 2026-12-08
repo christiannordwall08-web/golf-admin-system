@@ -21,8 +21,8 @@ const COPY = {
   EMPLOYEE: {
     title: "Anställd-inloggning",
     text: "Du ser ditt eget schema och dina timmar.",
-    backHref: "/login/anstalld",
-    backText: "Byt arbetsplats",
+    backHref: "/login",
+    backText: "Välj inloggning",
     otherHref: "/login/admin",
     otherText: "Är du administratör? Logga in här",
   },

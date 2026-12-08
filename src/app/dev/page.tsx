@@ -52,7 +52,7 @@ export default async function DevHome({ searchParams }: { searchParams: Promise<
           <div className="grid gap-4 sm:grid-cols-2">
             {[
               { href: "/dev/as/admin", icon: ShieldCheck, title: "Admin-inloggning", text: "Alla anställda, löner, arbetade och kommande timmar samt hela scheman för både Golfshop och Bollplockare.", label: "Logga in som Admin" },
-              { href: "/login/anstalld", icon: Flag, title: "Anställd-inloggning", text: "Du väljer först om du jobbar i golfshopen, som bollplockare eller båda. Sedan ser du bara dina egna uppgifter.", label: "Logga in som anställd" },
+              { href: "/dev/as/alla", icon: Flag, title: "Anställd-inloggning", text: "Golfshop och/eller bollplockare. Du ser bara dina egna uppgifter.", label: "Logga in som anställd" },
             ].map((v) => (
               <Card key={v.href} className="flex flex-col">
                 <CardHeader>

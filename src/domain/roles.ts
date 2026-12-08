@@ -60,7 +60,8 @@ export const CATEGORY_HOME: Record<WorkCategory, string> = {
 };
 
 /**
- * Anställd-inloggningens första val: var jobbar du? "bada" = både Golfshop och Bollplockare (samlad vy).
+ * Arbetsplatsval i en länk (används av skyltens QR-kod, som alltid betyder bollplockare). Den vanliga Anställd-inloggningen frågar inte längre:
+ * man hamnar i rätt panel utifrån personalregistret. "bada" = både Golfshop och Bollplockare (samlad vy).
  * Valet styr bara var man hamnar, behörighet kontrolleras alltid mot de verkliga anställningarna.
  */
 export const WORKPLACES = ["golfshop", "bollplockare", "bada"] as const;
@@ -113,15 +114,21 @@ export function primaryCategory(role: UserRole, categories: readonly WorkCategor
   return categories.includes("GOLFSHOP") ? "GOLFSHOP" : "BOLLPLOCKARE";
 }
 
-/** Startsida för en session. */
-export function homeFor(context: SessionContext, primary: WorkCategory | null): string {
+/**
+ * Startsida för en session. En anställd med BÅDA arbetsplatserna hamnar i den samlade vyn; med en arbetsplats rakt i den panelen.
+ * Man behöver alltså aldrig välja var man jobbar vid inloggningen: systemet vet det från personalregistret.
+ */
+export function homeFor(context: SessionContext, primary: WorkCategory | null, categories: readonly WorkCategory[] = []): string {
   if (context === "ADMIN") return "/admin";
+  if (new Set(categories).size >= 2) return COMBINED_HOME;
   return primary ? CATEGORY_HOME[primary] : "/login";
 }
 
 /** Får en session med den här inloggningen skickas till `path` efter inloggning? */
 export function isPathAllowedForContext(context: SessionContext, path: string): boolean {
   const starts = (prefix: string) => path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}?`);
+  // /notiser/<id> (länken i mejl och push) kontrollerar själv att notisen är din och går vidare till rätt sida för din inloggning.
+  if (/^\/notiser\/[A-Za-z0-9_-]{1,64}$/.test(path)) return true;
   return context === "ADMIN" ? starts("/admin") : starts("/golfshop") || starts("/bollplockare") || starts(COMBINED_HOME);
 }
 
@@ -172,6 +179,9 @@ const ALL_PERMISSIONS = [
   "dailyclosing:submit",
   "dailyclosing:read:all",
   "dailyclosing:assign",
+  // Statistik: ekonomisk överblick (omsättning, vinst) och kostnader. Bara Admin.
+  "statistics:read",
+  "statistics:manage",
   // System
   "notifications:read:own",
   "audit:read",

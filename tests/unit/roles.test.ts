@@ -124,6 +124,11 @@ describe("två inloggningar: Admin och Anställd", () => {
     expect(homeFor("EMPLOYEE", "GOLFSHOP")).toBe("/golfshop");
     expect(homeFor("EMPLOYEE", "BOLLPLOCKARE")).toBe("/bollplockare");
     expect(homeFor("EMPLOYEE", null)).toBe("/login");
+    // Anställd med båda arbetsplatserna: samlad vy. Ingen behöver välja arbetsplats vid inloggningen.
+    expect(homeFor("EMPLOYEE", "GOLFSHOP", ["GOLFSHOP", "BOLLPLOCKARE"])).toBe("/anstalld");
+    expect(homeFor("EMPLOYEE", "BOLLPLOCKARE", ["BOLLPLOCKARE"])).toBe("/bollplockare");
+    expect(homeFor("EMPLOYEE", "GOLFSHOP", ["GOLFSHOP", "GOLFSHOP"])).toBe("/golfshop");
+    expect(homeFor("ADMIN", null, ["GOLFSHOP", "BOLLPLOCKARE"])).toBe("/admin");
   });
 
   it("efter inloggning får man bara skickas till sidor som hör till inloggningen", () => {
@@ -161,5 +166,11 @@ describe("arbetsplatsval vid anställd-inloggning", () => {
     expect(isPathAllowedForContext("EMPLOYEE", "/anstalld?m=2026-11")).toBe(true);
     expect(isPathAllowedForContext("ADMIN", "/anstalld")).toBe(false);
     expect(isPathAllowedForContext("EMPLOYEE", "/anstalldx")).toBe(false);
+    // Länken i mejl och push: en egen notis, inget annat under /notiser.
+    expect(isPathAllowedForContext("EMPLOYEE", "/notiser/cmxdc11ag00072bxusouczpm2")).toBe(true);
+    expect(isPathAllowedForContext("ADMIN", "/notiser/abc")).toBe(true);
+    expect(isPathAllowedForContext("EMPLOYEE", "/notiser/../admin")).toBe(false);
+    expect(isPathAllowedForContext("EMPLOYEE", "/notiser/abc/def")).toBe(false);
+    expect(isPathAllowedForContext("EMPLOYEE", "/notiser")).toBe(false);
   });
 });

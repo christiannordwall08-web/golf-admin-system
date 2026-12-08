@@ -25,7 +25,7 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
 
 /** Sessionens egen startsida. */
 export function homeOf(session: SessionUser): string {
-  return homeFor(session.context, session.user.primaryCategory);
+  return homeFor(session.context, session.user.primaryCategory, session.user.employments.map((e) => e.category));
 }
 
 /** För sidor/layouts: skickar ej inloggade till inloggningsvalet. */

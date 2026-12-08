@@ -137,7 +137,7 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
   await setSessionCookie(token, expiresAt);
 
   // Startsida efter inloggningstyp och val. `next` får bara vara en intern sökväg som hör till inloggningen.
-  const home = workplace ? homeForWorkplace(workplace) : homeFor(result.context, primaryCategory(result.user.role, categories));
+  const home = workplace ? homeForWorkplace(workplace) : homeFor(result.context, primaryCategory(result.user.role, categories), categories);
   const next = safeInternalPath(parsed.data.next, home);
   if (!isPathAllowedForContext(result.context, next)) redirect(home);
   redirect(fromScan && isScanPath(next) ? scanLoggedInPath(next) : next);
