@@ -18,7 +18,7 @@ export function SectionTabs({ tabs, active, className }: { tabs: SectionTab[]; a
             href={t.href}
             aria-current={on ? "page" : undefined}
             className={cn(
-              "inline-flex min-h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium",
+              "inline-flex min-h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium max-lg:min-h-11",
               on ? "border-brand-700 bg-brand-700 text-white" : "border-line bg-white text-ink-muted hover:bg-brand-50",
             )}
           >
