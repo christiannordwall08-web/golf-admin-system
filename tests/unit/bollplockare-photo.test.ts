@@ -39,6 +39,51 @@ describe("foto vid utcheckning", () => {
     expect(text(clean)).not.toContain("Photoshop");
   });
 
+  it("kapar vid första EOI: en bifogad bild med egen EXIF/GPS efter bilden följer inte med", () => {
+    const a = Array.from(jpeg());
+    const b = [0xff, 0xd8, ...seg(0xe1, [...Buffer.from("Exif\0\0GPSDATA!")]), ...seg(0xda, [1, 1, 0, 0, 0x3f, 0]), 0x77, 0xff, 0xd9];
+    const r = prepareWorkPhoto(Uint8Array.from([...a, ...b]));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(text(r.photo.bytes)).not.toContain("GPSDATA");
+    expect(Array.from(r.photo.bytes)).not.toContain(0x77);
+    expect(Array.from(r.photo.bytes.slice(-2))).toEqual([0xff, 0xd9]);
+    // Även skräp (till exempel tillverkarens data) efter EOI tas bort.
+    const trailer = stripJpegMetadata(Uint8Array.from([...a, ...Buffer.from("SAMSUNG GPS 59.4 17.9")]))!;
+    expect(text(trailer)).not.toContain("SAMSUNG");
+  });
+
+  it("progressiv bild: metadata mellan scan-segmenten tas bort, bilddata (även FF00 och RST) behålls", () => {
+    const progressive = Uint8Array.from([
+      0xff, 0xd8,
+      ...seg(0xdb, [0, 1, 2, 3]),
+      ...seg(0xc2, [8, 0, 1, 0, 1, 1, 1, 0x11, 0]),
+      ...seg(0xc4, [0, 1, 2]),
+      ...seg(0xda, [1, 1, 0, 0, 0x3f, 0]),
+      0x21, 0xff, 0x00, 0x22, 0xff, 0xd0, 0x23,
+      ...seg(0xfe, [...Buffer.from("kommentar mellan scan")]),
+      ...seg(0xe1, [...Buffer.from("Exif\0\0GPSLatitude=59.4")]),
+      ...seg(0xc4, [0, 4, 5]),
+      ...seg(0xda, [1, 1, 0, 1, 0x3f, 0]),
+      0x31, 0x32,
+      0xff, 0xd9,
+    ]);
+    const clean = stripJpegMetadata(progressive)!;
+    expect(clean).not.toBeNull();
+    expect(text(clean)).not.toContain("kommentar");
+    expect(text(clean)).not.toContain("GPSLatitude");
+    const bytes = Array.from(clean);
+    for (const run of [[0x21, 0xff, 0x00, 0x22, 0xff, 0xd0, 0x23], [0x31, 0x32]]) {
+      expect(bytes.join(",")).toContain(run.join(","));
+    }
+    expect(bytes.filter((b, k) => b === 0xff && bytes[k + 1] === 0xda)).toHaveLength(2);
+    expect(bytes.filter((b, k) => b === 0xff && bytes[k + 1] === 0xc4)).toHaveLength(2);
+  });
+
+  it("en bild utan bilddata (ingen SOS) avvisas", () => {
+    expect(stripJpegMetadata(Uint8Array.from([0xff, 0xd8, ...seg(0xe0, [0x4a, 0x46, 0x49, 0x46, 0]), 0xff, 0xd9]))).toBeNull();
+  });
+
   it("avvisar allt som inte är en hel JPEG", () => {
     expect(stripJpegMetadata(Uint8Array.from([1, 2, 3, 4]))).toBeNull();
     expect(stripJpegMetadata(jpeg().slice(0, 30))).toBeNull(); // avklippt
