@@ -17,6 +17,7 @@ import { createLoginSlip } from "@/server/services/login-slips";
 import { qrSvg } from "@/lib/qr";
 import { getAppOrigin } from "@/server/app-origin";
 import { formatDateLong } from "@/domain/time";
+import { isPathAllowedForContext, safeInternalPath } from "@/domain/roles";
 
 /** Server Actions för Admins bollplockarfunktioner. Behörighet kontrolleras först, reglerna ligger i tjänsterna. */
 export type FormState = { error?: string; ok?: string; code?: string; name?: string };
@@ -87,7 +88,10 @@ export async function approveEntryAction(formData: FormData): Promise<void> {
   await guard("worktime:approve", (actor) => approveWorkEntry(getDb(), actor, id));
   revalidatePath("/admin/bollplockare");
   revalidatePath("/admin/rapporter");
-  redirect(field(formData, "back") || `/admin/bollplockare/pass/${id}`);
+  // `back` kommer från formuläret: bara en intern adminsökväg godtas, annars passets sida.
+  const fallback = `/admin/bollplockare/pass/${encodeURIComponent(id)}`;
+  const back = safeInternalPath(field(formData, "back"), fallback);
+  redirect(isPathAllowedForContext("ADMIN", back) ? back : fallback);
 }
 
 export async function correctEntryAction(_prev: FormState, formData: FormData): Promise<FormState> {
