@@ -36,8 +36,8 @@ export default async function SignPage({ searchParams }: { searchParams: Promise
         <Notice tone="info" title="Så fungerar det" className="mb-6">
           <ol className="mt-1 list-decimal pl-5">
             <li>Skriv ut skylten och sätt upp den på rangen.</li>
-            <li>Bollplockaren scannar koden med telefonens kamera, loggar in första gången och trycker <b>Checka in</b>.</li>
-            <li>När hen är klar scannar hen samma kod igen, tar ett foto på färdig yta och checkar ut.</li>
+            <li>Bollplockaren scannar koden med telefonens kamera, loggar in (varje scanning börjar med en ny inloggning) och trycker <b>Checka in</b>.</li>
+            <li>När hen är klar scannar hen samma kod igen, loggar in, tar ett foto på färdig yta och checkar ut.</li>
           </ol>
           <p className="mt-2">Misstänker du att koden har spridits (till exempel att någon fotograferat den): byt kod nedan och skriv ut en ny skylt.</p>
         </Notice>

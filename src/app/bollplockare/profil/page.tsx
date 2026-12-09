@@ -46,7 +46,7 @@ export default async function Page() {
         <CardContent className="flex flex-col gap-2 text-sm">
           <p>Systemet <b>följer aldrig var du är</b>. Det finns ingen GPS och ingen position sparas. Du visar att du är på plats genom att scanna QR-koden på skylten när du checkar in och ut.</p>
           <p>Det som sparas är dina tider (in och ut), namnet du skrev som intyg, och ett foto på färdig yta som tas bort efter {settings.photoRetentionDays} dagar. Fotot ska inte visa personer.</p>
-          <p>Bara Admin ser tiderna och fotona. Admin kan alltid granska och rätta en tid, och en avvikelse är aldrig ett automatiskt löneavdrag.</p>
+          <p>Admin ser dina tider och fotona; fotot kan bara Admin och du själv öppna. Golfshopens personal som arbetar samma dag ser att du är incheckad och sedan när, så att de kan bekräfta att du är på plats. Admin kan alltid granska och rätta en tid, och en avvikelse är aldrig ett automatiskt löneavdrag.</p>
           <Notice tone="info" className="mt-2">Frågor om hur dina uppgifter används? Kontakta admin.</Notice>
           <Link href="/bollplockare/notiser" className="text-brand-700 hover:underline">Mina notiser →</Link>
         </CardContent>
