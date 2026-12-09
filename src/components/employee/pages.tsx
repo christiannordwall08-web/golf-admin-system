@@ -147,7 +147,7 @@ export async function EmployeeSchedule({ category, searchParams }: { category: W
         <Card className="mb-6 border-2 border-warning-200">
           <CardHeader>
             <CardTitle>Du har {toApprove.length} pass att bekräfta</CardTitle>
-            <CardDescription>Tryck &quot;Jag kommer&quot; så vet Admin att du kan jobba. Kan du inte? Be en kollega ta passet under Passbyten.</CardDescription>
+            <CardDescription>Tryck &quot;Jag kommer&quot; så vet Admin att du kan jobba. Kan du inte? Be en kollega ta passet under ”Byta eller ta pass”.</CardDescription>
             {toApprove.length > 1 ? (
               <form action={approveAllShiftsAction} className="mt-2">
                 <input type="hidden" name="category" value={category} />
@@ -188,7 +188,7 @@ export async function EmployeeSchedule({ category, searchParams }: { category: W
         }))}
       />
       <Notice tone="info" className="mt-6">
-        Du kan inte flytta pass själv. Vill du byta bort ett pass eller få det ändrat gör du en begäran under Passbyten, och Admin avgör.
+        Du kan inte flytta pass själv. Vill du byta bort ett pass eller få det ändrat gör du en begäran under ”Byta eller ta pass”, och Admin avgör.
       </Notice>
     </>
   );
@@ -232,7 +232,7 @@ export async function TeamSchedule({ category, searchParams }: { category: WorkC
   return (
     <>
       <PageHeader title="Vem jobbar" description={`${CATEGORY_LABEL[category]} · ${formatMonthYear(ym.year, ym.month)} · alla publicerade pass`} actions={<MonthNav basePath={`${home}/lag`} ym={ym} now={now} />} />
-      <p className="mb-4 text-sm text-ink-muted">Så ser du vem du kan be om ett passbyte. Dina egna pass har en grön ram. Byten gör du under Passbyten.</p>
+      <p className="mb-4 text-sm text-ink-muted">Så ser du vem du kan be om ett passbyte. Dina egna pass har en grön ram. Byten gör du under ”Byta eller ta pass”.</p>
       <ScheduleCalendar
         ym={ym}
         now={now}
