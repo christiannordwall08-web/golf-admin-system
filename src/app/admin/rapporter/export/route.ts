@@ -10,7 +10,11 @@ import { listPayrollAdjustments } from "@/server/services/payroll-adjustments";
 import { exportLockedMonthPaxml } from "@/server/services/payroll-export";
 import { AppError, ForbiddenError } from "@/server/errors";
 
-/** Löneunderlag som CSV, Excel (?format=xlsx) eller PAXml för lönesystemet (?format=paxml, bara låst månad): en rad per arbetspass, namn på varje rad. Kräver adminsession och behörighet; ingen cachelagring. */
+/**
+ * Löneunderlag som CSV, Excel (?format=xlsx) eller PAXml för lönesystemet (?format=paxml, bara låst månad): en rad per arbetspass, namn på varje rad.
+ * Kräver adminsession och behörighet; ingen cachelagring. För en låst månad är beloppen de som frystes vid låsningen (se toRows i reports.ts).
+ * Utan filter är filen hela månaden; med filter (status, grupp, person) står urvalet i filnamnet.
+ */
 export async function GET(request: NextRequest) {
   const session = await getSessionUser();
   if (!session) return new Response("Inte inloggad", { status: 401 });
@@ -50,13 +54,20 @@ export async function GET(request: NextRequest) {
     category: sp.get("kat") === "bollplockare" ? "BOLLPLOCKARE" : sp.get("kat") === "golfshop" ? "GOLFSHOP" : null,
   });
   const actor = { id: session.user.id, role: session.user.actingRole };
+  // Ett filtrerat urval får det i filnamnet, så att det aldrig skickas vidare som ett fullständigt löneunderlag.
+  const filterName = [
+    anstalld ? "person" : null,
+    sp.get("kat") === "bollplockare" ? "bollplockare" : sp.get("kat") === "golfshop" ? "golfshop" : null,
+    status === "NEEDS_REVIEW" ? "kraver-granskning" : status === "PRELIMINARY" ? "ej-godkanda" : status === "APPROVED" ? "godkanda" : null,
+  ].filter(Boolean);
+  const fileBase = `loneunderlag-${monthParam(ym)}${filterName.length ? `-urval-${filterName.join("-")}` : ""}`;
   // Justeringar efter låsning följer med (bara när inget personfilter eller annat urval döljer dem: filtrera på person och grupp).
   const adjustments = (await listPayrollAdjustments(getDb(), actor, ym.year, ym.month)).filter((a) => (!anstalld || a.employeeId === anstalld) && (sp.get("kat") === "bollplockare" ? a.category === "BOLLPLOCKARE" : sp.get("kat") === "golfshop" ? a.category === "GOLFSHOP" : true));
   if (sp.get("format") === "xlsx") {
     return new Response(Buffer.from(buildReportWorkbook(rows, adjustments)), {
       headers: {
         "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "Content-Disposition": `attachment; filename="loneunderlag-${monthParam(ym)}.xlsx"`,
+        "Content-Disposition": `attachment; filename="${fileBase}.xlsx"`,
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
       },
@@ -65,7 +76,7 @@ export async function GET(request: NextRequest) {
   return new Response(workEntriesToCsv(rows, adjustments), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="loneunderlag-${monthParam(ym)}.csv"`,
+      "Content-Disposition": `attachment; filename="${fileBase}.csv"`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     },

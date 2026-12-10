@@ -1,7 +1,6 @@
 "use client";
 
 import { useActionState } from "react";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
 import { SubmitButton } from "@/components/ui/submit-button";
@@ -42,7 +41,7 @@ export function MonthPanel({ month, locked }: { month: string; locked: boolean }
         <form action={appAction}><input type="hidden" name="m" value={month} /><SubmitButton variant="secondary" pendingText="Godkänner…">Steg 2: Godkänn allt som ser rätt ut</SubmitButton></form>
         <form action={lockAction}>
           <input type="hidden" name="m" value={month} />
-          <Button type="submit" onClick={(e) => { if (!window.confirm("Stänga månaden för lön? Efter det kan ingen tid ändras. Fel hos enskilda personer rättas därefter med en justering, eller genom att öppna månaden igen (så länge inga justeringar finns).")) e.preventDefault(); }}>Steg 3: Stäng månaden för lön</Button>
+          <SubmitButton pendingText="Stänger månaden…" onClick={(e) => { if (!window.confirm("Stänga månaden för lön? Golfshop-pass som saknar registrering hämtas först. Efter det kan ingen tid ändras. Fel hos enskilda personer rättas därefter med en justering, eller genom att öppna månaden igen (så länge inga justeringar finns).")) e.preventDefault(); }}>Steg 3: Stäng månaden för lön</SubmitButton>
         </form>
       </div>
     </div>

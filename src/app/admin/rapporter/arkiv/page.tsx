@@ -28,7 +28,7 @@ export default async function ArchivePage() {
           ) : (
             <TableWrap className="rounded-none border-0 shadow-none">
               <Table>
-                <thead><tr><Th>Månad</Th><Th>Stängd</Th><Th align="right">Godkänd tid</Th><Th align="right">Lönekostnad före skatt</Th><Th align="right">Justeringar</Th><Th>Ladda ner</Th></tr></thead>
+                <thead><tr><Th>Månad</Th><Th>Stängd</Th><Th align="right">Godkänd tid</Th><Th align="right">Ersättning vid låsning (exkl. semesterersättning)</Th><Th align="right">Justeringar efter låsning</Th><Th>Ladda ner</Th></tr></thead>
                 <tbody>
                   {rows.map((r) => {
                     const m = `${r.year}-${String(r.month).padStart(2, "0")}`;
@@ -38,7 +38,7 @@ export default async function ArchivePage() {
                         <Td>{r.lockedAt ? formatDateShort(r.lockedAt) : "–"}{r.lockedBy ? ` av ${r.lockedBy}` : ""}</Td>
                         <Td align="right">{formatDuration(r.approvedMinutes)}</Td>
                         <Td align="right">{formatSek(r.compensationOre)}</Td>
-                        <Td align="right">{r.adjustments || "–"}</Td>
+                        <Td align="right">{r.adjustments ? `${r.adjustments} st · ${r.adjustmentOre > 0 ? "+" : ""}${formatSek(r.adjustmentOre)}` : "–"}</Td>
                         <Td>
                           <a href={`/admin/rapporter/export?m=${m}&format=xlsx`} className="text-brand-700 hover:underline">Excel</a>
                           <span className="mx-2 text-ink-muted">·</span>
