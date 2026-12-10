@@ -363,3 +363,62 @@ describe("vittneskontroll: en människa bekräftar att personen är på plats", 
     expect((await listPresenceToCheck(db, w.admin, at(D, "20:01")))![0].witnessStatus).toBe("OK");
   });
 });
+
+describe("vittneskontroll: bara dagens pass, aldrig egna, och Admins bedömning står kvar", () => {
+  async function golfshopOn(w: Awaited<ReturnType<typeof world>>, date: string) {
+    const r = await createShift(db, w.admin, { employeeId: w.lisa.employee.id, date, from: "11:00", to: "15:00", publish: true, now: SETUP_NOW });
+    if (!r.ok) throw new Error("shift");
+  }
+
+  it("golfshopens personal kan inte märka ett gammalt pass, men Admin kan", async () => {
+    const w = await world();
+    await kit.in(w.eAct, at(D, "19:45"));
+    await kit.out(w.eAct, at(D, "20:30"));
+    const id = (await db.workTimeEntry.findFirstOrThrow()).id;
+    const later = "2026-11-27";
+    await golfshopOn(w, later);
+    await expect(setPresence(db, w.lAct, id, { status: "MISSING", note: "Var inte här" }, at(later, "14:00"))).rejects.toBeInstanceOf(ForbiddenError);
+    const s = await db.bollplockareSession.findFirstOrThrow();
+    expect([s.witnessStatus, s.needsReview]).toEqual([null, false]);
+    await setPresence(db, w.admin, id, { status: "OK" }, at(later, "14:00"));
+    expect((await db.bollplockareSession.findFirstOrThrow()).witnessStatus).toBe("OK");
+  });
+
+  it("ett pass som Admin redan godkänt kan golfshopens personal inte märka", async () => {
+    const w = await world();
+    await golfshopOn(w, D);
+    await kit.in(w.eAct, at(D, "19:45"));
+    await kit.out(w.eAct, at(D, "20:30"));
+    const e = await db.workTimeEntry.findFirstOrThrow();
+    await db.workTimeEntry.update({
+      where: { id: e.id },
+      data: { status: "APPROVED", approvedMinutes: e.registeredMinutes, approvedAt: at(D, "20:40"), approvedById: w.admin.id },
+    });
+    await expect(setPresence(db, w.lAct, e.id, { status: "MISSING", note: "Var inte här" }, at(D, "20:45"))).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it("Admins bedömning skrivs inte över av golfshopens personal", async () => {
+    const w = await world();
+    await golfshopOn(w, D);
+    await kit.in(w.eAct, at(D, "19:45"));
+    const id = (await db.workTimeEntry.findFirstOrThrow()).id;
+    await setPresence(db, w.admin, id, { status: "OK" }, at(D, "19:50"));
+    await expect(setPresence(db, w.lAct, id, { status: "MISSING", note: "Ser ingen" }, at(D, "20:00"))).rejects.toBeInstanceOf(ForbiddenError);
+    const s = await db.bollplockareSession.findFirstOrThrow();
+    expect([s.witnessStatus, s.witnessById]).toEqual(["OK", w.admin.id]);
+  });
+
+  it("den som både jobbar i golfshopen och är incheckad som bollplockare kan inte bekräfta sig själv och ser inte sitt eget pass", async () => {
+    const w = await world();
+    // Erik har också en golfshopsanställning på samma konto, med pass idag.
+    const shop = await db.employee.create({ data: { userId: w.erik.user!.id, firstName: "Erik", lastName: "Andersson", category: "GOLFSHOP", isTestData: true } });
+    const r = await createShift(db, w.admin, { employeeId: shop.id, date: D, from: "11:00", to: "15:00", publish: true, now: SETUP_NOW });
+    if (!r.ok) throw new Error("shift");
+    await kit.in(w.eAct, at(D, "19:45"));
+    const id = (await db.workTimeEntry.findFirstOrThrow({ where: { employeeId: w.erik.employee.id } })).id;
+    const self = { id: w.erik.user!.id, role: "GOLFSHOP" as const };
+    expect(await listPresenceToCheck(db, self, at(D, "20:00"))).toEqual([]);
+    await expect(setPresence(db, self, id, { status: "OK" }, at(D, "20:00"))).rejects.toBeInstanceOf(ForbiddenError);
+    expect((await db.bollplockareSession.findFirstOrThrow()).witnessStatus).toBeNull();
+  });
+});

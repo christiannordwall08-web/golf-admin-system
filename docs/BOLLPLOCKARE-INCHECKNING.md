@@ -11,11 +11,11 @@ verksamheten behöver ordna **innan systemet används med riktig personal**.
 ## 1. Så fungerar det (kort)
 
 **Bollplockaren**
-1. Scannar QR-koden på skylten med mobilkameran. Är man inte inloggad loggar man in och kommer tillbaka automatiskt.
+1. Scannar QR-koden på skylten med mobilkameran, loggar in (varje scanning börjar med en ny inloggning, se sist i dokumentet) och kommer tillbaka automatiskt.
 2. Ser "Hej Anna, vill du checka in?" och trycker en gång. Tiden tas från **serverns klocka**. En timer börjar gå.
 3. När bollarna är plockade scannar man samma kod igen: "Vill du checka ut? Är alla bollar plockade?"
 4. Tar ett **foto på den färdiga rangen** (inga personer i bild; krävs om Admin inte stängt av det) och **skriver sitt för- och efternamn** som intyg. Sedan är man utcheckad.
-5. På profilen syns datum, från–till, tid, foto, intyg och ersättning.
+5. Under *Mina timmar* syns datum och tider. Foto, intyg och ersättning visas i dag bara för Admin (fotot kan personen själv öppna, men ingen sida länkar till det än).
 
 **Admin**
 - **Rangens inställningar** (en enda sida): skylten (skriv ut, byt kod), foto på/av, hur länge fotona sparas, namn på skylten, rangens tider och avvikande dagar.
@@ -48,11 +48,13 @@ verksamheten behöver ordna **innan systemet används med riktig personal**.
 Ett foto bevisar inte att personen var där hela tiden. Därför kan en **närvarande vuxen** bekräfta i efterhand:
 - Golfshopsanställda som har ett **publicerat pass i golfshopen idag**, och Admin, ser incheckade bollplockare och trycker **Stämmer** eller **Saknas**.
 - *Saknas* kräver en kort notering. Passet märks då "Närvaro ifrågasatt: …" och alla Admin får en notis. Det är aldrig ett automatiskt löneavdrag: Admin avgör.
-- Vem som bekräftade och när sparas på passet och loggas i revisionsloggen. Vittneskontrollen ersätter också en "ansvarig vuxen-kvittering" för minderåriga.
+- Bara dagens pass (startat sedan i går, pågår eller avslutat för högst 12 timmar sedan) kan kontrolleras av golfshopens personal, inte pass som Admin redan godkänt, pass i en låst månad eller pass där Admin redan gjort en bedömning. Ingen kan kontrollera sitt eget pass (gäller också den som har båda anställningarna).
+- Vem som bekräftade och när sparas på passet och loggas i revisionsloggen.
+- **Kontrollen är inte vuxen tillsyn.** Den är frivillig och vittnet kan själv vara under 18. Den ersätter inte den tillsyn som krävs för minderåriga.
 
 ## 5. Personlig inloggningslapp
 
-För den som saknar e-post, tappat sin kod eller ska komma igång vid skylten.
+För den som saknar e-post, tappat sin kod eller ska komma igång vid skylten. Den som loggat in med lappen och scannar skylten inom 15 minuter behöver inte logga in igen (se sist i dokumentet). Vid nästa scanning (till exempel utcheckningen) krävs en ny inloggning: har personen ingen e-post och kod behövs då en ny lapp.
 - Admin trycker **Inloggningslapp** vid personen (Personal → personens sida, eller Bollplockare → Konton), bekräftar och får en QR att **skriva ut**. Koden visas bara då.
 - Personen scannar den, ser "Hej Anna!" och trycker **Logga in**. Att bara öppna länken loggar inte in (så att en förhandsvisning i en chatt inte använder upp den).
 - Lappen gäller **en gång** och i **3 dygn**. En ny lapp, eller en ny personlig kod, gör den förra ogiltig. I databasen finns bara SHA-256 av koden.
@@ -103,7 +105,7 @@ Det här är en checklista, inte juridisk rådgivning. Rådgör med jurist/datas
 - **Foton:** ska visa rangen, inte personer. Spara kort tid (standard 90 dagar). Åtkomst bara för Admin och personen själv. Åtkomst loggas inte per visning i dag.
 - **Medbestämmande:** kontrollera MBL/kollektivavtal om införandet av ett nytt kontrollsystem.
 - **Lagringstid:** arbetstid och löneunderlag enligt bokföringslagen (7 år). Äldre GPS-avstånd/pauser rensas enligt lagringstiden (30 dygn för koordinater).
-- **Arbetsmiljö för unga (AFS 2012:3):** gränser för arbetstid, pauser och nattarbete för under 18. **Planerad fas 2** (åldersgrupper, varningar, vårdnadshavares kännedom); kontrollera mot lagtexten innan den byggs.
+- **Arbetsmiljö för unga (AFS 2012:3):** gränser för arbetstid, pauser och nattarbete för under 18. Systemet har inget födelsedatum och vet inte vem som är minderårig. Rangens inställningar varnar Admin när stängningstiden gör att bollplockarna arbetar efter 20 eller 22, men ingenting spärras. Vittneskontrollen är inte vuxen tillsyn. **Planerad fas 2** (födelsedatum eller åldersgrupp, varning eller spärr vid sen incheckning, vårdnadshavares kännedom); kontrollera mot lagtexten innan den byggs.
 - **Ingen automatisk påföljd** av en avvikelse. Admin granskar.
 
 ## 10. Drift
@@ -116,7 +118,7 @@ Det här är en checklista, inte juridisk rådgivning. Rådgör med jurist/datas
 ## 11. Testa själv (lokalt)
 
 1. `PORT=3002 npm run preview`, öppna `http://localhost:3002`. Skapa ett testkonto, gå till `/dev` och tryck *Skapa testpass idag*.
-2. **Som Admin:** Bollplockare → *Rangens inställningar* → *Skylt med QR-kod*. Under koden finns länken (`/bollplockare/checka/<nyckel>`) som du kan öppna direkt på datorn.
+2. **Som Admin:** Bollplockare → *Rangens inställningar* → *Skylt med QR-kod*. Under koden finns länken (`/bollplockare/checka/<nyckel>`). Öppnar du den som Admin loggas du inte ut, du kommer bara tillbaka till adminpanelen; öppna den som bollplockare (steg 3, eller i ett privat fönster).
 3. **Som bollplockare** (Anställd → Som bollplockare): öppna länken, tryck *Checka in*. Öppna den igen, skriv ditt namn, välj en bildfil (på datorn) eller ta ett foto (på mobilen) och tryck *Checka ut*.
 4. Prova också: fel namn (nekas), utan foto (nekas, eller "Foto saknas" om du valt "Hoppa över"), efter *Byt kod* (den gamla länken säger "Koden stämmer inte").
 5. **Som Admin:** översikten (*Arbetar just nu*), passets sida (*Så vet vi att personen var på plats*, fotot), godkänn tiden. **Som golfshopsanställd** med pass idag: *Stämmer*/*Saknas* på startsidan.
@@ -127,7 +129,8 @@ Att mobilkameran öppnar länken från QR-koden, att kamerafrågan och fotot fun
 
 ## Inloggning vid scanning (varje gång)
 
-- **Varje scanning börjar med en ny inloggning.** Öppnas skyltens länk (`/bollplockare/checka/<kod>`) loggas den som redan är inloggad ut (kakan tas bort i `src/proxy.ts`) och kommer direkt till bollplockarnas inloggning. Efter inloggningen kommer personen tillbaka till samma sida med `?inloggad=1`.
-- **Inloggningen från en scanning är kortlivad** (`SCAN_SESSION_MS`, 15 minuter). Trycker personen inte på **Checka in** är hen därefter utloggad.
+- **Varje scanning börjar med en ny inloggning.** Öppnas skyltens länk (`/bollplockare/checka/<kod>`) med en sessionskaka skickar `src/proxy.ts` vidare till `/login/skanna` (`src/app/login/skanna/route.ts`). Den återkallar sessionen i databasen, tar bort kakan med samma attribut som när den sattes (`Secure` i drift, krävs för `__Host-`-kakan) och skickar till bollplockarnas inloggning. Efter inloggningen kommer personen tillbaka till samma sida med `?inloggad=1`.
+- **Undantag:** en anställdinloggning som är yngre än 15 minuter (`SCAN_SESSION_MS`) släpps igenom utan ny inloggning, till exempel direkt efter en inloggningslapp. En adminsession loggas aldrig ut av skyltens länk.
+- **Inloggningen från en scanning är kortlivad** (`SCAN_SESSION_MS`, 15 minuter). Trycker personen inte på **Checka in** är hen därefter utloggad. Öppnar incheckningen först efter det visar sidan när personen ska komma tillbaka och scanna igen, i stället för att räkna ner. Har inloggningen gått ut när personen trycker, leds hen till inloggningen och tillbaka till skylten.
 - **Checka in gör den till en vanlig inloggning** (`extendSession`, 14 dagar). Vid utcheckning gäller samma sak som vid incheckning: scanna, logga in, fyll i, checka ut.
 - **Lokalt förhandsvisningsläge:** inloggningen visar förnamn, efternamn och PIN-kod och släpper in vad som helst (ett testkonto skapas eller återanvänds, och ett testpass läggs in). Den finns inte i drift.

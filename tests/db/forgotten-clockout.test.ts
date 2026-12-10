@@ -51,7 +51,7 @@ describe("glömd utcheckning: stängs automatiskt vid längsta pass och hindrar 
     expect(e.registeredEndsAt).toEqual(at(D1, "22:45")); // 19.45 + 180 min, inte 06.05 nästa morgon
     expect(e.registeredMinutes).toBe(180);
     expect(e.status).toBe("PRELIMINARY"); // inget godkänns automatiskt
-    expect(e.bollplockareSession).toMatchObject({ needsReview: true, lastLat: null, lastLng: null });
+    expect(e.bollplockareSession).toMatchObject({ needsReview: true, lastLat: null, lastLng: null, checkOutMethod: "AUTO" });
     expect(e.bollplockareSession!.reviewReasons.some((r) => r.startsWith("Glömd utcheckning"))).toBe(true);
     expect((await db.shift.findFirstOrThrow({ where: { id: e.shiftId } })).workStatus).toBe("COMPLETED");
 

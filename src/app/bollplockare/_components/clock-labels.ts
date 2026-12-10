@@ -25,3 +25,16 @@ export function formatMinutes(min: number): string {
 export function hhmm(iso: string): string {
   return new Intl.DateTimeFormat("sv-SE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Stockholm" }).format(new Date(iso)).replace(":", ".");
 }
+
+/** Så länge efter incheckningen räknas personen som "nyss incheckad": sidan bekräftar incheckningen i stället för att fråga om utcheckning. */
+export const JUST_CHECKED_IN_SECONDS = 5 * 60;
+
+/**
+ * Hinner inloggningen gå ut innan incheckningen öppnar? Båda tiderna räknas från serverns klocka (inte telefonens).
+ * En minuts marginal, så att personen inte hinner trycka på knappen med en inloggning som precis gått ut.
+ */
+export function opensAfterSessionEnds(secondsUntilOpen: number, serverNowIso: string, sessionExpiresAtIso: string | undefined): boolean {
+  if (!sessionExpiresAtIso) return false;
+  const sessionLeft = (Date.parse(sessionExpiresAtIso) - Date.parse(serverNowIso)) / 1000;
+  return secondsUntilOpen > sessionLeft - 60;
+}

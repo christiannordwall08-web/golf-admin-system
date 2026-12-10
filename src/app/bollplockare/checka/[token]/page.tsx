@@ -10,6 +10,7 @@ import { getSessionUser } from "@/server/auth/current-user";
 import { toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { BAD_CODE_MESSAGE } from "@/modules/bollplockare/server/clock";
+import { scanLoginUrl } from "@/app/login/skanna/scan-entry";
 import { ClockPanel } from "../../_components/clock-panel";
 
 export const metadata: Metadata = { title: "Checka in och ut" };
@@ -22,7 +23,7 @@ export default async function ScanPage({ params }: { params: Promise<{ token: st
   const { token } = await params;
   const here = `/bollplockare/checka/${encodeURIComponent(token)}`;
   const session = await getSessionUser();
-  if (!session || session.context !== "EMPLOYEE") redirect(`/login/anstalld/bollplockare?next=${encodeURIComponent(here)}`);
+  if (!session || session.context !== "EMPLOYEE") redirect(scanLoginUrl(here));
   if (!session.user.employments.some((e) => e.category === "BOLLPLOCKARE")) redirect("/");
   const db = getDb();
   if (!(await verifyQrToken(db, token))) {
@@ -42,10 +43,13 @@ export default async function ScanPage({ params }: { params: Promise<{ token: st
   const employee = session.user.employments.find((e) => e.category === "BOLLPLOCKARE")!;
   await autoCloseForgottenEntries(db, now, { employeeId: employee.id });
   const panel = await getPanelState(db, toActor(session), now);
+  // Scanning-inloggningen är kortlivad. Panelen behöver veta när den går ut, så att den inte räknar ner till en incheckning som
+  // personen ändå inte hinner göra utan att logga in igen.
+  const current = await db.session.findUnique({ where: { id: session.sessionId }, select: { expiresAt: true } });
   return (
     <div className="mx-auto w-full max-w-xl">
       <PageHeader title={`Hej ${panel.firstName}!`} description="Checka in och ut" />
-      <ClockPanel initial={panel} token={token} />
+      <ClockPanel initial={panel} token={token} sessionExpiresAt={current?.expiresAt.toISOString()} />
     </div>
   );
 }
