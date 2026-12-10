@@ -3,7 +3,9 @@ import Link from "next/link";
 import { deleteChatMessageAction, pinChatMessageAction, startDirectChatAction } from "@/app/chat-actions";
 import { Avatar } from "@/components/ui/avatar";
 import { Card } from "@/components/ui/card";
+import { ConfirmSubmitButton } from "@/components/ui/confirm-submit-button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import type { ChatBasePath, ChatViewer } from "@/domain/chat";
 import { formatTime, stockholmDateOf } from "@/domain/time";
@@ -11,6 +13,9 @@ import { getDb } from "@/server/db";
 import { NotFoundError } from "@/server/errors";
 import { type ChatMessageRow, getChannelView, listChannels, listDirectTargets } from "@/server/services/chat";
 import { ChatAutoRefresh, ChatComposer, ScrollToEnd } from "./chat-client";
+
+/** Små textknappar under bubblan. På telefon minst 44 px höga (som buttonVariants), så att de går att träffa. */
+const MESSAGE_ACTION = "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-ink-muted max-lg:min-h-11 max-lg:px-3";
 
 function when(d: Date, today: string): string {
   const date = stockholmDateOf(d);
@@ -33,7 +38,7 @@ function Message({ m, base, canPin, today }: { m: ChatMessageRow; base: ChatBase
             {canPin ? (
               <form action={pinChatMessageAction}>
                 <input type="hidden" name="base" value={base} /><input type="hidden" name="messageId" value={m.id} /><input type="hidden" name="pin" value={m.pinned ? "0" : "1"} />
-                <button type="submit" className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-ink-muted hover:bg-brand-50 hover:text-ink">
+                <button type="submit" className={`${MESSAGE_ACTION} hover:bg-brand-50 hover:text-ink`}>
                   {m.pinned ? <PinOff className="size-3.5" aria-hidden /> : <Pin className="size-3.5" aria-hidden />}{m.pinned ? "Lossa" : "Fäst"}
                 </button>
               </form>
@@ -41,9 +46,10 @@ function Message({ m, base, canPin, today }: { m: ChatMessageRow; base: ChatBase
             {m.canDelete ? (
               <form action={deleteChatMessageAction}>
                 <input type="hidden" name="base" value={base} /><input type="hidden" name="messageId" value={m.id} />
-                <button type="submit" className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-ink-muted hover:bg-red-50 hover:text-red-700">
+                {/* Går inte att ångra: fråga först, och visa laddning så att ett dubbeltryck inte skickar två gånger. */}
+                <ConfirmSubmitButton variant="ghost" size="sm" confirmText="Ta bort meddelandet? Det går inte att ångra." pendingText="Tar bort…" className={`h-auto ${MESSAGE_ACTION} font-normal hover:bg-red-50 hover:text-red-700`}>
                   <Trash2 className="size-3.5" aria-hidden />Ta bort
-                </button>
+                </ConfirmSubmitButton>
               </form>
             ) : null}
           </div>
@@ -90,10 +96,10 @@ export async function ChatPage({ viewer, base, selected }: { viewer: ChatViewer;
               <input type="hidden" name="base" value={base} />
               <label htmlFor="chat-start" className="text-xs font-medium text-ink-muted">{viewer.isAdmin ? "Skriv till en person" : "Skriv till Admin"}</label>
               <div className="flex gap-1.5">
-                <select id="chat-start" name="userId" required className="min-w-0 flex-1 rounded-lg border border-line bg-white px-2 py-1.5 text-sm">
+                <select id="chat-start" name="userId" required className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-white px-2 py-1.5 text-sm lg:min-h-9">
                   {targets.map((t) => <option key={t.userId} value={t.userId}>{t.name}{t.isAdmin && viewer.isAdmin ? " (admin)" : ""}</option>)}
                 </select>
-                <button type="submit" className="rounded-lg border border-line px-2.5 text-sm font-medium hover:bg-brand-50">Öppna</button>
+                <button type="submit" className="min-h-11 rounded-lg border border-line px-3 text-sm font-medium hover:bg-brand-50 lg:min-h-9">Öppna</button>
               </div>
             </form>
           ) : null}
@@ -125,7 +131,9 @@ export async function ChatPage({ viewer, base, selected }: { viewer: ChatViewer;
                 )}
                 <ScrollToEnd marker={`${view.id}:${view.messages.at(-1)?.id ?? ""}`} />
               </div>
-              <div className="border-t border-line p-3"><ChatComposer channelId={view.id} base={base} /></div>
+              <div className="border-t border-line p-3">
+                {view.readOnly ? <Notice tone="info">{view.readOnly}</Notice> : <ChatComposer key={view.id} channelId={view.id} base={base} />}
+              </div>
             </>
           ) : (
             <EmptyState title="Ingen chatt vald">Välj en chatt i listan.</EmptyState>

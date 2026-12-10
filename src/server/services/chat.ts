@@ -1,4 +1,4 @@
-import { type ChatAudience, type ChatViewer, canDeleteMessage, canPin, canSeeChannel, canSeeGroup, canStartDirect, chatPathFor, directPair, normalizeMessage, preview } from "@/domain/chat";
+import { type ChatAudience, type ChatParty, type ChatViewer, DIRECT_WRITE_BLOCK_TEXT, canDeleteMessage, directWriteBlock, isReachable, canPin, canSeeChannel, canSeeGroup, canStartDirect, chatPathFor, directPair, normalizeMessage, preview } from "@/domain/chat";
 import type { WorkCategory } from "@/domain/roles";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
@@ -90,6 +90,20 @@ async function loadChannel(db: DbClient, viewer: ChatViewer, channelId: string) 
   return c;
 }
 
+/** En deltagare sedd från kontot: aktivt, administratör, aktiv anställning. */
+async function loadParty(db: DbClient, userId: string): Promise<ChatParty> {
+  const u = await db.user.findUnique({ where: { id: userId }, select: { isActive: true, role: true, employees: { where: { status: "ACTIVE" }, select: { id: true }, take: 1 } } });
+  return u ? { isActive: u.isActive, isAdmin: u.role === "ADMIN", hasActiveEmployment: u.employees.length > 0 } : { isActive: false, isAdmin: false, hasActiveEmployment: false };
+}
+
+/** Varför den inloggade inte får skriva i en direktchatt just nu (text för gränssnittet), eller null. */
+async function directReadOnlyReason(db: DbClient, viewer: ChatViewer, c: { userAId: string | null; userBId: string | null }): Promise<string | null> {
+  const otherId = c.userAId === viewer.userId ? c.userBId! : c.userAId!;
+  const [me, other] = await Promise.all([loadParty(db, viewer.userId), loadParty(db, otherId)]);
+  const block = directWriteBlock(me, other);
+  return block ? DIRECT_WRITE_BLOCK_TEXT[block] : null;
+}
+
 export type ChatMessageRow = {
   id: string;
   authorId: string;
@@ -132,12 +146,14 @@ export async function getChannelView(db: DbClient, viewer: ChatViewer, channelId
   });
   await db.chatReadState.upsert({ where: { channelId_userId: { channelId, userId: viewer.userId } }, create: { channelId, userId: viewer.userId, lastReadAt: now }, update: { lastReadAt: now } });
   let title = c.name ?? "";
+  let readOnly: string | null = null;
   if (c.kind === "DIRECT") {
     const otherId = c.userAId === viewer.userId ? c.userBId! : c.userAId!;
     const other = await db.user.findUniqueOrThrow({ where: { id: otherId }, select: userSelect });
     title = nameOf(other);
+    readOnly = await directReadOnlyReason(db, viewer, c);
   }
-  return { id: c.id, kind: c.kind, title, audience: c.audience, messages: rows.reverse().map(toRow), pinned: pinnedRows.map(toRow), canPin: canPin(viewer) };
+  return { id: c.id, kind: c.kind, title, audience: c.audience, messages: rows.reverse().map(toRow), pinned: pinnedRows.map(toRow), canPin: canPin(viewer), readOnly };
 }
 
 /** Vem en notis till en användare ska länka till (Admin eller rätt personalpanel). */
@@ -151,6 +167,11 @@ export async function sendMessage(db: PrismaClient, viewer: ChatViewer, channelI
   const body = normalizeMessage(raw);
   if (!body) throw new ValidationError(raw.trim() ? "Meddelandet är för långt (högst 2000 tecken)." : "Skriv ett meddelande.");
   const c = await loadChannel(db, viewer, channelId);
+  // Direktchatt: kontrolleras vid varje meddelande att minst en är admin och att mottagaren fortfarande är aktiv.
+  if (c.kind === "DIRECT") {
+    const reason = await directReadOnlyReason(db, viewer, c);
+    if (reason) throw new ForbiddenError(reason);
+  }
   // Skydd mot spam och fastnade knappar: högst 20 meddelanden per minut och person.
   const lastMinute = await db.chatMessage.count({ where: { authorId: viewer.userId, createdAt: { gt: new Date(now.getTime() - 60_000), lte: now } } });
   if (lastMinute >= CHAT_RATE_PER_MINUTE) throw new ValidationError("Du skickar för många meddelanden. Vänta en minut.");
@@ -196,7 +217,9 @@ export async function setPinned(db: PrismaClient, viewer: ChatViewer, messageId:
     await writeAudit(tx, { actorId: viewer.userId, action: pinned ? "CHAT_MESSAGE_PINNED" : "CHAT_MESSAGE_UNPINNED", entityType: "ChatMessage", entityId: m.id, metadata: { channelId: m.channelId } });
     if (!pinned) return;
     const recipients = c.kind === "DIRECT" ? [c.userAId!, c.userBId!] : await audienceUserIds(tx, c.audience!);
-    const others = recipients.filter((id) => id !== viewer.userId);
+    // Bara de som kan nås i appen (aktivt konto, anställd eller admin) får en notis; andra skulle få en länk de inte kan öppna.
+    const others: string[] = [];
+    for (const id of recipients) if (id !== viewer.userId && isReachable(await loadParty(tx, id))) others.push(id);
     for (const id of others) {
       await notify(tx, { userIds: [id], type: "CHAT_PINNED", title: c.kind === "GROUP" ? `Viktigt i ${c.name}` : "Viktigt meddelande", body: preview(m.body, 140), linkPath: await chatLinkFor(tx, id, c.id), entityType: "ChatChannel", entityId: c.id, at: now });
     }

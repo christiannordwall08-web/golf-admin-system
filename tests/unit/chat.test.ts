@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canDeleteMessage, canPin, canSeeChannel, canSeeGroup, canStartDirect, chatPathFor, directPair, isChatBasePath, normalizeMessage, preview } from "@/domain/chat";
+import { canDeleteMessage, canPin, canSeeChannel, canSeeGroup, canStartDirect, chatPathFor, directPair, directWriteBlock, isChatBasePath, isReachable, normalizeMessage, preview } from "@/domain/chat";
 
 const admin = { userId: "a", isAdmin: true, categories: [] };
 const shop = { userId: "s", isAdmin: false, categories: ["GOLFSHOP" as const] };
@@ -49,5 +49,23 @@ describe("chattens regler", () => {
     expect(chatPathFor({ isAdmin: false, categories: ["GOLFSHOP", "BOLLPLOCKARE"] })).toBe("/anstalld/chatt");
     expect(isChatBasePath("/golfshop/chatt")).toBe(true);
     expect(isChatBasePath("https://evil.example")).toBe(false);
+  });
+
+  it("direktchatt: vid varje meddelande måste minst en vara admin och mottagaren gå att nå", () => {
+    const activeAdmin = { isActive: true, isAdmin: true, hasActiveEmployment: false };
+    const employee = { isActive: true, isAdmin: false, hasActiveEmployment: true };
+    const formerAdmin = { isActive: true, isAdmin: false, hasActiveEmployment: true }; // borttagen som admin, kvar som anställd
+    const inactive = { isActive: false, isAdmin: false, hasActiveEmployment: true };
+    const quit = { isActive: true, isAdmin: false, hasActiveEmployment: false }; // anställningen avslutad, kontot kvar
+    expect(directWriteBlock(activeAdmin, employee)).toBeNull();
+    expect(directWriteBlock(employee, activeAdmin)).toBeNull();
+    expect(directWriteBlock(formerAdmin, employee)).toBe("NO_ADMIN");
+    expect(directWriteBlock(employee, formerAdmin)).toBe("NO_ADMIN");
+    expect(directWriteBlock(activeAdmin, inactive)).toBe("RECIPIENT_INACTIVE");
+    expect(directWriteBlock(activeAdmin, quit)).toBe("RECIPIENT_INACTIVE");
+    expect(directWriteBlock(employee, { ...activeAdmin, isActive: false })).toBe("RECIPIENT_INACTIVE");
+    expect(isReachable(activeAdmin)).toBe(true);
+    expect(isReachable(quit)).toBe(false);
+    expect(isReachable(inactive)).toBe(false);
   });
 });
