@@ -3,6 +3,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { addDaysToDateString, formatDateLong, localToInstant, stockholmDateOf } from "@/domain/time";
+import { minorLateWorkWarning } from "@/modules/bollplockare/domain/minors";
 import { getSettings, listOverrides } from "@/modules/bollplockare/server/settings";
 import { requireAdminArea } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
@@ -19,6 +20,12 @@ export default async function Page() {
   await requireAdminArea();
   const today = stockholmDateOf(new Date());
   const [settings, overrides] = await Promise.all([getSettings(getDb()), listOverrides(getDb(), addDaysToDateString(today, -90), addDaysToDateString(today, 365))]);
+  // Ingen ålder finns i systemet: varningen gäller rangens tider (standard, helg och kommande avvikande dagar), inte enskilda personer.
+  const lateWarning = minorLateWorkWarning([
+    settings.defaultCloseTime,
+    settings.weekendCloseTime,
+    ...overrides.filter((o) => !o.isClosed && o.date >= today).map((o) => o.closeTime),
+  ]);
   return (
     <>
       <PageHeader title="Rangens inställningar" description="Skylten med QR-koden, foto vid utcheckning, och när rangen stänger." />
@@ -31,6 +38,11 @@ export default async function Page() {
           </form>
         </CardContent>
       </Card>
+      {lateWarning ? (
+        <Notice tone="warning" title="Minderåriga och sena tider" className="mb-6">
+          {lateWarning.message} Systemet vet inte vem som är under 18 och stoppar inte incheckningen.
+        </Notice>
+      ) : null}
       <Card className="mb-6">
         <CardHeader><CardTitle>Foto och tider</CardTitle><CardDescription>Ändrar du stängningstiden ändras när bollplockarna kan checka in på alla kommande pass, och de får en notis.</CardDescription></CardHeader>
         <CardContent><SettingsForm settings={settings} /></CardContent>
