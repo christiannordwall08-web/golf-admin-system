@@ -97,7 +97,7 @@ export async function ChatPage({ viewer, base, selected }: { viewer: ChatViewer;
               <label htmlFor="chat-start" className="text-xs font-medium text-ink-muted">{viewer.isAdmin ? "Skriv till en person" : "Skriv till Admin"}</label>
               <div className="flex gap-1.5">
                 <select id="chat-start" name="userId" required className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-white px-2 py-1.5 text-sm lg:min-h-9">
-                  {targets.map((t) => <option key={t.userId} value={t.userId}>{t.name}{t.isAdmin && viewer.isAdmin ? " (admin)" : ""}</option>)}
+                  {targets.map((t) => <option key={t.userId} value={t.userId}>{t.name}{t.isAdmin && viewer.isAdmin ? " (Admin)" : ""}</option>)}
                 </select>
                 <button type="submit" className="min-h-11 rounded-lg border border-line px-3 text-sm font-medium hover:bg-brand-50 lg:min-h-9">Öppna</button>
               </div>

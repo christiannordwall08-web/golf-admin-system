@@ -529,7 +529,7 @@ export async function publishShifts(
         userIds: [userId],
         type: "SCHEDULE_PUBLISHED",
         title: `Nytt schema för ${formatMonthYear(input.year, input.month)}: ${n} ${n === 1 ? "pass" : "pass"} publicerade`,
-        body: "Se ditt schema och bekräfta passen så vet admin att du kan jobba.",
+        body: "Se ditt schema och bekräfta passen så vet Admin att du kan jobba.",
         linkPath: `${input.category === "BOLLPLOCKARE" ? "/bollplockare/schema" : "/golfshop/schema"}?m=${input.year}-${String(input.month).padStart(2, "0")}`,
         entityType: "Schedule",
         entityId: schedule.id,

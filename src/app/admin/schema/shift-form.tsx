@@ -62,7 +62,7 @@ export function ShiftForm({
           {categories.map((c) => (
             <optgroup key={c} label={CATEGORY_LABEL[c]}>
               {employees.filter((e) => e.category === c).map((e) => (
-                <option key={e.id} value={e.id}>{e.name}{e.isAdmin ? " (admin)" : ""}</option>
+                <option key={e.id} value={e.id}>{e.name}{e.isAdmin ? " (Admin)" : ""}</option>
               ))}
             </optgroup>
           ))}

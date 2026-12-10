@@ -99,7 +99,7 @@ export async function createSwapRequest(db: PrismaClient, actor: Actor, input: C
     const colleague = await db.employee.findUnique({ where: { id: proposedEmployeeId }, select: { id: true, category: true, status: true, userId: true } });
     if (!colleague || colleague.category !== shift.category) throw new ValidationError("Kollegan måste tillhöra samma grupp.");
     if (colleague.status !== "ACTIVE") throw new ValidationError("Kollegan är inte aktiv.");
-    if (!colleague.userId) throw new ValidationError("Kollegan har ingen inloggning än och kan inte svara. Be admin skapa ett konto.");
+    if (!colleague.userId) throw new ValidationError("Kollegan har ingen inloggning än och kan inte svara. Be Admin skapa ett konto.");
     if (colleague.id === me.id) throw new ValidationError("Du kan inte byta med dig själv.");
     // Kollegan får inte bli dubbelbokad av bytet.
     const clash = (await overlappingShifts(db, colleague.id, shift.startsAt, shift.endsAt)).filter((s) => s.workStatus !== "CANCELLED" && s.id !== counter?.id);

@@ -114,14 +114,14 @@ export async function createOvertimeRequest(
   if (shift.workStatus === "CANCELLED" || shift.workStatus === "ABSENT") throw new ValidationError("Passet är inställt.");
   const ended = shift.openEnded ? !!shift.workTimeEntry?.registeredEndsAt : shift.endsAt <= now;
   if (!ended) throw new ValidationError("Passet är inte slut än. Rapportera extra tid när du är klar.");
-  if (now.getTime() - shift.startsAt.getTime() > OVERTIME_WINDOW_DAYS * 86_400_000) throw new ValidationError(`Du kan bara rapportera extra tid inom ${OVERTIME_WINDOW_DAYS} dagar. Prata med admin.`);
+  if (now.getTime() - shift.startsAt.getTime() > OVERTIME_WINDOW_DAYS * 86_400_000) throw new ValidationError(`Du kan bara rapportera extra tid inom ${OVERTIME_WINDOW_DAYS} dagar. Prata med Admin.`);
   const minutes = input.minutes;
   if (!Number.isInteger(minutes) || minutes < MIN_OVERTIME_MINUTES || minutes > MAX_OVERTIME_MINUTES) throw new ValidationError(`Ange extra tid i minuter, mellan ${MIN_OVERTIME_MINUTES} och ${MAX_OVERTIME_MINUTES}.`);
   const note = input.note.trim();
   if (note.length < 3) throw new ValidationError("Skriv kort varför du jobbade längre.");
   if (note.length > 300) throw new ValidationError("Förklaringen får vara högst 300 tecken.");
   const date = dbDateToString(shift.localDate);
-  if (await anyDateInLockedMonth(db, [date])) throw new ValidationError("Månaden är låst. Be admin göra en justering.");
+  if (await anyDateInLockedMonth(db, [date])) throw new ValidationError("Månaden är låst. Be Admin göra en justering.");
 
   try {
     const r = await db.$transaction(async (tx) => {

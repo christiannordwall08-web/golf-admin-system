@@ -39,7 +39,7 @@ function statusExplanation(r: SwapRow, canRespond: boolean): string {
     case "AWAITING_ADMIN":
       return r.kind === "CHANGE" ? "Väntar på att Admin avgör." : `${r.colleague ?? "En kollega"} har tackat ja. Nu väntar det på att Admin godkänner. Passen ändras först då.`;
     case "APPROVED":
-      return r.kind === "CHANGE" ? "Admin har godkänt ändringsbegäran." : "Godkänt av admin. Schemat är uppdaterat.";
+      return r.kind === "CHANGE" ? "Admin har godkänt ändringsbegäran." : "Godkänt av Admin. Schemat är uppdaterat.";
     case "DECLINED_BY_COLLEAGUE":
       return `${r.colleague ?? "Kollegan"} kunde inte. Passet är kvar hos ${r.requester}.`;
     case "DENIED":
@@ -186,7 +186,7 @@ export async function SwapDetailPage({ actor, id, category, backHref, admin = fa
         <ul className="divide-y divide-line">
           {d.messages.map((m) => (
             <li key={m.id} className="px-4 py-2.5 text-sm">
-              <p className="text-xs text-ink-muted">{m.author}{m.isAdmin ? " (admin)" : ""} · {formatDateShort(m.at)} {formatTime(m.at)}</p>
+              <p className="text-xs text-ink-muted">{m.author}{m.isAdmin ? " (Admin)" : ""} · {formatDateShort(m.at)} {formatTime(m.at)}</p>
               <p>{m.body}</p>
             </li>
           ))}

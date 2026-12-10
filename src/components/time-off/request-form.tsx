@@ -42,7 +42,7 @@ export function TimeOffRequestForm({ category, today }: { category: WorkCategory
         <div><Label htmlFor="endDate">Till (sista dagen)</Label><Input id="endDate" name="endDate" type="date" min={today} defaultValue={v?.endDate} required /></div>
       </div>
       <div><Label htmlFor="note">Kommentar (valfri)</Label><Input id="note" name="note" maxLength={300} defaultValue={v?.note} autoComplete="off" placeholder="t.ex. bröllop, läkarbesök" /></div>
-      <p className="text-xs text-ink-muted">Ansökan ändrar inga pass av sig själv. Har du redan pass de dagarna ordnar du bytet under Passbyten, eller så löser Admin det.</p>
+      <p className="text-xs text-ink-muted">Ansökan ändrar inga pass av sig själv. Har du redan pass de dagarna ordnar du bytet under ”Byta eller ta pass”, eller så löser Admin det.</p>
       <div><SubmitButton pendingText="Skickar…">Skicka ansökan</SubmitButton></div>
     </form>
   );

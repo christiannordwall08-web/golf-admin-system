@@ -50,7 +50,7 @@ export async function TimeOffPage({ category }: { category: WorkCategory }) {
       <Card className="mb-6">
         <CardHeader>
           <CardTitle>Önskemål för {formatMonthYear(next.year, next.month)}</CardTitle>
-          <CardDescription>Tala om vilka dagar du inte kan och vilka du gärna jobbar, så tar admin hänsyn till det när schemat görs.</CardDescription>
+          <CardDescription>Tala om vilka dagar du inte kan och vilka du gärna jobbar, så tar Admin hänsyn till det när schemat görs.</CardDescription>
         </CardHeader>
         <CardContent>
           <AvailabilityForm category={category} year={next.year} month={next.month} monthLabel={formatMonthYear(next.year, next.month)} initial={{ cannot: mine.cannot, prefer: mine.prefer, wantedShifts: mine.wantedShifts, note: mine.note, submitted: !!mine.submittedAt }} />

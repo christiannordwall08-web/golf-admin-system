@@ -19,7 +19,8 @@ import { getAdminRequestCounts } from "@/server/queries/dashboard";
 import { type SwapRow, listSwapsForAdmin } from "@/server/services/swaps";
 
 export const metadata: Metadata = { title: "Passbyten" };
-const KIND = { DIRECT: "Ta över pass", OPEN: "Öppen förfrågan", EXCHANGE: "Pass mot pass", CHANGE: "Ändringsbegäran" } as const;
+// Samma namn som personalen ser (swap-pages.tsx).
+const KIND = { DIRECT: "Be kollega ta passet", OPEN: "Öppen förfrågan", EXCHANGE: "Byta pass med kollega", CHANGE: "Ändringsbegäran" } as const;
 
 function SwapList({ items, quick = false }: { items: SwapRow[]; quick?: boolean }) {
   return (
