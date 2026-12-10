@@ -58,6 +58,23 @@ export function parsePeriodParams(p: { vecka?: string | null; m?: string | null;
   return monthPeriod(parseMonthParam(p.m ?? undefined, now));
 }
 
+/**
+ * Kontrollerar adressens periodparametrar för nedladdningar, där en tyst reserv (innevarande månad) kan ge fel underlag.
+ * Null om de är giltiga eller saknas helt, annars ett svenskt felmeddelande.
+ */
+export function periodParamsProblem(p: { vecka?: string | null; m?: string | null; fran?: string | null; till?: string | null }): string | null {
+  if (p.vecka) return parseWeekKey(p.vecka) ? null : "Ogiltig vecka. Ange den som 2026-W49.";
+  if (p.fran || p.till) {
+    if (!p.fran || !p.till) return "Ange både från- och till-datum.";
+    if (!isRealDate(p.fran) || !isRealDate(p.till)) return "Ogiltigt datum. Ange datum som 2026-11-30.";
+    if (p.fran > p.till) return "Från-datum måste vara före till-datum.";
+    if (daysInPeriod({ from: p.fran, to: p.till }) > MAX_PERIOD_DAYS) return `Perioden får vara högst ${MAX_PERIOD_DAYS} dagar.`;
+    return null;
+  }
+  if (p.m && !/^(\d{4})-(0[1-9]|1[0-2])$/.test(p.m)) return "Ogiltig månad. Ange den som 2026-11.";
+  return null;
+}
+
 export function daysInPeriod(p: { from: string; to: string }): number {
   const a = DateTime.fromISO(p.from, { zone: "UTC" });
   const b = DateTime.fromISO(p.to, { zone: "UTC" });

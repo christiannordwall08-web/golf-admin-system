@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_PERIOD_DAYS, datesInPeriod, monthPeriod, parsePeriodParams, parseWeekKey, periodQuery, previousPeriod, quickPeriods, weekPeriod } from "@/domain/report-period";
+import { MAX_PERIOD_DAYS, datesInPeriod, periodParamsProblem, monthPeriod, parsePeriodParams, parseWeekKey, periodQuery, previousPeriod, quickPeriods, weekPeriod } from "@/domain/report-period";
 
 const NOW = new Date("2026-12-02T11:00:00Z"); // onsdag
 
@@ -43,5 +43,23 @@ describe("nästa period", () => {
     expect(nextPeriod(weekPeriod("2026-12-28")).key).toBe("2027-W01");
     expect(nextPeriod(monthPeriod({ year: 2026, month: 12 })).key).toBe("2027-01");
     expect(nextPeriod(parsePeriodParams({ fran: "2026-11-01", till: "2026-11-03" }, new Date()))).toMatchObject({ from: "2026-11-04", to: "2026-11-06" });
+  });
+});
+
+describe("periodParamsProblem – nedladdningar får aldrig tyst bli innevarande månad", () => {
+  it("giltiga eller saknade parametrar godkänns", () => {
+    expect(periodParamsProblem({})).toBeNull();
+    expect(periodParamsProblem({ vecka: "2026-W49" })).toBeNull();
+    expect(periodParamsProblem({ m: "2026-11" })).toBeNull();
+    expect(periodParamsProblem({ fran: "2026-11-01", till: "2026-11-30" })).toBeNull();
+  });
+
+  it("ogiltiga parametrar ger ett svenskt felmeddelande", () => {
+    expect(periodParamsProblem({ fran: "2026-01-01", till: "2026-06-30" })).toMatch(/högst 93 dagar/);
+    expect(periodParamsProblem({ fran: "2026-12-05", till: "2026-12-01" })).toMatch(/före till-datum/);
+    expect(periodParamsProblem({ fran: "2026-02-30", till: "2026-03-01" })).toMatch(/Ogiltigt datum/);
+    expect(periodParamsProblem({ fran: "2026-11-01" })).toMatch(/både/);
+    expect(periodParamsProblem({ vecka: "2026-W60" })).toMatch(/vecka/);
+    expect(periodParamsProblem({ m: "2026-13" })).toMatch(/månad/);
   });
 });
