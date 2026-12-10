@@ -49,6 +49,8 @@ model SchedulePublication {
 
 /// Ett arbetspass. assignedEmployeeId = den som är ANSVARIG just nu (och får timmarna).
 /// originalEmployeeId = den som ursprungligen tilldelades (ändras aldrig).
+/// Dubbelbokning nekas i databasen: per anställning (exclusion constraint "Shift_no_overlap_per_employee") och per person
+/// över alla hens anställningar med samma userId (constraint trigger "Shift_no_overlap_per_person", migration 20261209100000).
 model Shift {
   id                 String            @id @default(cuid())
   scheduleId         String

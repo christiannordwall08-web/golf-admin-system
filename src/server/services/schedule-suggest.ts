@@ -10,6 +10,7 @@ import { ValidationError } from "@/server/errors";
 import { assertCan, fullName } from "@/server/queries/mappers";
 import type { Actor } from "./pay-rates";
 import { createShift } from "./shifts";
+import { employmentsOfSamePerson } from "./shifts-person";
 
 /**
  * Schemaförslag för golfshopens juniorer och för bollplockarna (de Admin valt: `Employee.inScheduleSuggestions`), en grupp i taget.
@@ -88,13 +89,16 @@ async function collect(db: DbClient, p: SuggestParams, now: Date) {
   const { start: monthStart, end: monthEnd } = monthBounds(p.year, p.month);
   const histStart = new Date(monthStart.getTime() - HISTORY_MONTHS * 31 * 86_400_000);
 
+  // Krockar och ledighet gäller personen: pass och ledighet i personens andra anställning (golfshop/bollplockare) räknas också.
+  const persons = await employmentsOfSamePerson(db, ids);
+  const allIds = [...new Set([...persons.values()].flat())];
   const [timeOff, shifts, swaps] = await Promise.all([
     db.timeOffRequest.findMany({
-      where: { employeeId: { in: ids }, status: { in: ["PENDING", "APPROVED"] }, endDate: { gte: dateStringToDbDate(dates[0]) }, startDate: { lte: dateStringToDbDate(dates[dates.length - 1]) } },
+      where: { employeeId: { in: allIds }, status: { in: ["PENDING", "APPROVED"] }, endDate: { gte: dateStringToDbDate(dates[0]) }, startDate: { lte: dateStringToDbDate(dates[dates.length - 1]) } },
       select: { employeeId: true, startDate: true, endDate: true },
     }),
     db.shift.findMany({
-      where: { assignedEmployeeId: { in: ids }, workStatus: { not: "CANCELLED" }, startsAt: { gte: histStart, lt: new Date(monthEnd.getTime() + 86_400_000) } },
+      where: { assignedEmployeeId: { in: allIds }, workStatus: { not: "CANCELLED" }, startsAt: { gte: histStart, lt: new Date(monthEnd.getTime() + 86_400_000) } },
       select: { assignedEmployeeId: true, category: true, startsAt: true, endsAt: true, localDate: true, openEnded: true },
     }),
     db.shiftSwapRequest.findMany({
@@ -106,14 +110,20 @@ async function collect(db: DbClient, p: SuggestParams, now: Date) {
   const people: SuggestPerson[] = employees.map((e) => {
     const sub = e.availabilitySubmissions[0];
     const cannot = new Set((sub?.cannotDates ?? []).map(dbDateToString));
-    for (const t of timeOff.filter((x) => x.employeeId === e.id)) {
+    const mine = new Set(persons.get(e.id) ?? [e.id]);
+    for (const t of timeOff.filter((x) => mine.has(x.employeeId))) {
       for (const d of wanted) if (d >= dbDateToString(t.startDate) && d <= dbDateToString(t.endDate)) cannot.add(d);
     }
     const existing = { shifts: 0, weekendShifts: 0, dates: new Set<string>() };
     const history = { minutes: 0, weekendShifts: 0, swapsAway: swaps.filter((s) => s.requesterId === e.id).length };
     const blocked = new Set<string>();
-    for (const sh of shifts.filter((x) => x.assignedEmployeeId === e.id)) {
+    for (const sh of shifts.filter((x) => mine.has(x.assignedEmployeeId))) {
       const date = dbDateToString(sh.localDate);
+      // Pass i personens andra anställning spärrar bara dagar då de krockar; de räknas inte i den här gruppens statistik.
+      if (sh.assignedEmployeeId !== e.id) {
+        for (const [d, t] of slot) if (sh.startsAt < t.e && sh.endsAt > t.s) blocked.add(d);
+        continue;
+      }
       if (sh.startsAt >= monthStart && sh.startsAt < monthEnd) {
         if (sh.category === category) {
           existing.shifts++;
