@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { dateStringToDbDate } from "@/domain/time";
-import { approveWorkEntry, correctWorkEntry, listWorkEntries } from "@/modules/bollplockare/server/reports";
+import { approveWorkEntry, correctWorkEntry, listWorkEntries, workEntriesToCsv } from "@/modules/bollplockare/server/reports";
 import { ForbiddenError, NotFoundError } from "@/server/errors";
 import { buildReportWorkbook, getPersonReport, listReportArchive, runMonthEndSweeps } from "@/server/services/monthly-report";
 import { listMyNotifications } from "@/server/services/notifications";
-import { addPayrollAdjustment, listPayrollAdjustments } from "@/server/services/payroll-adjustments";
+import { addPayrollAdjustment, listAdjustableEmployees, listMyPayrollAdjustments, listPayrollAdjustments } from "@/server/services/payroll-adjustments";
+import { changeHourlyRate } from "@/server/services/pay-rates";
 import { lockPayrollMonth, registerScheduledTime } from "@/server/services/payroll";
 import { createShift } from "@/server/services/shifts";
 import { makeAdmin, makeEmployee, resetDb, testDb } from "./helpers";
@@ -138,5 +139,94 @@ describe("månadsskiftet", () => {
     expect(n).toMatchObject({ title: "Din tid för oktober 2026 är klar", linkPath: "/golfshop/timmar?m=2026-10" });
     expect(n?.body).toContain("8 h 0 min");
     expect((await listMyNotifications(db, w.dan.user!.id)).some((x) => x.type === "PAYROLL_REPORT_READY")).toBe(true);
+  });
+});
+
+describe("låst och godkänd tid behåller sin timlön (QA tid-lon-export)", () => {
+  it("låst månad: listan, CSV och personrapporten visar det som frystes, även om timlön och lönetyp ändras efteråt", async () => {
+    const w = await approvedMonth();
+    await lockPayrollMonth(db, w.admin, OCT, NOV);
+    // Efter låsningen ändras timlönerna (direkt i databasen, förbi alla spärrar) och Dan byter till fast lön.
+    await db.payRate.updateMany({ where: { employeeId: w.eva.employee.id }, data: { hourlyRateOre: 99_900 } });
+    await db.employee.update({ where: { id: w.dan.employee.id }, data: { hourlyPaid: false } });
+    const rows = await listWorkEntries(db, w.admin, { from: "2026-10-01", to: "2026-10-31" });
+    expect(rows.map((r) => [r.employeeName, r.workDate, r.hourlyRateOre, r.compensationOre]).sort()).toEqual([
+      ["Dan Shop", "2026-10-11", 14_000, 56_000],
+      ["Eva Shop", "2026-10-10", 15_000, 60_000],
+      ["Eva Shop", "2026-10-24", 16_000, 64_000],
+    ]);
+    const eva = await getPersonReport(db, w.admin, { employeeId: w.eva.employee.id, ...OCT });
+    const dan = await getPersonReport(db, w.admin, { employeeId: w.dan.employee.id, ...OCT });
+    expect([eva.totals.compensationOre, dan.totals.compensationOre]).toEqual([124_000, 56_000]);
+    expect(workEntriesToCsv(rows)).toContain(";150,00;600,00;");
+  });
+
+  it("öppen månad: godkänd tid värderas med timlönen från godkännandet; en ny timlön bakåt ändrar den inte, och låsningen använder samma", async () => {
+    const w = await approvedMonth();
+    const r = await changeHourlyRate(db, w.admin, { employeeId: w.dan.employee.id, hourlyRateOre: 20_000, effectiveFrom: "2026-10-05", reason: "Retroaktiv höjning" });
+    expect(r.approvedEntriesKeepRate).toBe(1); // Dans godkända pass 11 okt behåller 140 kr
+    const dan = (await listWorkEntries(db, w.admin, { from: "2026-10-01", to: "2026-10-31", employeeId: w.dan.employee.id }))[0];
+    expect([dan.hourlyRateOre, dan.compensationOre]).toEqual([14_000, 56_000]);
+    await lockPayrollMonth(db, w.admin, OCT, NOV);
+    expect((await db.payrollReportLine.findFirstOrThrow({ where: { employeeId: w.dan.employee.id } })).hourlyRateOre).toBe(14_000);
+  });
+
+  it("en ny timlön kan inte gälla i en låst månad", async () => {
+    const w = await approvedMonth();
+    await lockPayrollMonth(db, w.admin, OCT, NOV);
+    await expect(changeHourlyRate(db, w.admin, { employeeId: w.dan.employee.id, hourlyRateOre: 20_000, effectiveFrom: "2026-10-15" })).rejects.toThrow(/stängd för lön/);
+    await expect(changeHourlyRate(db, w.admin, { employeeId: w.dan.employee.id, hourlyRateOre: 20_000, effectiveFrom: "2026-09-01" })).rejects.toThrow(/stängd för lön/);
+    expect(await db.payRate.count({ where: { employeeId: w.dan.employee.id } })).toBe(1);
+    await expect(changeHourlyRate(db, w.admin, { employeeId: w.dan.employee.id, hourlyRateOre: 20_000, effectiveFrom: "2026-11-01" })).resolves.toMatchObject({ approvedEntriesKeepRate: 0 });
+  });
+});
+
+describe("justeringar: personlista, egna justeringar, notislänkar och arkiv", () => {
+  it("personlistan är alla med timlön som var anställda i månaden, oberoende av pass", async () => {
+    const w = await approvedMonth();
+    await makeEmployee(db, { firstName: "Nils", lastName: "Utanpass" }); // timlön men inga pass
+    const fia = await makeEmployee(db, { firstName: "Fia", lastName: "Fast" });
+    await db.employee.update({ where: { id: fia.employee.id }, data: { hourlyPaid: false, fixedSalary: true } });
+    const gammal = await makeEmployee(db, { firstName: "Gun", lastName: "Gammal" });
+    await db.employee.update({ where: { id: gammal.employee.id }, data: { employmentEndDate: dateStringToDbDate("2026-09-30") } });
+    const list = await listAdjustableEmployees(db, w.admin, 2026, 10);
+    expect(list.map((x) => x.name)).toEqual(["Dan Shop", "Eva Shop", "Nils Utanpass"]);
+    await expect(listAdjustableEmployees(db, w.eAct, 2026, 10)).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it("personalen ser bara sina egna justeringar, och notisen länkar till rätt grupps Mina timmar", async () => {
+    const w = await approvedMonth();
+    const bo = await makeEmployee(db, { firstName: "Bo", lastName: "Boll", category: "BOLLPLOCKARE" });
+    await db.payRate.create({ data: { employeeId: bo.employee.id, hourlyRateOre: 13_000, validFrom: dateStringToDbDate("2026-01-01"), createdById: w.adminUser.id } });
+    await lockPayrollMonth(db, w.admin, OCT, NOV);
+    await addPayrollAdjustment(db, w.admin, { ...OCT, employeeId: w.eva.employee.id, minutesDelta: 30, date: "2026-10-24", reason: "Stängde sent" }, NOV);
+    await addPayrollAdjustment(db, w.admin, { ...OCT, employeeId: bo.employee.id, minutesDelta: 45, date: "2026-10-12", reason: "Glömt pass" }, NOV);
+    expect((await listMyPayrollAdjustments(db, w.eAct, { category: "GOLFSHOP", ...OCT })).map((a) => [a.minutesDelta, a.date])).toEqual([[30, "2026-10-24"]]);
+    expect(await listMyPayrollAdjustments(db, w.eAct, { category: "BOLLPLOCKARE", ...OCT })).toEqual([]);
+    const boAct = { id: bo.user!.id, role: "BOLLPLOCKARE" as const };
+    expect((await listMyPayrollAdjustments(db, boAct, { category: "BOLLPLOCKARE", ...OCT })).map((a) => a.minutesDelta)).toEqual([45]);
+    const link = async (userId: string) => (await listMyNotifications(db, userId)).find((n) => n.type === "WORKTIME_CORRECTED")?.linkPath;
+    expect(await link(w.eva.user!.id)).toBe("/golfshop/timmar?m=2026-10");
+    expect(await link(bo.user!.id)).toBe("/bollplockare/timmar?m=2026-10");
+    // arkivet visar justeringarna i kronor
+    expect((await listReportArchive(db, w.admin))[0]).toMatchObject({ adjustments: 2, adjustmentOre: 8_000 + 9_750 });
+  });
+
+  it("en korrigering av ett golfshoppass länkar till golfshopens Mina timmar", async () => {
+    const w = await world();
+    const s = await w.shift(w.eva, "2026-10-10");
+    await registerScheduledTime(db, w.admin, { from: "2026-10-01", to: "2026-10-31" }, NOV);
+    const e = await db.workTimeEntry.findUniqueOrThrow({ where: { shiftId: s } });
+    await correctWorkEntry(db, w.admin, e.id, { expectedVersion: e.version, reason: "Stannade 30 min", endedAt: new Date(e.registeredEndsAt!.getTime() + 30 * 60_000), now: NOV });
+    expect((await listMyNotifications(db, w.eva.user!.id)).find((n) => n.type === "WORKTIME_CORRECTED")?.linkPath).toBe("/golfshop/timmar?m=2026-10");
+  });
+
+  it("Excel: en person som bara har justeringar får en rad i Summa per person", async () => {
+    const w = await approvedMonth();
+    await lockPayrollMonth(db, w.admin, OCT, NOV);
+    await addPayrollAdjustment(db, w.admin, { ...OCT, employeeId: w.dan.employee.id, minutesDelta: 30, reason: "Rättning av fel" }, NOV);
+    const evaRows = await listWorkEntries(db, w.admin, { from: "2026-10-01", to: "2026-10-31", employeeId: w.eva.employee.id });
+    const text = Buffer.from(buildReportWorkbook(evaRows, await listPayrollAdjustments(db, w.admin, OCT.year, OCT.month))).toString("utf8");
+    expect(text.split("Dan Shop").length - 1).toBe(2); // en gång i bladet Pass (justeringsraden) och en gång i Summa per person
   });
 });

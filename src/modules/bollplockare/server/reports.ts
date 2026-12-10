@@ -1,7 +1,7 @@
 import { HOLIDAY_PAY_PERCENT, holidayPayOre } from "@/domain/payroll-export";
 import { type WorkCategory, can } from "@/domain/roles";
 import { compensationOre } from "@/domain/money";
-import { type RatePeriod, resolveRateForDate } from "@/domain/pay-rates";
+import { type RatePeriod, rateForApprovedWork, resolveRateForDate } from "@/domain/pay-rates";
 import { dateStringToDbDate, dbDateToString, formatTime } from "@/domain/time";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
@@ -10,6 +10,7 @@ import { fullName, toRatePeriods } from "@/server/queries/mappers";
 import { notify } from "@/server/services/notifications";
 import type { Actor } from "@/server/services/pay-rates";
 import { overtimeOf } from "@/domain/time-rules";
+import { assertMonthOpenTx } from "@/server/services/payroll-lock";
 import { hoursFromMinutes, toCsv } from "../domain/csv";
 import { rangeDay } from "../domain/range-time";
 import { pausedSecondsBetween } from "../domain/worktime";
@@ -90,16 +91,45 @@ async function loadEntries(db: DbClient, filter: WorkEntryFilter) {
   });
 }
 
+/**
+ * Belopp per rad:
+ *  - LÅST månad: exakt det som frystes vid låsningen (PayrollReportLine: timlön och ersättning). En registrering utan fryst rad
+ *    ingick inte i löneunderlaget och får ingen ersättning här heller. Excel, CSV och personrapporten stämmer då alltid med låsningen och PAXml.
+ *  - Öppen månad, godkänd tid: timlönen som sparades vid godkännandet (`payRateId`, se `rateForApprovedWork`), aldrig dagens.
+ *  - Ej godkänd tid: dagens timlön visas som upplysning, ingen ersättning.
+ */
 async function toRows(db: DbClient, entries: EntryRecord[]): Promise<WorkEntryRow[]> {
   const settings = await getSettings(db);
   const dates = [...new Set(entries.map((e) => dbDateToString(e.workDate)))];
   const overrides = dates.length ? await db.bollplockareDayOverride.findMany({ where: { date: { in: dates.map(dateStringToDbDate) } } }) : [];
   const byDate = new Map(overrides.map((o) => [dbDateToString(o.date), o]));
+  const months = [...new Set(dates.map((d) => d.slice(0, 7)))];
+  const lockedReports = months.length
+    ? await db.monthlyPayrollReport.findMany({ where: { status: "LOCKED", OR: months.map((m) => ({ year: Number(m.slice(0, 4)), month: Number(m.slice(5, 7)) })) }, select: { year: true, month: true } })
+    : [];
+  const lockedMonths = new Set(lockedReports.map((r) => `${r.year}-${String(r.month).padStart(2, "0")}`));
+  const lines = lockedMonths.size
+    ? await db.payrollReportLine.findMany({ where: { workTimeEntryId: { in: entries.map((e) => e.id) }, report: { status: "LOCKED" } }, select: { workTimeEntryId: true, hourlyRateOre: true, compensationOre: true } })
+    : [];
+  const lineByEntry = new Map(lines.map((l) => [l.workTimeEntryId, l]));
   return entries.map((e) => {
     const date = dbDateToString(e.workDate);
     const s = e.bollplockareSession;
-    const rate: RatePeriod | null = e.employee.hourlyPaid ? resolveRateForDate(toRatePeriods(e.employee.payRates), date) : null;
     const approved = e.status === "APPROVED" || e.status === "CORRECTED";
+    const periods = toRatePeriods(e.employee.payRates);
+    let hourlyRateOre: number | null;
+    let comp: number | null;
+    if (lockedMonths.has(date.slice(0, 7))) {
+      const line = lineByEntry.get(e.id);
+      hourlyRateOre = line?.hourlyRateOre ?? null;
+      comp = approved && line ? line.compensationOre : null;
+    } else {
+      const rate: RatePeriod | null = approved
+        ? rateForApprovedWork(periods, { payRateId: e.payRateId, workDate: date, hourlyPaid: e.employee.hourlyPaid })
+        : e.employee.hourlyPaid ? resolveRateForDate(periods, date) : null;
+      hourlyRateOre = rate?.hourlyRateOre ?? null;
+      comp = approved && rate && e.approvedMinutes !== null ? compensationOre(e.approvedMinutes, rate.hourlyRateOre) : null;
+    }
     return {
       entryId: e.id,
       employeeId: e.employeeId,
@@ -120,8 +150,8 @@ async function toRows(db: DbClient, entries: EntryRecord[]): Promise<WorkEntryRo
       reviewReasons: s?.reviewReasons ?? [],
       corrected: e.corrections.length > 0,
       open: e.registeredEndsAt === null,
-      hourlyRateOre: rate?.hourlyRateOre ?? null,
-      compensationOre: approved && rate && e.approvedMinutes !== null ? compensationOre(e.approvedMinutes, rate.hourlyRateOre) : null,
+      hourlyRateOre,
+      compensationOre: comp,
     };
   });
 }
@@ -131,11 +161,13 @@ export async function listWorkEntries(db: DbClient, actor: Actor, filter: WorkEn
   return toRows(db, await loadEntries(db, filter));
 }
 
-/** Bollplockarens egna registreringar (bara den inloggade personens egna, avgränsat med userId från sessionen). */
-export async function listMyWorkEntries(db: DbClient, actor: Actor, input: { from: string; to: string }): Promise<WorkEntryRow[]> {
+/** Personens egna registreringar i en grupp (standard Bollplockare). Bara den inloggades egna, avgränsat med userId från sessionen. */
+export async function listMyWorkEntries(db: DbClient, actor: Actor, input: { from: string; to: string; category?: WorkCategory }): Promise<WorkEntryRow[]> {
   if (!can(actor.role, "worktime:read:own")) throw new ForbiddenError();
-  const mine = await db.employee.findMany({ where: { userId: actor.id, category: "BOLLPLOCKARE" }, select: { id: true } });
-  const entries = (await loadEntries(db, { ...input, category: "BOLLPLOCKARE" })).filter((e) => mine.some((m) => m.id === e.employeeId));
+  const category = input.category ?? "BOLLPLOCKARE";
+  const mine = await db.employee.findMany({ where: { userId: actor.id, category }, select: { id: true } });
+  if (mine.length === 0) return [];
+  const entries = await loadEntries(db, { from: input.from, to: input.to, category, employeeId: mine[0].id });
   return toRows(db, entries);
 }
 
@@ -247,6 +279,10 @@ export async function getWorkEntryDetail(db: DbClient, actor: Actor, entryId: st
 // Godkänn och korrigera
 // ---------------------------------------------------------------------------------------------------------------------
 
+/** "Mina timmar" för rätt grupp och månad (notislänkar). */
+export const hoursPath = (category: WorkCategory, date: string) => `/${category === "BOLLPLOCKARE" ? "bollplockare" : "golfshop"}/timmar?m=${date.slice(0, 7)}`;
+
+/** Snabb kontroll före arbetet (tydligt fel direkt). Den bindande kontrollen görs i transaktionen med `assertMonthOpenTx`. */
 async function assertMonthOpen(db: DbClient, workDate: Date) {
   const d = dbDateToString(workDate);
   const report = await db.monthlyPayrollReport.findUnique({ where: { year_month: { year: Number(d.slice(0, 4)), month: Number(d.slice(5, 7)) } } });
@@ -262,6 +298,7 @@ export async function approveWorkEntry(db: PrismaClient, actor: Actor, entryId: 
   await assertMonthOpen(db, e.workDate);
   const rate = e.employee.hourlyPaid ? resolveRateForDate(toRatePeriods(e.employee.payRates), dbDateToString(e.workDate)) : null;
   await db.$transaction(async (tx) => {
+    await assertMonthOpenTx(tx, e.workDate); // samma transaktion som ändringen: en samtidig låsning kan inte frysa underlaget emellan
     const { count } = await tx.workTimeEntry.updateMany({
       where: { id: e.id, version: e.version, status: "PRELIMINARY" },
       data: { status: "APPROVED", approvedMinutes: e.registeredMinutes, approvedAt: now, approvedById: actor.id, payRateId: rate?.id ?? null, version: { increment: 1 } },
@@ -328,11 +365,14 @@ export async function correctWorkEntry(db: PrismaClient, actor: Actor, entryId: 
   const detail = {
     startedAt: [prevStart.toISOString(), startedAt.toISOString()],
     endedAt: [prevEnd.toISOString(), endedAt.toISOString()],
-    pausedMinutes: [session?.pausedMinutes ?? 0, pausedMinutes],
+    pausedMinutes: [session ? session.pausedMinutes : e.unpaidBreakMinutes, pausedMinutes],
     registeredMinutes: [e.registeredMinutes, registeredMinutes],
     voidedPauses: [...void_],
   };
+  // Tid utöver schemat jämförs med hela passets längd (före rast), så att en schemalagd rast inte äter upp övertiden.
+  const grossMinutes = Math.round(totalSeconds / 60);
   await db.$transaction(async (tx) => {
+    await assertMonthOpenTx(tx, e.workDate);
     const { count } = await tx.workTimeEntry.updateMany({
       where: { id: e.id, version: e.version },
       data: {
@@ -341,7 +381,7 @@ export async function correctWorkEntry(db: PrismaClient, actor: Actor, entryId: 
         registeredMinutes,
         approvedMinutes: registeredMinutes,
         unpaidBreakMinutes: pausedMinutes,
-        overtimeMinutes: overtimeOf(registeredMinutes, e.scheduledMinutes, e.category === "GOLFSHOP"),
+        overtimeMinutes: overtimeOf(grossMinutes, e.scheduledMinutes, e.category === "GOLFSHOP"),
         status: "CORRECTED",
         approvedAt: now,
         approvedById: actor.id,
@@ -374,7 +414,7 @@ export async function correctWorkEntry(db: PrismaClient, actor: Actor, entryId: 
         type: "WORKTIME_CORRECTED",
         title: `Din arbetstid ${dbDateToString(e.workDate)} har korrigerats`,
         body: `${formatTime(prevStart)}–${formatTime(prevEnd)} (${e.registeredMinutes} min) → ${formatTime(startedAt)}–${formatTime(endedAt)} (${registeredMinutes} min). Anledning: ${reason}`,
-        linkPath: "/bollplockare/timmar",
+        linkPath: hoursPath(e.category, dbDateToString(e.workDate)),
         entityType: "WorkTimeEntry",
         entityId: e.id,
       });
@@ -416,6 +456,7 @@ export async function endOpenWorkEntry(
   const start = e.registeredStartsAt;
 
   const result = await db.$transaction(async (tx) => {
+    await assertMonthOpenTx(tx, e.workDate);
     await tx.$queryRaw`SELECT id FROM "BollplockareSession" WHERE id = ${session.id} FOR UPDATE`;
     const fresh = await tx.bollplockareSession.findUniqueOrThrow({ where: { id: session.id }, include: { pauses: true } });
     const r = await finalizeOpenSession(tx, fresh, { id: e.id, shiftId: e.shiftId, registeredStartsAt: start }, endedAt, []);
@@ -442,7 +483,7 @@ export async function endOpenWorkEntry(
         type: "WORKTIME_CORRECTED",
         title: `Admin avslutade ditt pass ${dbDateToString(e.workDate)}`,
         body: `${formatTime(start)}–${formatTime(r.endedAt)} (${r.registeredMinutes} min). Anledning: ${reason}`,
-        linkPath: "/bollplockare/timmar",
+        linkPath: hoursPath(e.category, dbDateToString(e.workDate)),
         entityType: "WorkTimeEntry",
         entityId: e.id,
       });
