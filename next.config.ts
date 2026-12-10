@@ -10,6 +10,9 @@ const securityHeaders = [
 
 const isProd = process.env.NODE_ENV === "production";
 
+/** Största anrop med en uppladdad bild (bilden högst 10 MB + formulärets övriga fält). */
+const UPLOAD_BODY_LIMIT = "12mb";
+
 /**
  * Innehållspolicy (CSP) och HSTS gäller bara i drift. I utveckling skulle de stoppa Next.js hot reload.
  *  - Skript och stilar: Next.js lägger in små inline-skript och stilar för att starta sidan (ingen nonce används), därför 'unsafe-inline'.
@@ -51,8 +54,13 @@ const nextConfig: NextConfig = {
   // Bara i utveckling: låter en telefon på samma wifi prova appen via datorns nätverksadress.
   // Ställ in DEV_ORIGINS=<datorns IP> när du startar (t.ex. DEV_ORIGINS=192.168.1.20 npm run preview). Gör inget i drift.
   allowedDevOrigins: isProd ? [] : (process.env.DEV_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
-  // Dagsavslut skickar en bild (högst 10 MB) via en Server Action. Standardgränsen är 1 MB.
-  experimental: { serverActions: { bodySizeLimit: "12mb" } },
+  // Dagsavslut skickar en bild via en Server Action. Webbläsaren skalar normalt ned bilden till 0,5–2 MB, men servern
+  // tar emot upp till 10 MB (plus formulärets övriga fält). Standardgränsen för Server Actions är 1 MB.
+  // proxyClientMaxBodySize: eftersom src/proxy.ts matchar /golfshop/** buffrar Next.js bara så här många byte av
+  // anropet och skär TYST bort resten (standard 10 MB, se node_modules/next/dist/docs/.../proxyClientMaxBodySize.md).
+  // Gränsen måste därför vara minst lika stor som bodySizeLimit, annars går formulärdatan sönder och servern hinner
+  // aldrig svara "Bilden är för stor".
+  experimental: { serverActions: { bodySizeLimit: UPLOAD_BODY_LIMIT }, proxyClientMaxBodySize: UPLOAD_BODY_LIMIT },
   async headers() {
     return [{ source: "/:path*", headers: [...securityHeaders, ...productionHeaders] }];
   },

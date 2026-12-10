@@ -83,4 +83,19 @@ describe("dagsavslut till redovisningen", () => {
     const w = await week();
     await expect(getClosingsForPeriod(db, w.as(w.ada), weekPeriod("2026-11-26"), NOW)).rejects.toBeInstanceOf(ForbiddenError);
   });
+
+  it("en vriden JPEG (EXIF-orientering 6) och en kommentar med styrtecken: PDF:en byggs ändå", async () => {
+    const w = await week();
+    const base = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAABAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDAooorgPrT/9k=", "base64");
+    const exif6 = [0xff, 0xe1, 0x00, 0x22, ...Buffer.from("Exif\0\0"), 0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0];
+    const rotated = new Uint8Array([...base.subarray(0, 2), ...exif6, ...base.subarray(2)]);
+    await submitDailyClosing(db, storage, w.as(w.ada), { workDate: "2026-11-26", dayTotalOre: 3_000_00, bytes: rotated, now: NOW });
+    const data = await getClosingsForPeriod(db, w.admin, weekPeriod("2026-11-26"), NOW);
+    const pdf = await buildPeriodPdf(data, storage, NOW);
+    expect(Buffer.from(pdf.subarray(0, 5)).toString()).toBe("%PDF-");
+    // Kommentar med styrtecken och ett mycket långt ord får inte krascha PDF:en.
+    await submitDailyClosing(db, storage, w.as(w.bo), { workDate: "2026-11-26", dayTotalOre: 3_100_00, bytes: png(9), note: `a\u0081b ${"1".repeat(300)}`, now: new Date(NOW.getTime() + 60_000) });
+    const again = await buildPeriodPdf(await getClosingsForPeriod(db, w.admin, weekPeriod("2026-11-26"), NOW), storage, NOW);
+    expect(again.length).toBeGreaterThan(2000);
+  });
 });

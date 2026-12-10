@@ -27,7 +27,7 @@ export default async function EmployeeClosingPage() {
 
   return (
     <>
-      <PageHeader title="Dagsavslut" description="Ta en bild på dagens avslut och skriv in dagens summa. Det går direkt till administratörerna." />
+      <PageHeader title="Dagsavslut" description="Ta en bild på dagens avslut och skriv in dagens summa. Det går direkt till Admin." />
 
       <Card>
         <CardContent className="p-5 sm:p-6">
@@ -38,7 +38,7 @@ export default async function EmployeeClosingPage() {
       <Card className="mt-6">
         <CardHeader>
           <CardTitle>Mina inskickade dagsavslut</CardTitle>
-          <CardDescription>Bara dina egna. Du ser när varje avslut skickades och om administratören har granskat det.</CardDescription>
+          <CardDescription>Bara dina egna. Du ser när varje avslut skickades och om Admin har granskat det.</CardDescription>
         </CardHeader>
         <CardContent className="p-0">
           {mine.length === 0 ? (
@@ -62,7 +62,7 @@ export default async function EmployeeClosingPage() {
       </Card>
 
       <Notice tone="info" className="mt-6">
-        Bilden sparas skyddat och kan bara ses av administratörerna och av dig. Skicka bara in avslutet, inga kortuppgifter eller personuppgifter behövs.
+        Bilden sparas skyddat och kan bara ses av Admin och av dig. Skicka bara in avslutet, inga kortuppgifter eller personuppgifter behövs.
       </Notice>
     </>
   );
