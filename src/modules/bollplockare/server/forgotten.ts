@@ -19,13 +19,17 @@ import { getSettings } from "./settings";
 
 type Tx = Prisma.TransactionClient;
 
-/** Avslutar ett pågående pass vid `endedAt`: stänger en öppen paus, räknar tiden och rensar positionen. */
+/**
+ * Avslutar ett pågående pass vid `endedAt`: stänger en öppen paus, räknar tiden och rensar positionen.
+ * `checkOutMethod`: AUTO när passet stängs av sig självt (glömd utcheckning), annars MANUAL (Admin avslutar passet).
+ */
 export async function finalizeOpenSession(
   tx: Tx,
   session: { id: string; reviewReasons: string[]; pauses: { id: string; startedAt: Date; endedAt: Date | null; voidedAt: Date | null }[] },
   entry: { id: string; shiftId: string; registeredStartsAt: Date },
   endedAtRaw: Date,
   extraReasons: string[],
+  checkOutMethod: "AUTO" | "MANUAL" = "MANUAL",
 ): Promise<{ endedAt: Date; registeredMinutes: number; pausedMinutes: number; totalMinutes: number } | null> {
   const endedAt = endedAtRaw.getTime() > entry.registeredStartsAt.getTime() ? endedAtRaw : new Date(entry.registeredStartsAt.getTime());
   const pauses = session.pauses.map((p) => ({ ...p }));
@@ -48,6 +52,7 @@ export async function finalizeOpenSession(
     where: { id: session.id },
     data: {
       pausedMinutes: totals.pausedMinutes,
+      checkOutMethod,
       needsReview: true,
       reviewReasons: { set: [...reasons] },
       gpsStatus: "NONE",
@@ -88,7 +93,7 @@ export async function autoCloseForgottenEntries(db: PrismaClient, now: Date, opt
       if (fresh.entry.registeredEndsAt || !fresh.entry.registeredStartsAt) return null;
       const r = await finalizeOpenSession(tx, fresh, { id: fresh.entry.id, shiftId: fresh.entry.shiftId, registeredStartsAt: fresh.entry.registeredStartsAt }, guess, [
         `Glömd utcheckning: avslutad automatiskt kl ${formatTime(guess)} (längsta pass ${settings.maxShiftMinutes} min)`,
-      ]);
+      ], "AUTO");
       if (!r) return null;
       await tx.gpsEvent.create({ data: { sessionId: s.id, type: "CLOCK_OUT", at: r.endedAt, actorId: null, data: { automatic: true, reason: "forgotten", registeredMinutes: r.registeredMinutes } } });
       await writeAudit(tx, { actorId: null, action: "BOLLPLOCKARE_AUTO_CLOCK_OUT", entityType: "WorkTimeEntry", entityId: fresh.entry.id, after: { endedAt: r.endedAt.toISOString(), registeredMinutes: r.registeredMinutes } });
