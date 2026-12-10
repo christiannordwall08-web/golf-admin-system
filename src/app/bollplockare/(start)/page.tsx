@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { formatDuration } from "@/domain/money";
 import { dateStringToDbDate, formatDateLong, localToInstant, stockholmDateOf, stockholmYearMonth } from "@/domain/time";
-import { hhmm } from "./_components/clock-labels";
+import { hhmm } from "../_components/clock-labels";
 import { addDaysToDateString } from "@/domain/time";
 import { getPanelState } from "@/modules/bollplockare/server/panel";
 import { listMyWorkEntries, summarizeByEmployee } from "@/modules/bollplockare/server/reports";
@@ -19,8 +19,8 @@ import { autoCloseForgottenEntries } from "@/modules/bollplockare/server/forgott
 import { maybeRunSweeps } from "@/modules/bollplockare/server/sweeps";
 import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
-import { approveShiftAction } from "./actions";
-import { ClockPanel } from "./_components/clock-panel";
+import { approveShiftAction } from "../actions";
+import { ClockPanel } from "../_components/clock-panel";
 
 export const metadata: Metadata = { title: "Start" };
 

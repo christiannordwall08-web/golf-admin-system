@@ -115,7 +115,7 @@ export default async function AdminHome() {
         <CardContent>
           <BarChart
             title="Omsättning per dag, senaste två veckorna"
-            data={recent.days.map((x) => ({ key: x.date, label: `${Number(x.date.slice(8))}/${Number(x.date.slice(5, 7))}`, value: x.totalOre, detail: x.missing ? "avslut saknas" : undefined }))}
+            data={recent.days.map((x) => ({ key: x.date, label: `${Number(x.date.slice(8))}/${Number(x.date.slice(5, 7))}`, value: x.totalOre, detail: x.missing ? "avslut saknas" : undefined, missing: x.missing }))}
             formatValue={formatSek}
             formatAxis={(v) => (v >= 1_000_00 ? `${Math.round(v / 1_000_00)} tkr` : `${Math.round(v / 100)} kr`)}
             labelEvery={2}
