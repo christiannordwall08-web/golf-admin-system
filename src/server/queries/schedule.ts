@@ -91,6 +91,8 @@ export { shiftSelect };
 /**
  * Hela schemat för en månad (Admin). `category = null` ger båda grupperna samlat.
  * Varje pass bär den ansvariga personens namn, så namn och tid alltid hör ihop.
+ * Inställda UTKAST visas inte: de har aldrig synts för personalen, och × på ett utkast i planeringen ska ta bort det ur bilden.
+ * Inställda publicerade pass visas (personen har sett dem och de är en del av historiken).
  */
 export async function getScheduleMonth(
   db: DbClient,
@@ -104,6 +106,7 @@ export async function getScheduleMonth(
     where: {
       startsAt: { gte: start, lt: end },
       ...(input.category ? { category: input.category } : {}),
+      NOT: { publicationStatus: "DRAFT", workStatus: "CANCELLED" },
     },
     select: shiftSelect,
     orderBy: [{ startsAt: "asc" }, { assignedEmployee: { lastName: "asc" } }],

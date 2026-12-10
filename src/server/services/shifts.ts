@@ -16,6 +16,7 @@ import { openEndedWindow } from "@/modules/bollplockare/domain/range-time";
 import { anyDateInLockedMonth } from "./month-lock";
 import { notify } from "./notifications";
 import type { Actor } from "./pay-rates";
+import { employmentIdsOfPerson } from "./shifts-person";
 import { timeOffOn } from "./time-off";
 
 /** Intervallet för ett pass utan fast sluttid (bollplockare): från tidigaste incheckning, utan arbetad sluttid. */
@@ -64,12 +65,13 @@ export type ShiftWriteResult =
 export const OVERLAP_ISSUE: ShiftIssue = {
   code: "OVERLAP",
   severity: "error",
-  message: "Den anställde har redan ett överlappande pass. Ladda om sidan och försök igen.",
+  message: "Personen har redan ett överlappande pass (i den här eller sin andra anställning). Ladda om sidan och försök igen.",
 };
 
+/** Databasens skydd mot dubbelbokning: per anställning (exclusion constraint) och per person över anställningar (trigger). */
 export function isOverlapViolation(e: unknown): boolean {
   const text = e instanceof Error ? e.message : String(e);
-  return /Shift_no_overlap_per_employee|23P01/.test(text);
+  return /Shift_no_overlap_per_employee|Shift_no_overlap_per_person|23P01/.test(text);
 }
 
 function assertCan(actor: Actor, permission: Parameters<typeof can>[1]): void {
@@ -83,10 +85,14 @@ export function gate(issues: ShiftIssue[], confirm: boolean | undefined): Extrac
   return null;
 }
 
+/**
+ * Pass som överlappar intervallet för PERSONEN bakom anställningen: alla hens anställningar (golfshop och bollplockare,
+ * samma `userId`) räknas, eftersom samma människa inte kan jobba två pass samtidigt. Inställda pass ingår (anroparna filtrerar).
+ */
 export async function overlappingShifts(db: DbClient, employeeId: string, startsAt: Date, endsAt: Date) {
   return db.shift.findMany({
-    where: { assignedEmployeeId: employeeId, startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
-    select: { id: true, startsAt: true, endsAt: true, workStatus: true },
+    where: { assignedEmployeeId: { in: await employmentIdsOfPerson(db, employeeId) }, startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
+    select: { id: true, startsAt: true, endsAt: true, workStatus: true, category: true, assignedEmployeeId: true },
   });
 }
 
@@ -128,7 +134,16 @@ const MONTH_LOCKED_RESULT: Extract<ShiftWriteResult, { ok: false }> = {
 export async function createShift(
   db: PrismaClient,
   actor: Actor,
-  input: ShiftInput & { publish?: boolean; confirmWarnings?: boolean; now?: Date },
+  input: ShiftInput & {
+    publish?: boolean;
+    /**
+     * Skicka "nytt schema"-notis och spara en publicering när passet publiceras direkt (Admins "Nytt pass"). Massinläggningar
+     * (kopiering, bollplockarnas återkommande pass) lämnar den av och samlar notiserna själva med `notifyDirectlyPublished`.
+     */
+    notifyOnPublish?: boolean;
+    confirmWarnings?: boolean;
+    now?: Date;
+  },
 ): Promise<ShiftWriteResult> {
   assertCan(actor, "schedule:write");
   if (input.publish) assertCan(actor, "schedule:publish");
@@ -193,6 +208,7 @@ export async function createShift(
           publicationStatus: shift.publicationStatus,
         },
       });
+      if (input.publish && input.notifyOnPublish) await notifyDirectlyPublished(tx, actor, [shift.id], now);
       return { ok: true as const, shiftId: shift.id, category: employee.category, startsAt };
     });
   } catch (e) {
@@ -441,6 +457,43 @@ export async function restoreShift(
     throw e;
   }
   return { ok: true, shiftId: existing.id, category: existing.category, startsAt: existing.startsAt };
+}
+
+const schedulePath = (c: WorkCategory) => (c === "BOLLPLOCKARE" ? "/bollplockare/schema" : "/golfshop/schema");
+
+/**
+ * Pass som publicerats direkt (inte via "Publicera alla utkast"): samma notis som vid publicering, en per person och
+ * månadsschema, och en `SchedulePublication` per schema så att påminnelser och historik stämmer. Körs i anroparens transaktion.
+ */
+export async function notifyDirectlyPublished(tx: DbClient, actor: Actor, shiftIds: readonly string[], now: Date): Promise<{ employeesNotified: number }> {
+  if (shiftIds.length === 0) return { employeesNotified: 0 };
+  const shifts = await tx.shift.findMany({
+    where: { id: { in: [...shiftIds] }, publicationStatus: "PUBLISHED", workStatus: { not: "CANCELLED" } },
+    select: { scheduleId: true, category: true, schedule: { select: { year: true, month: true } }, assignedEmployee: { select: { userId: true } } },
+  });
+  const bySchedule = new Map<string, typeof shifts>();
+  for (const s of shifts) bySchedule.set(s.scheduleId, [...(bySchedule.get(s.scheduleId) ?? []), s]);
+  let notified = 0;
+  for (const [scheduleId, list] of bySchedule) {
+    const { category, schedule } = list[0];
+    const perUser = new Map<string, number>();
+    for (const s of list) if (s.assignedEmployee.userId) perUser.set(s.assignedEmployee.userId, (perUser.get(s.assignedEmployee.userId) ?? 0) + 1);
+    for (const [userId, n] of perUser) {
+      await notify(tx, {
+        userIds: [userId],
+        type: "SCHEDULE_PUBLISHED",
+        title: `Nytt schema för ${formatMonthYear(schedule.year, schedule.month)}: ${n} ${n === 1 ? "pass publicerat" : "pass publicerade"}`,
+        body: "Se ditt schema och bekräfta passen så vet Admin att du kan jobba.",
+        linkPath: `${schedulePath(category)}?m=${schedule.year}-${String(schedule.month).padStart(2, "0")}`,
+        entityType: "Schedule",
+        entityId: scheduleId,
+      });
+    }
+    await tx.schedule.update({ where: { id: scheduleId }, data: { status: "PUBLISHED", publishedAt: now } });
+    await tx.schedulePublication.create({ data: { scheduleId, publishedById: actor.id, shiftCount: list.length, employeesNotified: perUser.size } });
+    notified += perUser.size;
+  }
+  return { employeesNotified: notified };
 }
 
 /**

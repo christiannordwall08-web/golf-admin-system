@@ -101,10 +101,10 @@ describe("setEmploymentStatus", () => {
     const p = await person(w.adam);
     await createSession(db, p.userId, "EMPLOYEE");
     const shift = await makeShift(db, { employeeId: p.employeeId, createdById: w.adam.id, date: "2026-12-02", from: "11:00", to: "15:00" });
-    const r = await setEmploymentStatus(db, w.berit, p.employeeId, { status: "INACTIVE", endDate: "2026-11-30" }, NOW);
-    expect(r.futureShifts).toBe(1);
+    const r = await setEmploymentStatus(db, w.berit, p.employeeId, { status: "INACTIVE", endDate: "2026-11-23" }, NOW);
+    expect(r).toEqual({ futureShifts: 1, accountLocked: true });
     const e = await db.employee.findUniqueOrThrow({ where: { id: p.employeeId } });
-    expect([e.status, e.employmentEndDate?.toISOString().slice(0, 10)]).toEqual(["INACTIVE", "2026-11-30"]);
+    expect([e.status, e.employmentEndDate?.toISOString().slice(0, 10)]).toEqual(["INACTIVE", "2026-11-23"]);
     expect((await db.user.findUniqueOrThrow({ where: { id: p.userId } })).isActive).toBe(false);
     expect(await db.session.count({ where: { userId: p.userId } })).toBe(0);
     expect(await authenticate(db, { email: p.email, password: p.code, audience: "EMPLOYEE" }, NOW)).toMatchObject({ ok: false });
@@ -128,7 +128,7 @@ describe("setEmploymentStatus", () => {
   it("har personen en annan aktiv anställning, eller är administratör, spärras inte kontot", async () => {
     const w = await world();
     const both = await person(w.adam, { workplaces: ["GOLFSHOP", "BOLLPLOCKARE"] });
-    await setEmploymentStatus(db, w.adam, both.employeeIds[0], { status: "INACTIVE" }, NOW);
+    expect((await setEmploymentStatus(db, w.adam, both.employeeIds[0], { status: "INACTIVE" }, NOW)).accountLocked).toBe(false);
     expect((await db.user.findUniqueOrThrow({ where: { id: both.userId } })).isActive).toBe(true);
     await setEmploymentStatus(db, w.adam, both.employeeIds[1], { status: "INACTIVE" }, NOW);
     expect((await db.user.findUniqueOrThrow({ where: { id: both.userId } })).isActive).toBe(false);
@@ -144,6 +144,10 @@ describe("setEmploymentStatus", () => {
     await expect(setEmploymentStatus(db, { id: self.userId, role: "ADMIN" }, self.employeeId, { status: "INACTIVE" }, NOW)).rejects.toThrow(/egen anställning/);
     const p = await person(w.adam);
     await expect(setEmploymentStatus(db, w.adam, p.employeeId, { status: "INACTIVE", endDate: "30 november" }, NOW)).rejects.toThrow(/ÅÅÅÅ-MM-DD/);
+    // Sista dag i framtiden skulle spärra kontot före sista arbetsdagen: nekas, och ingenting ändras.
+    await expect(setEmploymentStatus(db, w.adam, p.employeeId, { status: "INACTIVE", endDate: "2026-12-31" }, NOW)).rejects.toThrow(/framtiden/);
+    expect((await db.employee.findUniqueOrThrow({ where: { id: p.employeeId } })).status).toBe("ACTIVE");
+    expect(await setEmploymentStatus(db, w.adam, p.employeeId, { status: "INACTIVE", endDate: "2026-11-24" }, NOW)).toMatchObject({ accountLocked: true });
     await expect(setEmploymentStatus(db, w.golf, p.employeeId, { status: "INACTIVE" }, NOW)).rejects.toBeInstanceOf(ForbiddenError);
   });
 });

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import type { WorkCategory } from "@/domain/roles";
+import { type WorkCategory, safeInternalPath } from "@/domain/roles";
 import { requirePermission, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError, UnauthenticatedError } from "@/server/errors";
@@ -50,36 +50,68 @@ export async function createSwapAction(_prev: SwapFormState, formData: FormData)
   redirect(`/${area(d.category)}/byten/${id}`);
 }
 
-export async function respondSwapAction(formData: FormData): Promise<void> {
-  const s = await requirePermission("swap:request");
-  const id = text(formData, "id");
-  const category = text(formData, "category") as WorkCategory;
-  await respondToSwap(getDb(), toActor(s), id, { accept: text(formData, "decision") === "accept", comment: text(formData, "comment") || null }).catch((e) => {
-    if (!(e instanceof AppError)) throw e;
-  });
-  revalidatePath(`/${area(category)}/byten`);
-  redirect(`/${area(category)}/byten/${id}`);
+const idSchema = z.string().min(1).max(60);
+const categorySchema = z.enum(["GOLFSHOP", "BOLLPLOCKARE"]);
+
+/** Svar på en förfrågan (personalen). Fel visas i formuläret; lyckat svar laddar om förfrågan. */
+export async function respondSwapAction(_prev: SwapFormState, formData: FormData): Promise<SwapFormState> {
+  const id = idSchema.safeParse(text(formData, "id"));
+  const category = categorySchema.safeParse(text(formData, "category"));
+  if (!id.success || !category.success) return { error: "Ogiltig förfrågan. Ladda om sidan." };
+  try {
+    const s = await requirePermission("swap:request");
+    await respondToSwap(getDb(), toActor(s), id.data, { accept: text(formData, "decision") === "accept", comment: text(formData, "comment").slice(0, 500) || null });
+  } catch (e) {
+    return fail(e);
+  }
+  revalidatePath(`/${area(category.data)}/byten`);
+  redirect(`/${area(category.data)}/byten/${id.data}`);
 }
 
-export async function cancelSwapAction(formData: FormData): Promise<void> {
-  const s = await requirePermission("swap:request");
-  const id = text(formData, "id");
-  const category = text(formData, "category") as WorkCategory;
-  await cancelSwapRequest(getDb(), toActor(s), id).catch((e) => {
-    if (!(e instanceof AppError)) throw e;
-  });
-  redirect(`/${area(category)}/byten`);
+export async function cancelSwapAction(_prev: SwapFormState, formData: FormData): Promise<SwapFormState> {
+  const id = idSchema.safeParse(text(formData, "id"));
+  const category = categorySchema.safeParse(text(formData, "category"));
+  if (!id.success || !category.success) return { error: "Ogiltig förfrågan. Ladda om sidan." };
+  try {
+    const s = await requirePermission("swap:request");
+    await cancelSwapRequest(getDb(), toActor(s), id.data);
+  } catch (e) {
+    return fail(e);
+  }
+  revalidatePath(`/${area(category.data)}/byten`);
+  redirect(`/${area(category.data)}/byten`);
 }
 
-export async function messageSwapAction(formData: FormData): Promise<void> {
-  const s = await requirePermission("notifications:read:own");
-  const id = text(formData, "id");
-  const back = text(formData, "back");
-  await postSwapMessage(getDb(), toActor(s), id, text(formData, "body")).catch((e) => {
-    if (!(e instanceof AppError)) throw e;
-  });
-  revalidatePath(back);
-  redirect(back);
+/**
+ * Meddelande i tråden. `back` kommer från formuläret och används bara som intern sökväg (`safeInternalPath`), aldrig
+ * som extern adress. Formuläret töms och sidan laddas om när meddelandet skickats.
+ */
+export async function messageSwapAction(_prev: SwapFormState, formData: FormData): Promise<SwapFormState> {
+  const id = idSchema.safeParse(text(formData, "id"));
+  if (!id.success) return { error: "Ogiltig förfrågan. Ladda om sidan." };
+  try {
+    const s = await requirePermission("notifications:read:own");
+    await postSwapMessage(getDb(), toActor(s), id.data, text(formData, "body"));
+  } catch (e) {
+    return fail(e);
+  }
+  const back = safeInternalPath(text(formData, "back"), "");
+  if (back) revalidatePath(back);
+  return {};
+}
+
+/** Admins beslut från förfrågans sida. Fel visas i formuläret; lyckat beslut visar "klart" på sidan. */
+export async function decideSwapFormAction(_prev: SwapFormState, formData: FormData): Promise<SwapFormState> {
+  const id = idSchema.safeParse(text(formData, "id"));
+  if (!id.success) return { error: "Ogiltig förfrågan. Ladda om sidan." };
+  try {
+    const s = await requirePermission("swap:decide");
+    await decideSwap(getDb(), toActor(s), id.data, { approve: text(formData, "decision") === "approve", comment: text(formData, "comment").slice(0, 500) || null });
+  } catch (e) {
+    return fail(e);
+  }
+  revalidatePath("/admin/passbyten");
+  redirect(`/admin/passbyten/${id.data}?klart=1`);
 }
 
 export async function decideSwapAction(formData: FormData): Promise<void> {

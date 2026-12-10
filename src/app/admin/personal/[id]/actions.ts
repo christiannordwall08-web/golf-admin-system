@@ -87,9 +87,10 @@ export async function setStatusAction(_prev: ManageState, formData: FormData): P
   const id = field(formData, "employeeId");
   const status = field(formData, "status") === "INACTIVE" ? "INACTIVE" : "ACTIVE";
   return run("employees:write", id, async (actor) => {
-    const { futureShifts } = await setEmploymentStatus(getDb(), actor, id, { status, endDate: field(formData, "endDate") });
+    const { futureShifts, accountLocked } = await setEmploymentStatus(getDb(), actor, id, { status, endDate: field(formData, "endDate") });
     if (status === "ACTIVE") return "Anställningen är aktiv igen.";
-    return `Anställningen är avslutad och kontot spärrat. All historik finns kvar.${futureShifts > 0 ? ` ${futureShifts} kommande pass ligger kvar i schemat och behöver flyttas eller ställas in.` : ""}`;
+    const account = accountLocked ? "Anställningen är avslutad och kontot spärrat." : "Anställningen är avslutad. Kontot är kvar eftersom personen har en annan aktiv anställning eller är administratör.";
+    return `${account} All historik finns kvar.${futureShifts > 0 ? ` ${futureShifts} kommande pass ligger kvar i schemat och behöver flyttas eller ställas in.` : ""}`;
   });
 }
 

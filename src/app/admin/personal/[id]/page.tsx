@@ -16,7 +16,7 @@ import { Table, TableWrap, Td, Th } from "@/components/ui/table";
 import { monthParam, parseMonthParam } from "@/domain/calendar";
 import { formatDuration, formatSek } from "@/domain/money";
 import { CATEGORY_LABEL } from "@/domain/roles";
-import { formatDateLong, formatMonthYear, formatTimeRange, localToInstant, stockholmDateOf } from "@/domain/time";
+import { formatDateLong, formatMonthYear, formatTime, formatTimeRange, localToInstant, stockholmDateOf } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { NotFoundError } from "@/server/errors";
@@ -187,7 +187,7 @@ export default async function EmployeeProfilePage({
                     {p.shifts.map((s) => (
                       <tr key={s.id}>
                         <Td className="first-letter:uppercase">{formatDateLong(localToInstant(s.localDate, "12:00"))}</Td>
-                        <Td className="tabular-nums">{formatTimeRange(s.startsAt, s.endsAt)}</Td>
+                        <Td className="tabular-nums">{s.openEnded ? `in från ${formatTime(s.startsAt)} (ingen fast sluttid)` : formatTimeRange(s.startsAt, s.endsAt)}</Td>
                         <Td align="right">{formatDuration(s.minutes)}</Td>
                         <Td className="italic text-ink-muted">{s.note ?? ""}</Td>
                         <Td align="right">{s.hourlyRateOre === null ? "–" : formatSek(s.hourlyRateOre)}</Td>

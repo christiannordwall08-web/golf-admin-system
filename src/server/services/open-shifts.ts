@@ -1,6 +1,7 @@
 import { type Eligibility, openShiftEligibility } from "@/domain/open-shifts";
 import { type WorkCategory, CATEGORY_HOME, can } from "@/domain/roles";
 import { type ShiftIssue, buildShiftInterval } from "@/domain/shifts";
+import { timeOffShiftOutcome } from "@/domain/time-off";
 import { dateStringToDbDate, dbDateToString, formatDateLong, formatTimeRange, localToInstant, stockholmDateOf } from "@/domain/time";
 import { openEndedWindow } from "@/modules/bollplockare/domain/range-time";
 import { getRangeDay } from "@/modules/bollplockare/server/settings";
@@ -11,6 +12,7 @@ import { fullName } from "@/server/queries/mappers";
 import { adminUserIds, notify } from "./notifications";
 import type { Actor } from "./pay-rates";
 import { isOverlapViolation, scheduleFor } from "./shifts";
+import { employmentsOfSamePerson } from "./shifts-person";
 
 /**
  * LEDIGA PASS (Planday-modellen). Admin lägger ut ett pass utan ansvarig. Behöriga i gruppen får en notis och kan:
@@ -90,32 +92,55 @@ export function openShiftLabel(s: Pick<OpenShiftLike, "localDate" | "startsAt" |
   return s.openEnded ? `${day} (till plockningen är klar)` : `${day} ${formatTimeRange(s.startsAt, s.endsAt)}`;
 }
 
+/**
+ * Pass som kan krocka för var och en av de anställda. Krockar gäller PERSONEN: pass i personens andra anställning
+ * (golfshop/bollplockare) räknas också. Varje rad bär id:t på den BEGÄRDA anställningen i `assignedEmployeeId`, så att
+ * anroparna kan filtrera per anställd som tidigare.
+ */
 async function shiftsThatMayClash(db: DbClient, employeeIds: readonly string[], startsAt: Date, endsAt: Date) {
   if (employeeIds.length === 0) return [];
-  return db.shift.findMany({
+  const persons = await employmentsOfSamePerson(db, employeeIds);
+  const all = [...new Set([...persons.values()].flat())];
+  const rows = await db.shift.findMany({
     where: {
-      assignedEmployeeId: { in: [...employeeIds] },
+      assignedEmployeeId: { in: all },
       startsAt: { lt: endsAt },
       endsAt: { gt: startsAt },
       workStatus: { not: "CANCELLED" },
     },
     select: {
+      id: true,
       assignedEmployeeId: true,
+      category: true,
       startsAt: true,
       endsAt: true,
       workStatus: true,
     },
   });
+  return employeeIds.flatMap((id) => {
+    const mine = new Set(persons.get(id) ?? [id]);
+    return rows.filter((r) => mine.has(r.assignedEmployeeId)).map((r) => ({ ...r, assignedEmployeeId: id }));
+  });
 }
 
-/** Vilka av personerna har en väntande eller godkänd ledighet den dagen? (Ledighet = personen har sagt att hen inte kan jobba.) */
+/**
+ * Vilka av personerna har en väntande eller godkänd ledighet den dagen? (Ledighet = personen har sagt att hen inte kan jobba.)
+ * Ledighet i personens andra anställning räknas också.
+ */
 async function peopleOnLeave(db: DbClient, employeeIds: readonly string[], localDate: Date): Promise<Set<string>> {
   if (employeeIds.length === 0) return new Set();
+  const persons = await employmentsOfSamePerson(db, employeeIds);
   const rows = await db.timeOffRequest.findMany({
-    where: { employeeId: { in: [...employeeIds] }, status: { in: ["PENDING", "APPROVED"] }, startDate: { lte: localDate }, endDate: { gte: localDate } },
+    where: { employeeId: { in: [...new Set([...persons.values()].flat())] }, status: { in: ["PENDING", "APPROVED"] }, startDate: { lte: localDate }, endDate: { gte: localDate } },
     select: { employeeId: true },
   });
-  return new Set(rows.map((r) => r.employeeId));
+  const away = new Set(rows.map((r) => r.employeeId));
+  return new Set(employeeIds.filter((id) => (persons.get(id) ?? [id]).some((x) => away.has(x))));
+}
+
+/** Har den anställda (någon av personens anställningar) en väntande eller godkänd ledighet den dagen? */
+export async function isOnLeave(db: DbClient, employeeId: string, localDate: Date): Promise<boolean> {
+  return (await peopleOnLeave(db, [employeeId], localDate)).has(employeeId);
 }
 
 /** Aktiva anställda i gruppen (med inloggning) som får ta passet just nu. Används för notiser. */
@@ -441,18 +466,20 @@ export async function assignOpenShiftTo(db: PrismaClient, actor: Actor, openShif
  */
 export async function releaseShiftsForTimeOff(
   tx: DbClient,
-  input: { employeeId: string; startDate: string; endDate: string; actorUserId: string; now: Date },
+  input: { employeeIds: readonly string[]; startDate: string; endDate: string; actorUserId: string; now: Date },
 ): Promise<{ cancelled: number; released: number; notified: number }> {
-  const shifts = await tx.shift.findMany({
+  // Alla personens anställningar (golfshop och bollplockare): ledigheten gäller personen. Vilka pass som rörs avgörs av
+  // samma regel som Admins kryssruta visar (`timeOffShiftOutcome`).
+  const candidates = await tx.shift.findMany({
     where: {
-      assignedEmployeeId: input.employeeId,
+      assignedEmployeeId: { in: [...input.employeeIds] },
       workStatus: { not: "CANCELLED" },
-      startsAt: { gt: input.now },
       localDate: { gte: dateStringToDbDate(input.startDate), lte: dateStringToDbDate(input.endDate) },
-      workTimeEntry: null,
     },
+    include: { workTimeEntry: { select: { id: true } } },
     orderBy: { startsAt: "asc" },
   });
+  const shifts = candidates.filter((s) => timeOffShiftOutcome({ startsAt: s.startsAt, publicationStatus: s.publicationStatus, hasTimeEntry: s.workTimeEntry !== null }, input.now) !== "KEEP");
   if (shifts.length === 0) return { cancelled: 0, released: 0, notified: 0 };
   const { openShiftAutoAssignDefault } = await getSchedulingSettings(tx);
   let released = 0;
@@ -495,7 +522,7 @@ export async function releaseShiftsForTimeOff(
       metadata: { fromShiftId: shift.id, reason: "TIME_OFF" },
     });
     // Personen med ledighet räknas inte (hens ledighet är redan godkänd i samma transaktion).
-    const recipients = await eligibleRecipients(tx, os, input.now, [input.employeeId]);
+    const recipients = await eligibleRecipients(tx, os, input.now, input.employeeIds);
     notified += await notify(tx, {
       userIds: recipients.flatMap((r) => (r.userId ? [r.userId] : [])),
       type: "OPEN_SHIFT_POSTED",
@@ -808,6 +835,8 @@ export type AdminOpenShiftRow = {
   pendingClaims: number;
   filledBy: string | null;
   startsAt: Date;
+  /** Ledigt men passet har redan börjat: ingen tog det ("Blev aldrig tillsatt"). Visas inte bland "Lediga just nu". */
+  expired: boolean;
 };
 
 export async function listOpenShiftsForAdmin(db: DbClient, actor: Actor, opts: { includeClosedDays?: number; now?: Date } = {}): Promise<AdminOpenShiftRow[]> {
@@ -815,7 +844,8 @@ export async function listOpenShiftsForAdmin(db: DbClient, actor: Actor, opts: {
   const now = opts.now ?? new Date();
   const since = new Date(now.getTime() - (opts.includeClosedDays ?? 30) * 86_400_000);
   const rows = await db.openShift.findMany({
-    where: { OR: [{ status: "OPEN" }, { updatedAt: { gte: since } }] },
+    // Lediga pass som passerat utan att någon tog dem visas bara de senaste dagarna (annars växer listan för alltid).
+    where: { OR: [{ status: "OPEN", startsAt: { gte: since } }, { updatedAt: { gte: since } }] },
     include: {
       claims: { where: { status: "PENDING" }, select: { id: true } },
       filledShift: {
@@ -838,6 +868,7 @@ export async function listOpenShiftsForAdmin(db: DbClient, actor: Actor, opts: {
     pendingClaims: r.claims.length,
     filledBy: r.filledShift ? fullName(r.filledShift.assignedEmployee) : null,
     startsAt: r.startsAt,
+    expired: r.status === "OPEN" && r.startsAt <= now,
   }));
 }
 

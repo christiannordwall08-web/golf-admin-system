@@ -33,7 +33,8 @@ describe("copyShifts", () => {
     await w.shift(w.per.employee.id, "2026-12-09", "12:00", "16:30");
     await w.shift(w.gun.employee.id, "2026-12-13", "10:00", "14:00");
     const r = await copyShifts(db, w.admin, { category: "GOLFSHOP", from: "2026-12-07", to: "2026-12-13", targetStart: "2026-12-14" }, NOW);
-    expect(r).toEqual({ created: 3, skipped: [] });
+    expect(r).toEqual({ created: 3, skipped: [], employeesNotified: 0 });
+    expect(await db.notification.count()).toBe(0); // utkast: ingen notis
     expect(await dayList()).toEqual([
       "2026-12-07 Gun PUBLISHED", "2026-12-09 Per DRAFT", "2026-12-13 Gun DRAFT",
       "2026-12-14 Gun DRAFT", "2026-12-16 Per DRAFT", "2026-12-20 Gun DRAFT", // kopiorna är utkast, även om källan var publicerad
@@ -52,6 +53,12 @@ describe("copyShifts", () => {
     const r = await copyShifts(db, w.admin, { category: "GOLFSHOP", from: "2026-12-07", to: "2026-12-13", targetStart: "2026-12-14", publish: true }, NOW);
     expect(r.created).toBe(1);
     expect((await db.shift.findFirstOrThrow({ where: { localDate: dateStringToDbDate("2026-12-14") } })).publicationStatus).toBe("PUBLISHED");
+    // Publicerat direkt: personen får samma notis som vid "Publicera alla utkast", och publiceringen sparas.
+    expect(r.employeesNotified).toBe(1);
+    const notes = await db.notification.findMany({ where: { userId: w.gun.user!.id, type: "SCHEDULE_PUBLISHED" } });
+    expect(notes).toHaveLength(1);
+    expect(notes[0].title).toMatch(/1 pass publicerat/);
+    expect(await db.schedulePublication.count()).toBe(1);
   });
 
   it("hoppar över det som inte går (dubbelbokning, datum som redan varit) med förklaring, och skapar resten", async () => {

@@ -158,6 +158,18 @@ describe("Schema (Admin): hela schemat med namn vid varje pass", () => {
     expect((await getScheduleMonth(db, admin, { ...ym, now: NOW }))[0].publicationStatus).toBe("DRAFT");
   });
 
+  it("inställda utkast (× i planeringen) visas inte, inställda publicerade pass finns kvar", async () => {
+    const { admin, erik, lisa, shift } = await world();
+    await shift(erik, "2026-11-28", "09:00", "13:00", { publicationStatus: "DRAFT", workStatus: "CANCELLED" });
+    await shift(lisa, "2026-11-28", "09:00", "13:00", { workStatus: "CANCELLED" });
+    await shift(lisa, "2026-11-29", "09:00", "13:00", { publicationStatus: "DRAFT" });
+    const rows = await getScheduleMonth(db, admin, { ...ym, now: NOW });
+    expect(rows.map((r) => [r.employeeName, r.publicationStatus, r.workStatus])).toEqual([
+      ["Lisa Svensson", "PUBLISHED", "CANCELLED"],
+      ["Lisa Svensson", "DRAFT", "SCHEDULED"],
+    ]);
+  });
+
   it("SÄKERHET: personal får inte läsa hela schemat", async () => {
     const { erik } = await world();
     await expect(getScheduleMonth(db, { id: erik.user!.id, role: "GOLFSHOP" }, { ...ym, now: NOW })).rejects.toBeInstanceOf(ForbiddenError);
@@ -180,11 +192,33 @@ describe("Adminöversikt: bara riktiga siffror", () => {
       ["Erik Andersson", "ONGOING"],
       ["Lisa Svensson", "UPCOMING"],
     ]);
-    expect(d.actions).toEqual({ pendingApprovals: 1, draftShifts: 1, openSwapRequests: 0 });
+    expect(d.actions).toEqual({ pendingApprovals: 1, draftShifts: 1, firstDraft: { year: 2026, month: 11, category: "GOLFSHOP" }, openSwapRequests: 0, openShiftsToAssign: 0 });
     expect(d.approvedMinutes).toBe(0);
     expect(d.monthTotals.completedMinutes).toBe(240);
-    // Kommande = startar efter nu: Lisa senare idag, Erik 28:e, Lisa 29:e. Pågående och avslutade räknas inte.
-    expect(d.upcoming).toHaveLength(3);
+    // Kommande = publicerade som startar efter nu: Lisa senare idag och Erik 28:e. Pågående, avslutade och utkast (Lisa 29:e) räknas inte.
+    expect(d.upcoming).toHaveLength(2);
+  });
+
+  it("Att göra: bara passbyten som väntar på Admin, lediga pass med anmälningar, och länk till månaden med det första utkastet", async () => {
+    const { admin, adminUser, erik, lisa, shift } = await world();
+    const a = await shift(erik, "2026-11-26", "09:00", "13:00");
+    const b = await shift(lisa, "2026-11-27", "09:00", "13:00");
+    await shift(erik, "2026-11-24", "15:00", "17:00", { publicationStatus: "DRAFT" }); // utkast idag: syns inte som "arbetar idag"
+    await shift(lisa, "2026-12-05", "09:00", "13:00", { publicationStatus: "DRAFT" });
+    await db.shiftSwapRequest.create({ data: { shiftId: a.id, requesterId: erik.employee.id, kind: "OPEN", reason: "Tandläkare", status: "AWAITING_COLLEAGUE", shiftVersionAtRequest: 1 } });
+    await db.shiftSwapRequest.create({ data: { shiftId: b.id, requesterId: lisa.employee.id, proposedEmployeeId: erik.employee.id, kind: "DIRECT", reason: "Resa", status: "AWAITING_ADMIN", shiftVersionAtRequest: 1 } });
+    const at = (t: string) => new Date(`2026-11-30T${t}:00Z`);
+    const withClaim = await db.openShift.create({ data: { category: "GOLFSHOP", startsAt: at("10:00"), endsAt: at("14:00"), localDate: dateStringToDbDate("2026-11-30"), autoAssign: false, createdById: adminUser.id } });
+    await db.openShiftClaim.create({ data: { openShiftId: withClaim.id, employeeId: lisa.employee.id } });
+    await db.openShift.create({ data: { category: "GOLFSHOP", startsAt: at("15:00"), endsAt: at("18:00"), localDate: dateStringToDbDate("2026-11-30"), autoAssign: false, createdById: adminUser.id } }); // ingen anmälan
+
+    const d = await getAdminDashboard(db, admin, NOW);
+    expect(d.actions.openSwapRequests).toBe(1);
+    expect(d.actions.openShiftsToAssign).toBe(1);
+    expect(d.actions.draftShifts).toBe(2);
+    expect(d.actions.firstDraft).toEqual({ year: 2026, month: 11, category: "GOLFSHOP" });
+    expect(d.today).toHaveLength(0);
+    expect(d.upcoming.every((s) => s.publicationStatus === "PUBLISHED")).toBe(true);
   });
 
   it("SÄKERHET: personal får inte läsa adminöversikten", async () => {

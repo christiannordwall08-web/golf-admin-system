@@ -8,6 +8,7 @@ import {
   hasShiftEnded,
   intervalsOverlap,
   isMaterialShiftChange,
+  overlapMessage,
   validateShiftTimes,
 } from "@/domain/shifts";
 import { localToInstant, minutesBetween } from "@/domain/time";
@@ -63,6 +64,23 @@ describe("analyzeShift – automatiska kontroller (spec 6.3)", () => {
     });
     expect(issues).toHaveLength(1);
     expect(issues[0]).toMatchObject({ code: "OVERLAP", severity: "error", relatedShiftIds: ["s1"] });
+  });
+
+  it("krock med personens andra anställning (bollplockarpass) blockerar och säger var passet ligger", () => {
+    const issues = analyzeShift({
+      candidate,
+      employee: erik,
+      otherShiftsOfEmployee: [existing("boll", "14:00", "18:00", { category: "BOLLPLOCKARE" })],
+    });
+    expect(issues).toEqual([
+      { code: "OVERLAP", severity: "error", message: "Personen har redan ett pass som bollplockare samtidigt.", relatedShiftIds: ["boll"] },
+    ]);
+  });
+
+  it("overlapMessage: samma grupp ger den vanliga texten, andra gruppen nämns", () => {
+    expect(overlapMessage("GOLFSHOP", [{ category: "GOLFSHOP" }])).toBe("Den anställde har redan ett överlappande pass.");
+    expect(overlapMessage("GOLFSHOP", [{}])).toBe("Den anställde har redan ett överlappande pass.");
+    expect(overlapMessage("BOLLPLOCKARE", [{ category: "GOLFSHOP" }])).toBe("Personen har redan ett pass i golfshopen samtidigt.");
   });
 
   it("ignorerar inställda pass och passet självt vid redigering", () => {
