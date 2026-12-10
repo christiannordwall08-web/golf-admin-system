@@ -835,6 +835,8 @@ export type AdminOpenShiftRow = {
   pendingClaims: number;
   filledBy: string | null;
   startsAt: Date;
+  /** Ledigt men passet har redan börjat: ingen tog det ("Blev aldrig tillsatt"). Visas inte bland "Lediga just nu". */
+  expired: boolean;
 };
 
 export async function listOpenShiftsForAdmin(db: DbClient, actor: Actor, opts: { includeClosedDays?: number; now?: Date } = {}): Promise<AdminOpenShiftRow[]> {
@@ -842,7 +844,8 @@ export async function listOpenShiftsForAdmin(db: DbClient, actor: Actor, opts: {
   const now = opts.now ?? new Date();
   const since = new Date(now.getTime() - (opts.includeClosedDays ?? 30) * 86_400_000);
   const rows = await db.openShift.findMany({
-    where: { OR: [{ status: "OPEN" }, { updatedAt: { gte: since } }] },
+    // Lediga pass som passerat utan att någon tog dem visas bara de senaste dagarna (annars växer listan för alltid).
+    where: { OR: [{ status: "OPEN", startsAt: { gte: since } }, { updatedAt: { gte: since } }] },
     include: {
       claims: { where: { status: "PENDING" }, select: { id: true } },
       filledShift: {
@@ -865,6 +868,7 @@ export async function listOpenShiftsForAdmin(db: DbClient, actor: Actor, opts: {
     pendingClaims: r.claims.length,
     filledBy: r.filledShift ? fullName(r.filledShift.assignedEmployee) : null,
     startsAt: r.startsAt,
+    expired: r.status === "OPEN" && r.startsAt <= now,
   }));
 }
 
