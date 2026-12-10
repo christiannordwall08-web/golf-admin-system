@@ -26,9 +26,9 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
   const session = await requireAdminArea();
   const sp = await searchParams;
   const now = new Date();
-  // Kommer man från en notis (?datum=…) visas den dagens månad.
+  // Ett valt datum (från notisen eller "Gå till datum") går före månaden i adressen, så att man hamnar i rätt månad.
   const focus = sp.datum && /^\d{4}-\d{2}-\d{2}$/.test(sp.datum) ? sp.datum : undefined;
-  const ym = parseMonthParam(sp.m ?? focus?.slice(0, 7), now);
+  const ym = parseMonthParam(focus?.slice(0, 7) ?? sp.m, now);
   const archive = await getClosingsArchive(getDb(), toActor(session));
   // Personfiltret får bara vara en av dem som verkligen skickat in något.
   const person = archive.people.find((p) => p.id === sp.anstalld);
@@ -110,7 +110,11 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
           icon={Wallet}
           hint={latest ? `${formatDateLong(localToInstant(latest.date, "12:00"))}${latest.closings.length > 1 ? ` · ${latest.closings.length} inskickade` : ""}` : "Inget inskickat i månaden"}
         />
-        <StatCard label="Månadens summa" value={formatSek(month.monthTotalOre)} icon={Wallet} hint={`${month.days.length} dagar med avslut`} />
+        {person ? (
+          <StatCard label={`Gällande summor från ${person.name}`} value={formatSek(month.monthTotalOre)} icon={Wallet} hint={`Dagar där ${person.name} skickade det senaste avslutet. Månadens summa visas utan personfilter.`} />
+        ) : (
+          <StatCard label="Månadens summa" value={formatSek(month.monthTotalOre)} icon={Wallet} hint={`${month.days.length} dagar med avslut`} />
+        )}
         <StatCard label="Ej granskade" value={month.newCount} icon={CheckCircle2} hint="Markera som granskade när du tittat" />
         <StatCard label="Dagar utan avslut" value={month.missingDates.length} icon={CalendarX} hint="Passerade dagar med pass i golfshopen" />
       </section>
@@ -135,7 +139,7 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
                 <span className="ml-auto tabular-nums">Dagens summa: {formatSek(day.dayTotalOre)}</span>
               </h2>
               <ul className="divide-y divide-line">
-                {day.closings.map((c, i) => (
+                {day.closings.map((c) => (
                   <li key={c.id} className="flex flex-col gap-3 p-4 sm:flex-row">
                     <a href={`/api/dagsavslut/${c.id}/bild`} target="_blank" rel="noopener noreferrer" className="shrink-0" aria-label="Öppna bilden i full storlek">
                       {/* eslint-disable-next-line @next/next/no-img-element -- skyddad bild från vår egen inloggade route */}
@@ -144,9 +148,10 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
                     <div className="min-w-0 flex-1 text-sm">
                       <p className="font-semibold">{c.employeeName}</p>
                       <p className="text-ink-muted">Inskickat {formatDateShort(c.uploadedAt)} kl. {formatTime(c.uploadedAt)}</p>
-                      <p className="mt-1 tabular-nums">Summa: <b>{formatSek(c.dayTotalOre)}</b>{i > 0 ? <span className="ml-2 text-ink-muted">(tidigare inskickat)</span> : null}</p>
+                      <p className="mt-1 tabular-nums">Summa: <b>{formatSek(c.dayTotalOre)}</b>{c.superseded ? <span className="ml-2 text-ink-muted">(tidigare inskickat, ersatt)</span> : null}</p>
                       {c.note ? <p className="mt-1 italic text-ink-muted">”{c.note}”</p> : null}
                       <div className="mt-3 flex flex-wrap items-center gap-2">
+                        {c.correction ? <Badge tone="info">Rättad summa (samma bild)</Badge> : null}
                         {c.blurry ? <Badge tone="warning">Kan vara suddig: kontrollera siffrorna</Badge> : null}
                         {c.status === "REVIEWED" ? (
                           <Badge tone="success">Granskat av {c.reviewedByName}{c.reviewedAt ? ` ${formatDateShort(c.reviewedAt)}` : ""}</Badge>
@@ -169,7 +174,7 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
         )}
       </div>
 
-      <p className="mt-6 text-xs text-ink-muted">Dagens summa är den senast inskickade för dagen. Bilderna ligger i skyddad lagring och visas bara för administratörer. Månad: {monthParam(ym)}.</p>
+      <p className="mt-6 text-xs text-ink-muted">Dagens summa är den senast inskickade för dagen. Bilderna ligger i skyddad lagring och visas bara för Admin. Månad: {monthParam(ym)}.</p>
     </>
   );
 }

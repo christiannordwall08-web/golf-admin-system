@@ -5,7 +5,10 @@ import {
   closingStorageKey,
   detectImage,
   isAllowedClosingDate,
+  isHeic,
+  jpegOrientation,
   parseDayTotal,
+  sanitizeJpeg,
 } from "@/domain/daily-closing";
 import { LocalFileStorage, assertSafeKey } from "@/server/storage/file-storage";
 import { mkdtempSync } from "node:fs";
@@ -77,5 +80,75 @@ describe("LocalFileStorage", () => {
       expect(() => assertSafeKey(bad)).toThrow();
       await expect(storage.put(bad, Uint8Array.from([1]))).rejects.toThrow();
     }
+  });
+});
+
+// Små JPEG-byggstenar: [FF, markör, längd, innehåll].
+const seg = (marker: number, body: number[] | string) => {
+  const b = typeof body === "string" ? [...new TextEncoder().encode(body)] : body;
+  return [0xff, marker, (b.length + 2) >> 8, (b.length + 2) & 0xff, ...b];
+};
+/** EXIF (big-endian) med orientering och en "GPS"-text som inte får följa med. */
+const exif = (orientation: number) => seg(0xe1, [
+  ...new TextEncoder().encode("Exif\0\0"), 0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8,
+  0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0,
+  ...new TextEncoder().encode("GPSDATA!"),
+]);
+const SOI = [0xff, 0xd8];
+const EOI = [0xff, 0xd9];
+const sof = seg(0xc0, [8, 0, 1, 0, 1, 1, 1, 0x11, 0]);
+const dqt = seg(0xdb, [0, ...Array(64).fill(1)]);
+const sos = seg(0xda, [1, 1, 0, 0, 63, 0]);
+// Bilddata med en kodad FF (FF 00) och en omstartsmarkör (FF D0): båda hör till datan och ska behållas.
+const scan = [0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56];
+const text = (b: Uint8Array) => Buffer.from(b).toString("latin1");
+
+describe("sanitizeJpeg – metadata tas bort på servern", () => {
+  it("tar bort EXIF/GPS, kommentarer och allt efter bildens slut, men behåller bilddatan", () => {
+    const trailer = [...SOI, ...seg(0xe1, "Exif\0\0GPSDATA!"), ...EOI]; // en bifogad bild (t.ex. motion photo)
+    const input = Uint8Array.from([...SOI, ...seg(0xe0, "JFIF\0\x01\x01"), ...exif(1), ...seg(0xfe, "kommentar"), ...dqt, ...sof, ...sos, ...scan, ...EOI, ...trailer]);
+    const out = sanitizeJpeg(input)!;
+    expect(out).not.toBeNull();
+    expect(text(out)).not.toContain("GPSDATA");
+    expect(text(out)).not.toContain("kommentar");
+    expect(text(out)).toContain("JFIF");
+    expect([...out.slice(-2)]).toEqual(EOI);
+    expect(text(out)).toContain(text(Uint8Array.from(scan)));
+    expect(detectImage(out)?.mime).toBe("image/jpeg");
+  });
+
+  it("progressiva bilder: flera scan-avsnitt och tabeller mellan dem behålls, APP-block mellan dem tas bort", () => {
+    const input = Uint8Array.from([...SOI, ...dqt, ...sof, ...sos, ...scan, ...seg(0xe1, "Exif\0\0GPSDATA!"), ...seg(0xc4, [0, 1]), ...sos, 0x99, ...EOI]);
+    const out = sanitizeJpeg(input)!;
+    expect(text(out)).not.toContain("GPSDATA");
+    expect(text(out).split(text(Uint8Array.from(sos))).length).toBe(3); // två SOS
+    expect([...out.slice(-3)]).toEqual([0x99, ...EOI]);
+  });
+
+  it("behåller bara orienteringen så att bilden fortfarande visas rättvänd", () => {
+    const out = sanitizeJpeg(Uint8Array.from([...SOI, ...exif(6), ...dqt, ...sof, ...sos, ...scan, ...EOI]))!;
+    expect(jpegOrientation(out)).toBe(6);
+    expect(text(out)).not.toContain("GPSDATA");
+    expect(jpegOrientation(Uint8Array.from([...SOI, ...exif(8), ...dqt, ...sof, ...sos, ...scan, ...EOI]))).toBe(8);
+    const plain = sanitizeJpeg(Uint8Array.from([...SOI, ...exif(1), ...dqt, ...sof, ...sos, ...scan, ...EOI]))!;
+    expect(text(plain)).not.toContain("Exif"); // rättvänd: inget EXIF alls
+    expect(jpegOrientation(plain)).toBe(1);
+  });
+
+  it("trasiga filer avvisas", () => {
+    expect(sanitizeJpeg(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 0x10, 0x4a]))).toBeNull(); // avklippt
+    expect(sanitizeJpeg(Uint8Array.from([...SOI, ...dqt, ...sof, ...sos, ...scan]))).toBeNull(); // inget slut
+    expect(sanitizeJpeg(Uint8Array.from([0x89, 0x50]))).toBeNull();
+  });
+});
+
+describe("HEIC känns igen för ett begripligt meddelande", () => {
+  it("ftyp heic/mif1 är HEIC, JPEG och PNG är det inte", () => {
+    const box = (brand: string) => Uint8Array.from([0, 0, 0, 0x18, ...new TextEncoder().encode(`ftyp${brand}`), 0, 0, 0, 0]);
+    expect(isHeic(box("heic"))).toBe(true);
+    expect(isHeic(box("mif1"))).toBe(true);
+    expect(isHeic(box("isom"))).toBe(false); // mp4
+    expect(isHeic(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]))).toBe(false);
+    expect(detectImage(box("heic"))).toBeNull();
   });
 });
