@@ -13,6 +13,7 @@ import { CATEGORY_LABEL } from "@/domain/roles";
 import { addDaysToDateString, stockholmDateOf } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
+import { getAdminRequestCounts } from "@/server/queries/dashboard";
 import { type AdminOpenShiftRow, getSchedulingSettings, listOpenShiftsForAdmin } from "@/server/services/open-shifts";
 import { updateSchedulingSettingsAction } from "./actions";
 import { OpenShiftForm } from "./open-shift-form";
@@ -54,7 +55,7 @@ function Rows({ items }: { items: AdminOpenShiftRow[] }) {
 export default async function AdminOpenShiftsPage({ searchParams }: { searchParams: Promise<{ klart?: string }> }) {
   const session = await requireAdminArea();
   const db = getDb();
-  const [rows, settings] = await Promise.all([listOpenShiftsForAdmin(db, toActor(session)), getSchedulingSettings(db)]);
+  const [rows, settings, counts] = await Promise.all([listOpenShiftsForAdmin(db, toActor(session)), getSchedulingSettings(db), getAdminRequestCounts(db, toActor(session))]);
   const flash = FLASH[(await searchParams).klart ?? ""];
   const open = rows.filter((r) => r.status === "OPEN" && !r.expired);
   const missed = rows.filter((r) => r.expired).sort((a, b) => b.startsAt.getTime() - a.startsAt.getTime());
@@ -63,7 +64,7 @@ export default async function AdminOpenShiftsPage({ searchParams }: { searchPara
 
   return (
     <>
-      <SectionTabs tabs={adminRequestTabs()} active="/admin/lediga-pass" />
+      <SectionTabs tabs={adminRequestTabs(counts)} active="/admin/lediga-pass" />
       <PageHeader title="Lediga pass" description="Lägg ut pass som personalen själv kan ta. Bara de som kan jobba då får en notis." />
       {flash ? (
         <Notice tone="success" className="mb-4">

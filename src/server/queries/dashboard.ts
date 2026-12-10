@@ -90,3 +90,17 @@ export async function getAdminDashboard(db: DbClient, actor: Actor, now: Date = 
     },
   };
 }
+
+/**
+ * Räknarna på flikarna Passbyten och Ledighet: det som väntar på Admin. Samma urval som listorna "Att besluta" på
+ * /admin/passbyten och "Väntar på svar" på /admin/ledighet (ledighet som redan passerat räknas inte).
+ */
+export async function getAdminRequestCounts(db: DbClient, actor: Actor, now: Date = new Date()): Promise<{ swaps: number; timeOff: number }> {
+  assertCan(actor, "swap:read:all", "timeoff:decide");
+  const today = dateStringToDbDate(stockholmDateOf(now));
+  const [swaps, timeOff] = await Promise.all([
+    db.shiftSwapRequest.count({ where: { status: "AWAITING_ADMIN" } }),
+    db.timeOffRequest.count({ where: { status: "PENDING", endDate: { gte: today } } }),
+  ]);
+  return { swaps, timeOff };
+}

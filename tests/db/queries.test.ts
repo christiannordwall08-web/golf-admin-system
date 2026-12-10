@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { dateStringToDbDate } from "@/domain/time";
 import { ForbiddenError, NotFoundError } from "@/server/errors";
-import { getAdminDashboard } from "@/server/queries/dashboard";
+import { getAdminDashboard, getAdminRequestCounts } from "@/server/queries/dashboard";
 import { getPersonnelOverview } from "@/server/queries/personnel";
 import { getEmployeeProfile } from "@/server/queries/profile";
 import { getScheduleMonth } from "@/server/queries/schedule";
@@ -219,6 +219,23 @@ describe("Adminöversikt: bara riktiga siffror", () => {
     expect(d.actions.firstDraft).toEqual({ year: 2026, month: 11, category: "GOLFSHOP" });
     expect(d.today).toHaveLength(0);
     expect(d.upcoming.every((s) => s.publicationStatus === "PUBLISHED")).toBe(true);
+  });
+
+  it("Flikarnas räknare: passbyten och ledighet som väntar på Admin (inte kollegans svar, inte passerad ledighet)", async () => {
+    const { admin, erik, lisa, shift } = await world();
+    const a = await shift(erik, "2026-11-26", "09:00", "13:00");
+    const b = await shift(lisa, "2026-11-27", "09:00", "13:00");
+    await db.shiftSwapRequest.create({ data: { shiftId: a.id, requesterId: erik.employee.id, kind: "OPEN", reason: "Tandläkare", status: "AWAITING_COLLEAGUE", shiftVersionAtRequest: 1 } });
+    await db.shiftSwapRequest.create({ data: { shiftId: b.id, requesterId: lisa.employee.id, proposedEmployeeId: erik.employee.id, kind: "DIRECT", reason: "Resa", status: "AWAITING_ADMIN", shiftVersionAtRequest: 1 } });
+    const leave = (employeeId: string, start: string, end: string, status: "PENDING" | "APPROVED" = "PENDING") =>
+      db.timeOffRequest.create({ data: { employeeId, kind: "VACATION", startDate: dateStringToDbDate(start), endDate: dateStringToDbDate(end), status } });
+    await leave(erik.employee.id, "2026-12-01", "2026-12-03"); // väntar
+    await leave(lisa.employee.id, "2026-11-20", "2026-11-24"); // slutar idag: väntar fortfarande
+    await leave(lisa.employee.id, "2026-11-10", "2026-11-12"); // passerad: räknas inte
+    await leave(erik.employee.id, "2026-12-10", "2026-12-11", "APPROVED"); // redan beslutad
+
+    expect(await getAdminRequestCounts(db, admin, NOW)).toEqual({ swaps: 1, timeOff: 2 });
+    await expect(getAdminRequestCounts(db, { id: erik.user!.id, role: "GOLFSHOP" }, NOW)).rejects.toBeInstanceOf(ForbiddenError);
   });
 
   it("SÄKERHET: personal får inte läsa adminöversikten", async () => {

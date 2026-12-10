@@ -11,6 +11,7 @@ import { summarizeTimeOffShifts } from "@/domain/time-off";
 import { formatDateShort, localToInstant } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
+import { getAdminRequestCounts } from "@/server/queries/dashboard";
 import { TIME_OFF_KIND_LABEL, TIME_OFF_STATUS_LABEL, type TimeOffAdminRow, type TimeOffRow, listTimeOffForAdmin } from "@/server/services/time-off";
 import { DecideForm } from "./decide-form";
 
@@ -31,10 +32,11 @@ function Conflicts({ r }: { r: TimeOffAdminRow }) {
 
 export default async function Page() {
   const session = await requireAdminArea();
-  const { pending, upcoming, history } = await listTimeOffForAdmin(getDb(), toActor(session), new Date());
+  const now = new Date();
+  const [{ pending, upcoming, history }, counts] = await Promise.all([listTimeOffForAdmin(getDb(), toActor(session), now), getAdminRequestCounts(getDb(), toActor(session), now)]);
   return (
     <>
-      <SectionTabs tabs={adminRequestTabs()} active="/admin/ledighet" />
+      <SectionTabs tabs={adminRequestTabs(counts)} active="/admin/ledighet" />
       <PageHeader title="Ledighet" description="Ansökningar om ledighet och dagar då personalen inte kan jobba. När du godkänner kan personens pass under perioden läggas ut som lediga pass, så att någon annan kan ta dem." />
       <Card className="mb-6">
         <CardHeader><CardTitle>Väntar på svar ({pending.length})</CardTitle></CardHeader>
