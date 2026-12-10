@@ -1,5 +1,6 @@
 import "server-only";
 import { cache } from "react";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { type Permission, type WorkCategory, can, homeFor } from "@/domain/roles";
 import { getDb } from "@/server/db";
@@ -35,8 +36,26 @@ export async function requireUser(): Promise<SessionUser> {
   return session;
 }
 
-/** Adminpanelen: kräver en ADMIN-session. Anställdsession studsas till sin egen startsida. */
+/** Den enda adminsidan som nås utan tvåfaktor när systemet kräver det (där slår man på den). */
+export const ADMIN_ACCOUNT_PATH = "/admin/konto";
+
+/**
+ * Adminpanelen: kräver en ADMIN-session. Anställdsession studsas till sin egen startsida.
+ * Kräver systemet tvåfaktor (`REQUIRE_ADMIN_2FA=true`) och har administratören inte slagit på den skickas hen till
+ * Mitt konto. Kontrollen görs HÄR och inte bara i layouten, eftersom Next.js inte kör om layouts vid navigering i appen:
+ * varje adminsida och åtgärd som anropar requireAdminArea() omfattas. Undantaget är Mitt konto, som känns igen på
+ * sökvägen proxy.ts sätter (x-pathname; proxyn skriver alltid över klientens värde för /admin/**).
+ * Använd hellre requireAdminAccountArea() på Mitt konto, så behövs inte sökvägen.
+ */
 export async function requireAdminArea(): Promise<SessionUser> {
+  const session = await requireUser();
+  if (session.context !== "ADMIN") redirect(homeOf(session));
+  if (mustSetUpTwoFactor(session) && (await headers()).get("x-pathname") !== ADMIN_ACCOUNT_PATH) redirect(ADMIN_ACCOUNT_PATH);
+  return session;
+}
+
+/** Mitt konto i adminpanelen (och dess åtgärder): ADMIN-session, men nås även utan tvåfaktor så att den kan slås på. */
+export async function requireAdminAccountArea(): Promise<SessionUser> {
   const session = await requireUser();
   if (session.context !== "ADMIN") redirect(homeOf(session));
   return session;
@@ -81,6 +100,17 @@ export async function requirePermission(permission: Permission): Promise<Session
   if (!can(session.user.actingRole, permission)) throw new ForbiddenError();
   if (mustSetUpTwoFactor(session)) throw new ForbiddenError(TWO_FACTOR_REQUIRED_MESSAGE);
   return session;
+}
+
+/**
+ * För Route Handlers (filer, export): sessionen, eller ett färdigt svar (401 utan inloggning, 403 för en adminsession som
+ * måste slå på tvåfaktor). Behörigheten kontrolleras sedan som vanligt med `can(...)`.
+ */
+export async function routeSession(): Promise<{ session: SessionUser; response?: never } | { session?: never; response: Response }> {
+  const session = await getSessionUser();
+  if (!session) return { response: new Response("Unauthorized", { status: 401 }) };
+  if (mustSetUpTwoFactor(session)) return { response: new Response("Slå på tvåfaktor under Mitt konto först", { status: 403 }) };
+  return { session };
 }
 
 /** Aktören (för tjänster och frågor) från sessionen: `role` är sessionens roll, inte kontots. */

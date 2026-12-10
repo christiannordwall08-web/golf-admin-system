@@ -8,6 +8,7 @@ import {
   hasWorkplace,
   homeFor,
   homeForWorkplace,
+  isNotificationOpenPath,
   isPathAllowedForContext,
   primaryCategory,
   safeInternalPath,
@@ -129,6 +130,8 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
 
   // Inloggning från skyltens QR-kod är kortlivad: den blir en vanlig inloggning först när personen trycker Checka in.
   const fromScan = audience === "EMPLOYEE" && isScanPath(parsed.data.next);
+  // Bara en inloggning i taget i den här webbläsaren: den förra (kanske någon annans) avslutas, med enhetens push.
+  await revokeSession(db, await readSessionToken());
   const { token, expiresAt } = await createSession(db, result.user.id, result.context, {
     ipAddress,
     userAgent: h.get("user-agent"),
@@ -139,7 +142,8 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
   // Startsida efter inloggningstyp och val. `next` får bara vara en intern sökväg som hör till inloggningen.
   const home = workplace ? homeForWorkplace(workplace) : homeFor(result.context, primaryCategory(result.user.role, categories));
   const next = safeInternalPath(parsed.data.next, home);
-  if (!isPathAllowedForContext(result.context, next)) redirect(home);
+  // En pushnotis som öppnades utloggad (/notiser/<id>) får öppnas efter inloggningen: routen kontrollerar att notisen är ens egen.
+  if (!isPathAllowedForContext(result.context, next) && !isNotificationOpenPath(next)) redirect(home);
   redirect(fromScan && isScanPath(next) ? scanLoggedInPath(next) : next);
 }
 

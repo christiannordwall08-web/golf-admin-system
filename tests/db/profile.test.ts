@@ -49,4 +49,18 @@ describe("egen profil", () => {
     expect(readdirSync(join(dir, "avatars", ada.user!.id))).toEqual([]);
     expect(await readAvatar(db, storage, ada.user!.id)).toBeNull();
   });
+
+  it("metadata (EXIF med GPS, ICC, kommentar) tas bort på servern innan bilden sparas", async () => {
+    const ada = await makeEmployee(db, { firstName: "Ada", lastName: "A" });
+    // 16×16 JPEG från Pillow med EXIF (kamera "SECRETCAM", GPS), ICC-profil, kommentar och data efter bildens slut.
+    const jpeg = new Uint8Array(Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/4QBuRXhpZgAATU0AKgAAAAgAAgEPAAIAAAAKAAAAJoglAAQAAAABAAAAMAAAAABTRUNSRVRDQU0AAAIAAQACAAAAAk4AAAAAAgAFAAAAAwAAAE4AAAAAAAAAOwAAAAEAAAATAAAAAQAAAAAAAAAB/+IAaklDQ19QUk9GSUxFAAEBSUNDU0VDUkVUSUNDU0VDUkVUSUNDU0VDUkVUSUNDU0VDUkVUSUNDU0VDUkVUSUNDU0VDUkVUSUNDU0VDUkVUSUNDU0VDUkVUSUNDU0VDUkVUSUNDU0VDUkVU//4AD1NFQ1JFVENPTU1FTlT/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDif+Pb/rh/6B/9j/L6dJ6Kg/49v+uH/oH/ANj/AC+nTzv4/wDj/wDSv/tv/Sv8Xxfo38L/AA/l/wAD8vTb/9lUUkFJTEVSU0VDUkVU", "base64"));
+    expect(Buffer.from(jpeg).includes("SECRET")).toBe(true);
+    await setMyAvatar(db, storage, ada.user!.id, jpeg);
+    const stored = await readAvatar(db, storage, ada.user!.id);
+    expect(stored?.mime).toBe("image/jpeg");
+    const out = Buffer.from(stored!.bytes);
+    for (const s of ["SECRET", "Exif", "ICC_PROFILE", "TRAILER"]) expect(out.includes(s)).toBe(false);
+    // En fil som ser ut som JPEG men inte går att tolka sparas inte.
+    await expect(setMyAvatar(db, storage, ada.user!.id, Uint8Array.from([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x04, 0x45, 0x78]))).rejects.toThrow(/kunde inte läsas/);
+  });
 });

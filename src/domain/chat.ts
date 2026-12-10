@@ -27,6 +27,35 @@ export function canStartDirect(viewer: ChatViewer, other: { userId: string; isAd
   return other.userId !== viewer.userId && (viewer.isAdmin || other.isAdmin);
 }
 
+/**
+ * En deltagare i en direktchatt, sett från kontot (inte sessionen): är kontot aktivt, är det administratör, och har personen
+ * en aktiv anställning?
+ */
+export type ChatParty = { isActive: boolean; isAdmin: boolean; hasActiveEmployment: boolean };
+
+/** Kan personen nås i appen: aktivt konto och antingen administratör eller med en aktiv anställning. */
+export function isReachable(p: ChatParty): boolean {
+  return p.isActive && (p.isAdmin || p.hasActiveEmployment);
+}
+
+export type DirectWriteBlock = "NO_ADMIN" | "RECIPIENT_INACTIVE";
+
+/**
+ * Får man skriva i en befintlig direktchatt? Kontrolleras vid VARJE meddelande, inte bara när chatten öppnas: minst en av
+ * deltagarna måste fortfarande vara administratör (annars skulle två anställda kunna skriva privat, t.ex. om en admin tagits
+ * bort som admin), och mottagaren måste gå att nå (aktivt konto, och anställd eller admin). Null = det går bra.
+ */
+export function directWriteBlock(sender: ChatParty, recipient: ChatParty): DirectWriteBlock | null {
+  if (!sender.isAdmin && !recipient.isAdmin) return "NO_ADMIN";
+  if (!isReachable(recipient)) return "RECIPIENT_INACTIVE";
+  return null;
+}
+
+export const DIRECT_WRITE_BLOCK_TEXT: Record<DirectWriteBlock, string> = {
+  NO_ADMIN: "Chatten är stängd för nya meddelanden eftersom ingen av er längre är Admin. Personal skriver inte privat med varandra i appen.",
+  RECIPIENT_INACTIVE: "Chatten är stängd för nya meddelanden eftersom personen inte längre är aktiv i appen.",
+};
+
 /** En direktchatt per par: deltagarna i fast ordning. */
 export function directPair(a: string, b: string): { userAId: string; userBId: string } {
   return a < b ? { userAId: a, userBId: b } : { userAId: b, userBId: a };

@@ -125,6 +125,14 @@ export function isPathAllowedForContext(context: SessionContext, path: string): 
   return context === "ADMIN" ? starts("/admin") : starts("/golfshop") || starts("/bollplockare") || starts(COMBINED_HOME);
 }
 
+/**
+ * Öppna en notis (`/notiser/<id>`, se src/app/notiser/[id]/route.ts). Gäller båda inloggningarna; routen kontrollerar själv
+ * att notisen tillhör den inloggade och skickar sedan vidare till en sida i den egna panelen.
+ */
+export function isNotificationOpenPath(path: string): boolean {
+  return /^\/notiser\/[A-Za-z0-9_-]{1,64}$/.test(path);
+}
+
 const ALL_PERMISSIONS = [
   // Personal
   "employees:read:all",

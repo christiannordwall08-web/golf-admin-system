@@ -33,7 +33,12 @@ export function PushSettings({ publicKey }: { publicKey: string | null }) {
       const reg = await navigator.serviceWorker.getRegistration("/");
       const sub = await reg?.pushManager.getSubscription();
       if (sub) {
-        await subscribePushAction(sub.toJSON()); // håller servern i synk (t.ex. efter byte av konto på samma enhet)
+        // Håller servern i synk: prenumerationen hör till inloggningen, så efter en ny inloggning kopplas enheten in igen här.
+        const r = await subscribePushAction(sub.toJSON());
+        if (!r.ok) {
+          setError(r.error ?? "Det gick inte att slå på notiser.");
+          return setStatus("off");
+        }
         return setStatus("on");
       }
       setStatus("off");
