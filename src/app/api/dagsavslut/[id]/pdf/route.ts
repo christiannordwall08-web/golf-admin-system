@@ -1,5 +1,5 @@
 import { NotFoundError } from "@/server/errors";
-import { getSessionUser, toActor } from "@/server/auth/current-user";
+import { getSessionUser, routeSession, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { buildClosingPdf } from "@/server/services/closing-export";
 import { getStorage } from "@/server/storage/file-storage";
@@ -9,8 +9,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const session = await getSessionUser();
   // Länken öppnas i en ny flik: utan inloggning (t.ex. utgången session) leds man till inloggningen i stället för en tom sida.
   if (!session) return Response.redirect(new URL(`/login?next=${encodeURIComponent(new URL(request.url).pathname)}`, request.url), 303);
+  // En adminsession som måste slå på tvåfaktor först stoppas här (403), precis som i adminpanelen.
+  const checked = await routeSession();
+  if (checked.response) return checked.response;
   try {
-    const { pdf, filename } = await buildClosingPdf(getDb(), getStorage(), toActor(session), (await params).id);
+    const { pdf, filename } = await buildClosingPdf(getDb(), getStorage(), toActor(checked.session), (await params).id);
     return new Response(pdf as Uint8Array<ArrayBuffer>, {
       headers: {
         "Content-Type": "application/pdf",

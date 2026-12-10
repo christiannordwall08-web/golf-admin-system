@@ -7,7 +7,7 @@ import { getMyProfile } from "@/server/services/profile";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { Notice } from "@/components/ui/notice";
-import { mustSetUpTwoFactor, requireAdminArea } from "@/server/auth/current-user";
+import { mustSetUpTwoFactor, requireAdminAccountArea } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { formatDateShort } from "@/domain/time";
 import { getPendingSetup, getTwoFactorStatus } from "@/server/services/two-factor";
@@ -16,7 +16,7 @@ import { TwoFactorPanel } from "./two-factor-panel";
 export const metadata: Metadata = { title: "Mitt konto" };
 
 export default async function Page() {
-  const session = await requireAdminArea();
+  const session = await requireAdminAccountArea();
   const profile = await getMyProfile(getDb(), session.user.id);
   const status = await getTwoFactorStatus(getDb(), session.user.id);
   // Pågående uppsättning kan bara visas om servern har sin hemliga nyckel; annars visas bara knappen (och ett begripligt fel vid klick).
