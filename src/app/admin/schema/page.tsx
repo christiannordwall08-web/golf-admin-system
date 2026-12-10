@@ -10,6 +10,7 @@ import { ConfirmSubmitButton } from "@/components/ui/confirm-submit-button";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
+import { flashErrorText } from "@/domain/flash";
 import { monthParam, parseMonthParam } from "@/domain/calendar";
 import { DEFAULT_SHIFT_TIMES } from "@/domain/shifts";
 import { summarizeShifts } from "@/domain/hours";
@@ -23,6 +24,7 @@ import { listSchedulableEmployees } from "@/server/queries/shift-edit";
 import { getAvailabilityForAdmin } from "@/server/services/availability";
 import { getPublishDue, getScheduleFlow } from "@/server/services/schedule-flow";
 import { publishShiftsAction } from "./actions";
+import { SCHEDULE_FLOW_ERRORS } from "./errors";
 import { AvailabilityOverview } from "./availability-overview";
 import { ScheduleFlowCard } from "./schedule-flow-card";
 
@@ -48,6 +50,7 @@ export default async function AdminSchedulePage({
   const kat = sp.kat && CATEGORY_PARAM[sp.kat] ? sp.kat : undefined;
   const category = kat ? CATEGORY_PARAM[kat] : null;
   const flash = sp.sparat ? FLASH[sp.sparat] : undefined;
+  const flowError = flashErrorText(sp.flodefel, SCHEDULE_FLOW_ERRORS);
   const publishedCount = sp.publicerat !== undefined && /^\d{1,5}$/.test(sp.publicerat) ? Number(sp.publicerat) : undefined;
 
   const actor = toActor(session);
@@ -129,7 +132,7 @@ export default async function AdminSchedulePage({
         </Notice>
       ) : null}
       {sp.flode ? <Notice tone="success" className="mb-4">{sp.flode.slice(0, 300)}</Notice> : null}
-      {sp.flodefel ? <Notice tone="danger" className="mb-4">{sp.flodefel.slice(0, 300)}</Notice> : null}
+      {flowError ? <Notice tone="danger" className="mb-4">{flowError}</Notice> : null}
       {publishDue.map((d) => (
         <Notice key={`${d.category}${d.month}`} tone={d.stage === "LATE" ? "warning" : "info"} title={d.stage === "LATE" ? "Schemat är försenat" : "Dags att skicka ut nästa månads schema"} className="mb-4">
           <span className="flex flex-wrap items-center justify-between gap-3">

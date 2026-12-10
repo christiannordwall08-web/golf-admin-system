@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { ADMIN_OPEN_SHIFT_ERRORS, ADMIN_OPEN_SHIFT_PATTERNS } from "@/components/open-shifts/errors";
+import { flashErrorCode } from "@/domain/flash";
 import { requirePermission, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError, UnauthenticatedError } from "@/server/errors";
@@ -72,45 +74,45 @@ export async function createOpenShiftAction(_prev: OpenShiftFormState, formData:
 export async function assignOpenShiftAction(formData: FormData): Promise<void> {
   const s = await requirePermission("openshift:manage");
   const id = text(formData, "id");
-  let message = "";
+  let code = "";
   try {
     await assignOpenShift(getDb(), toActor(s), id, text(formData, "claimId"));
   } catch (e) {
     if (!(e instanceof AppError)) throw e;
-    message = e.message;
+    code = flashErrorCode(e, ADMIN_OPEN_SHIFT_ERRORS, ADMIN_OPEN_SHIFT_PATTERNS);
   }
   revalidatePath("/admin/lediga-pass");
-  redirect(`/admin/lediga-pass/${id}${message ? `?fel=${encodeURIComponent(message)}` : "?klart=tillsatt"}`);
+  redirect(`/admin/lediga-pass/${encodeURIComponent(id)}${code ? `?fel=${code}` : "?klart=tillsatt"}`);
 }
 
 /** "Jag väljer": Admin ger passet direkt till en person ur listan (även någon som inte anmält intresse). */
 export async function assignOpenShiftToAction(formData: FormData): Promise<void> {
   const s = await requirePermission("openshift:manage");
   const id = text(formData, "id");
-  let message = "";
+  let code = "";
   try {
     await assignOpenShiftTo(getDb(), toActor(s), id, text(formData, "employeeId"));
   } catch (e) {
     if (!(e instanceof AppError)) throw e;
-    message = e.message;
+    code = flashErrorCode(e, ADMIN_OPEN_SHIFT_ERRORS, ADMIN_OPEN_SHIFT_PATTERNS);
   }
   revalidatePath("/admin/lediga-pass");
   revalidatePath("/admin/schema");
-  redirect(`/admin/lediga-pass/${id}${message ? `?fel=${encodeURIComponent(message)}` : "?klart=tillsatt"}`);
+  redirect(`/admin/lediga-pass/${encodeURIComponent(id)}${code ? `?fel=${code}` : "?klart=tillsatt"}`);
 }
 
 export async function cancelOpenShiftAction(formData: FormData): Promise<void> {
   const s = await requirePermission("openshift:manage");
   const id = text(formData, "id");
-  let message = "";
+  let code = "";
   try {
     await cancelOpenShift(getDb(), toActor(s), id, text(formData, "reason"));
   } catch (e) {
     if (!(e instanceof AppError)) throw e;
-    message = e.message;
+    code = flashErrorCode(e, ADMIN_OPEN_SHIFT_ERRORS, ADMIN_OPEN_SHIFT_PATTERNS);
   }
   revalidatePath("/admin/lediga-pass");
-  redirect(`/admin/lediga-pass/${id}${message ? `?fel=${encodeURIComponent(message)}` : "?klart=indraget"}`);
+  redirect(`/admin/lediga-pass/${encodeURIComponent(id)}${code ? `?fel=${code}` : "?klart=indraget"}`);
 }
 
 export async function updateSchedulingSettingsAction(formData: FormData): Promise<void> {

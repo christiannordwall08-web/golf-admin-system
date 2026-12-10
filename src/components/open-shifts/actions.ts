@@ -6,8 +6,10 @@ import { z } from "zod";
 import { CATEGORY_HOME } from "@/domain/roles";
 import { requirePermission, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
+import { flashErrorCode } from "@/domain/flash";
 import { AppError } from "@/server/errors";
 import { claimOpenShift, withdrawClaim } from "@/server/services/open-shifts";
+import { EMPLOYEE_OPEN_SHIFT_ERRORS, EMPLOYEE_OPEN_SHIFT_PATTERNS } from "./errors";
 
 /**
  * Personalens åtgärder för lediga pass. Gemensamma för alla grupper (golfshop och bollplockare), så att en anställdsida
@@ -37,7 +39,7 @@ export async function claimOpenShiftAction(formData: FormData): Promise<void> {
     query = r.assigned ? "klart=fick" : "klart=anmald";
   } catch (e) {
     if (!(e instanceof AppError)) throw e;
-    query = `fel=${encodeURIComponent(e.message)}`;
+    query = `fel=${flashErrorCode(e, EMPLOYEE_OPEN_SHIFT_ERRORS, EMPLOYEE_OPEN_SHIFT_PATTERNS)}`;
   }
   back(category, query);
 }
@@ -53,7 +55,7 @@ export async function withdrawClaimAction(formData: FormData): Promise<void> {
     await withdrawClaim(getDb(), toActor(s), id);
   } catch (e) {
     if (!(e instanceof AppError)) throw e;
-    query = `fel=${encodeURIComponent(e.message)}`;
+    query = `fel=${flashErrorCode(e, EMPLOYEE_OPEN_SHIFT_ERRORS, EMPLOYEE_OPEN_SHIFT_PATTERNS)}`;
   }
   back(category, query);
 }

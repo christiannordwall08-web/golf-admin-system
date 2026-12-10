@@ -2,6 +2,7 @@ import { ArrowLeftRight } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { decideSwapAction } from "@/components/swaps/actions";
+import { SWAP_DECISION_ERRORS } from "@/components/swaps/errors";
 import { SwapStatusBadge } from "@/components/swaps/swap-pages";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -9,6 +10,7 @@ import { Notice } from "@/components/ui/notice";
 import { SectionTabs, adminRequestTabs } from "@/components/layout/section-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { SubmitButton } from "@/components/ui/submit-button";
+import { flashErrorText } from "@/domain/flash";
 import { CATEGORY_LABEL } from "@/domain/roles";
 import { localToInstant, formatDateLong } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
@@ -50,12 +52,13 @@ export default async function AdminSwapsPage({ searchParams }: { searchParams: P
   const rows = await listSwapsForAdmin(getDb(), toActor(session));
   const waiting = rows.filter((r) => r.status === "AWAITING_ADMIN");
   const rest = rows.filter((r) => r.status !== "AWAITING_ADMIN");
+  const error = flashErrorText(sp.fel, SWAP_DECISION_ERRORS);
   return (
     <>
       <SectionTabs tabs={adminRequestTabs()} active="/admin/passbyten" />
       <PageHeader title="Passbyten" description="Förfrågningar från Golfshop och Bollplockare. Inget ändras i schemat förrän du godkänner." />
-      {sp.klart ? <Notice tone="success" className="mb-4">Godkänt. Personalen har fått besked.</Notice> : null}
-      {sp.fel ? <Notice tone="danger" className="mb-4">{sp.fel}</Notice> : null}
+      {sp.klart && !error ? <Notice tone="success" className="mb-4">Godkänt. Personalen har fått besked.</Notice> : null}
+      {error ? <Notice tone="danger" className="mb-4">{error}</Notice> : null}
       <Card className="mb-6 border-brand-200"><CardContent className="p-0">
         <h2 className="border-b border-line px-4 py-2 text-sm font-semibold">Att besluta ({waiting.length})</h2>
         {waiting.length ? <SwapList items={waiting} quick /> : <EmptyState icon={ArrowLeftRight} title="Inget väntar på beslut" />}

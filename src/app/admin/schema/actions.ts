@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { flashErrorCode } from "@/domain/flash";
 import { monthParam } from "@/domain/calendar";
 import type { WorkCategory } from "@/domain/roles";
 import { DEFAULT_SHIFT_TIMES, type ShiftIssue } from "@/domain/shifts";
@@ -11,6 +12,7 @@ import { getDb } from "@/server/db";
 import { AppError, ConflictError, UnauthenticatedError } from "@/server/errors";
 import { finalizeSchedule, remindUnanswered } from "@/server/services/schedule-flow";
 import { type ShiftWriteResult, cancelShift, createShift, publishShifts, restoreShift, updateShift } from "@/server/services/shifts";
+import { SCHEDULE_FLOW_ERRORS, SCHEDULE_FLOW_PATTERNS } from "./errors";
 
 /**
  * Server Actions för schemat (Admin). Varje åtgärd hämtar användaren och kontrollerar behörighet på servern,
@@ -214,7 +216,7 @@ async function flowAction(formData: FormData, run: (actor: { id: string; role: "
     qs.set("flode", await run({ id: session.user.id, role: "ADMIN" }, parsed.data));
   } catch (e) {
     if (!(e instanceof AppError)) throw e;
-    qs.set("flodefel", e.message);
+    qs.set("flodefel", flashErrorCode(e, SCHEDULE_FLOW_ERRORS, SCHEDULE_FLOW_PATTERNS));
   }
   redirect(`/admin/schema?${qs.toString()}`);
 }

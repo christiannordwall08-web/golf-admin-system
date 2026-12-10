@@ -11,12 +11,14 @@ import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TableWrap, Td, Th } from "@/components/ui/table";
 import { WEEKDAYS_SHORT } from "@/domain/calendar";
+import { flashErrorText } from "@/domain/flash";
 import { formatDuration } from "@/domain/money";
 import { formatDateLong, formatMonthYear, localToInstant, stockholmYearMonth } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { type SuggestParams, type SuggestionView, getScheduleSuggestion } from "@/server/services/schedule-suggest";
+import { SCHEDULE_SUGGEST_ERRORS } from "../errors";
 import { applySuggestionAction } from "./actions";
 
 export const metadata: Metadata = { title: "Schemaförslag" };
@@ -58,7 +60,7 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
   });
 
   let view: SuggestionView | null = null;
-  let error = sp.fel;
+  let error = flashErrorText(sp.fel, SCHEDULE_SUGGEST_ERRORS);
   if (sp.go === "1") {
     try {
       view = await getScheduleSuggestion(getDb(), toActor(session), p, now);

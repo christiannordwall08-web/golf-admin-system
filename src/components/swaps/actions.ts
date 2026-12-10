@@ -3,11 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { flashErrorCode } from "@/domain/flash";
 import { type WorkCategory, safeInternalPath } from "@/domain/roles";
 import { requirePermission, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError, UnauthenticatedError } from "@/server/errors";
 import { cancelSwapRequest, createSwapRequest, decideSwap, postSwapMessage, respondToSwap } from "@/server/services/swaps";
+import { SWAP_DECISION_ERRORS } from "./errors";
 
 /** Server Actions för passbyten. Behörighet och regler kontrolleras i tjänsten; här översätts bara fel till meddelanden. */
 export type SwapFormState = { error?: string };
@@ -118,15 +120,15 @@ export async function decideSwapAction(formData: FormData): Promise<void> {
   const s = await requirePermission("swap:decide");
   const id = text(formData, "id");
   const approve = text(formData, "decision") === "approve";
-  let message = "";
+  let code = "";
   try {
     await decideSwap(getDb(), toActor(s), id, { approve, comment: text(formData, "comment") || null });
   } catch (e) {
     if (!(e instanceof AppError)) throw e;
-    message = e.message;
+    code = flashErrorCode(e, SWAP_DECISION_ERRORS);
   }
   revalidatePath("/admin/passbyten");
   // Snabbgodkännande från listan: stanna kvar i listan så att man kan ta nästa direkt.
-  if (text(formData, "back") === "list") redirect(`/admin/passbyten${message ? `?fel=${encodeURIComponent(message)}` : "?klart=1"}`);
-  redirect(`/admin/passbyten/${id}${message ? `?fel=${encodeURIComponent(message)}` : "?klart=1"}`);
+  if (text(formData, "back") === "list") redirect(`/admin/passbyten${code ? `?fel=${code}` : "?klart=1"}`);
+  redirect(`/admin/passbyten/${encodeURIComponent(id)}${code ? `?fel=${code}` : "?klart=1"}`);
 }

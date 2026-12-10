@@ -15,7 +15,8 @@ export type EligibilityReason = "NOT_OPEN" | "ALREADY_STARTED" | "NO_EMPLOYMENT"
 
 export type Eligibility = { eligible: true } | { eligible: false; reason: EligibilityReason; message: string };
 
-const MESSAGES: Record<EligibilityReason, string> = {
+/** Personalens text för varje hinder (exporteras så att felkoderna i `?fel=` kan slå upp dem). */
+export const ELIGIBILITY_MESSAGES: Readonly<Record<EligibilityReason, string>> = {
   NOT_OPEN: "Passet är inte längre ledigt.",
   ALREADY_STARTED: "Passet har redan börjat.",
   NO_EMPLOYMENT: "Du har ingen anställning i den här gruppen.",
@@ -28,7 +29,7 @@ const MESSAGES: Record<EligibilityReason, string> = {
 const no = (reason: EligibilityReason): Eligibility => ({
   eligible: false,
   reason,
-  message: MESSAGES[reason],
+  message: ELIGIBILITY_MESSAGES[reason],
 });
 
 /** Får den här anställda ta det lediga passet just nu? Kontrollerna sker i ordning, första hindret returneras. */
