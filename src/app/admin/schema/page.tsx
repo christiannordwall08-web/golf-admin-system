@@ -66,7 +66,9 @@ export default async function AdminSchedulePage({
     shifts.map((s) => ({ id: s.id, startsAt: s.startsAt, endsAt: s.endsAt, localDate: s.localDate, workStatus: s.workStatus, openEnded: s.openEnded })), // bollplockare saknar fast sluttid: deras tid är den registrerade, inte passets fönster
     now,
   );
-  const people = new Set(shifts.map((s) => s.employeeId)).size;
+  // Inställda pass räknas inte som pass eller personer i statistiken (de ligger kvar i kalendern som historik).
+  const counted = shifts.filter((s) => s.workStatus !== "CANCELLED");
+  const people = new Set(counted.map((s) => s.employeeId)).size;
 
   // Utkast (ej inställda) per grupp i den visade månaden. Personalen ser dem först när de publicerats.
   const drafts = (["GOLFSHOP", "BOLLPLOCKARE"] as const)
@@ -176,7 +178,7 @@ export default async function AdminSchedulePage({
       </div>
 
       <section aria-label="Sammanfattning" className="mb-6 grid gap-4 sm:grid-cols-3">
-        <StatCard label="Pass" value={shifts.length} hint={`${people} personer`} />
+        <StatCard label="Pass" value={counted.length} hint={`${people} ${people === 1 ? "person" : "personer"}`} />
         <StatCard label="Genomfört (enligt schema)" value={formatDuration(summary.completedMinutes)} />
         <StatCard label="Kommande" value={formatDuration(summary.remainingMinutes)} />
       </section>

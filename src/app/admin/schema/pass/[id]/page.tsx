@@ -34,7 +34,13 @@ export default async function EditShiftPage({ params }: { params: Promise<{ id: 
     if (e instanceof NotFoundError) notFound();
     throw e;
   }
-  const employees = await listSchedulableEmployees(db, actor);
+  const active = await listSchedulableEmployees(db, actor);
+  // Är passets ansvariga inte längre aktiv (anställningen avslutad) finns hen inte i listan. Utan ett eget alternativ skulle
+  // webbläsaren välja första namnet och passet tyst flyttas till någon annan när man sparar. Visa hen därför, märkt inaktiv.
+  const assigneeInactive = !active.some((e) => e.id === shift.employeeId);
+  const employees = assigneeInactive
+    ? [{ id: shift.employeeId, name: `${shift.employeeName} (inaktiv)`, category: shift.category, isAdmin: false }, ...active]
+    : active;
   const startsAt = localToInstant(shift.date, shift.from);
   const cancelled = shift.workStatus === "CANCELLED";
   const [year, month] = shift.date.split("-").map(Number);
@@ -69,6 +75,11 @@ export default async function EditShiftPage({ params }: { params: Promise<{ id: 
           ) : (
             <Card>
               <CardContent className="p-5">
+                {assigneeInactive ? (
+                  <Notice tone="warning" title="Personen är inte längre aktiv" className="mb-4">
+                    {shift.employeeName} har ingen aktiv anställning. Välj en annan person om passet ska ligga kvar, eller ställ in passet.
+                  </Notice>
+                ) : null}
                 <ShiftForm
                   mode="edit"
                   employees={employees}

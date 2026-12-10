@@ -158,6 +158,18 @@ describe("Schema (Admin): hela schemat med namn vid varje pass", () => {
     expect((await getScheduleMonth(db, admin, { ...ym, now: NOW }))[0].publicationStatus).toBe("DRAFT");
   });
 
+  it("inställda utkast (× i planeringen) visas inte, inställda publicerade pass finns kvar", async () => {
+    const { admin, erik, lisa, shift } = await world();
+    await shift(erik, "2026-11-28", "09:00", "13:00", { publicationStatus: "DRAFT", workStatus: "CANCELLED" });
+    await shift(lisa, "2026-11-28", "09:00", "13:00", { workStatus: "CANCELLED" });
+    await shift(lisa, "2026-11-29", "09:00", "13:00", { publicationStatus: "DRAFT" });
+    const rows = await getScheduleMonth(db, admin, { ...ym, now: NOW });
+    expect(rows.map((r) => [r.employeeName, r.publicationStatus, r.workStatus])).toEqual([
+      ["Lisa Svensson", "PUBLISHED", "CANCELLED"],
+      ["Lisa Svensson", "DRAFT", "SCHEDULED"],
+    ]);
+  });
+
   it("SÄKERHET: personal får inte läsa hela schemat", async () => {
     const { erik } = await world();
     await expect(getScheduleMonth(db, { id: erik.user!.id, role: "GOLFSHOP" }, { ...ym, now: NOW })).rejects.toBeInstanceOf(ForbiddenError);
