@@ -3,6 +3,8 @@ import { type YearMonth, shiftMonth } from "@/domain/calendar";
 import type { WorkCategory } from "@/domain/roles";
 import { STOCKHOLM_TZ, dateStringToDbDate, localToInstant, stockholmDateOf, stockholmYearMonth } from "@/domain/time";
 import type { DbClient } from "@/server/db-client";
+import { openEndedWindow } from "@/modules/bollplockare/domain/range-time";
+import { getRangeDay } from "@/modules/bollplockare/server/settings";
 
 /**
  * TESTSCHEMA för demodata och förhandsvisning (aldrig för drift). Skapar pass för innevarande
@@ -55,23 +57,35 @@ export async function createDemoShifts(
     scheduleIds.set(`${year}-${month}`, schedule.id);
   }
 
+  // Bollplockarpass skapas som i schemat: utan fast sluttid (`openEnded`), från rangens tidigaste incheckning till arbetsdygnets slut,
+  // annars hittar incheckningen dem inte. Dagar då rangen är stängd hoppas över.
+  const rows = [];
+  for (const p of plan) {
+    let startsAt = localToInstant(p.date, p.from);
+    let endsAt = localToInstant(p.date, p.to);
+    const openEnded = input.category === "BOLLPLOCKARE";
+    if (openEnded) {
+      const window = openEndedWindow(await getRangeDay(db, p.date));
+      if (!window) continue;
+      ({ startsAt, endsAt } = window);
+    }
+    const [year, month] = p.date.split("-").map(Number);
+    rows.push({
+      scheduleId: scheduleIds.get(`${year}-${month}`)!,
+      category: input.category,
+      assignedEmployeeId: input.employeeId,
+      originalEmployeeId: input.employeeId,
+      startsAt,
+      endsAt,
+      localDate: dateStringToDbDate(p.date),
+      openEnded,
+      publicationStatus: "PUBLISHED" as const,
+      approvalStatus: p.approval,
+      createdById: input.createdById,
+    });
+  }
   const created = await db.shift.createManyAndReturn({
-    data: plan.map((p) => {
-      const startsAt = localToInstant(p.date, p.from);
-      const [year, month] = p.date.split("-").map(Number);
-      return {
-        scheduleId: scheduleIds.get(`${year}-${month}`)!,
-        category: input.category,
-        assignedEmployeeId: input.employeeId,
-        originalEmployeeId: input.employeeId,
-        startsAt,
-        endsAt: localToInstant(p.date, p.to),
-        localDate: dateStringToDbDate(stockholmDateOf(startsAt)),
-        publicationStatus: "PUBLISHED" as const,
-        approvalStatus: p.approval,
-        createdById: input.createdById,
-      };
-    }),
+    data: rows,
     select: { id: true },
   });
   await db.shiftAssignmentHistory.createMany({
