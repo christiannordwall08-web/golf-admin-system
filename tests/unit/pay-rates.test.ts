@@ -4,7 +4,9 @@ import {
   PayRateError,
   type RatePeriod,
   findOverlap,
+  firstLockedMonthCovered,
   planRateChange,
+  rateForApprovedWork,
   resolveRateForDate,
 } from "@/domain/pay-rates";
 
@@ -106,5 +108,36 @@ describe("findOverlap", () => {
       { id: "b", validFrom: "2026-06-01", validTo: null, hourlyRateOre: 2 },
     ];
     expect(findOverlap(overlapping)).not.toBeNull();
+  });
+});
+
+describe("rateForApprovedWork: godkänd tid behåller timlönen från godkännandet", () => {
+  const old: RatePeriod = { id: "old", validFrom: "2026-01-01", validTo: "2026-10-15", hourlyRateOre: 14_000 };
+  const raise: RatePeriod = open("new", "2026-10-15", 16_000);
+  const periods = [old, raise];
+
+  it("använder sparad payRateId även när en ny timlön lagts in bakåt över dagen", () => {
+    expect(rateForApprovedWork(periods, { payRateId: "old", workDate: "2026-10-20", hourlyPaid: true })?.hourlyRateOre).toBe(14_000);
+  });
+
+  it("en ändrad lönetyp efteråt ändrar inte godkänd tid", () => {
+    expect(rateForApprovedWork(periods, { payRateId: "old", workDate: "2026-10-05", hourlyPaid: false })?.hourlyRateOre).toBe(14_000);
+  });
+
+  it("utan sparad timlön: dagens period om personen har timlön, annars ingen", () => {
+    expect(rateForApprovedWork(periods, { payRateId: null, workDate: "2026-10-20", hourlyPaid: true })?.id).toBe("new");
+    expect(rateForApprovedWork(periods, { payRateId: null, workDate: "2026-10-20", hourlyPaid: false })).toBeNull();
+    expect(rateForApprovedWork(periods, { payRateId: "borttagen", workDate: "2026-10-05", hourlyPaid: true })?.id).toBe("old");
+  });
+});
+
+describe("firstLockedMonthCovered", () => {
+  const locked = [{ year: 2026, month: 9 }, { year: 2026, month: 10 }];
+  it("en ny timlön får inte gälla i en låst månad (den gäller tills vidare, så alla senare månader räknas)", () => {
+    expect(firstLockedMonthCovered("2026-10-15", locked)).toBe("2026-10");
+    expect(firstLockedMonthCovered("2026-08-01", locked)).toBe("2026-09");
+    expect(firstLockedMonthCovered("2026-11-01", locked)).toBeNull();
+    expect(firstLockedMonthCovered("2026-10-01", [])).toBeNull();
+    expect(() => firstLockedMonthCovered("2026-13-01", locked)).toThrow(PayRateError);
   });
 });
