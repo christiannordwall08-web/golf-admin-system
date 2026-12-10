@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { SectionTabs, adminRequestTabs } from "@/components/layout/section-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { CATEGORY_LABEL } from "@/domain/roles";
+import { summarizeTimeOffShifts } from "@/domain/time-off";
 import { formatDateShort, localToInstant } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
@@ -22,7 +23,7 @@ function Conflicts({ r }: { r: TimeOffAdminRow }) {
   if (r.conflicts.length === 0) return <span className="text-xs text-ink-muted">Inga pass krockar.</span>;
   return (
     <span className="text-xs text-warning-700">
-      {r.conflicts.length} pass krockar ({r.conflicts.slice(0, 6).map((c) => fmt(c.date)).join(", ")}{r.conflicts.length > 6 ? " …" : ""}).{" "}
+      {r.conflicts.length} pass krockar ({r.conflicts.slice(0, 6).map((c) => `${fmt(c.date)}${c.category !== r.category ? ` som ${CATEGORY_LABEL[c.category].toLowerCase()}` : ""}`).join(", ")}{r.conflicts.length > 6 ? " …" : ""}).{" "}
       <Link href={`/admin/schema?m=${r.startDate.slice(0, 7)}`} className="font-medium underline">Öppna schemat</Link>
     </span>
   );
@@ -48,7 +49,7 @@ export default async function Page() {
                     {r.note ? <span className="text-ink-muted italic">{r.note}</span> : null}
                   </div>
                   <Conflicts r={r} />
-                  <DecideForm id={r.id} conflicts={r.conflicts.length} />
+                  <DecideForm id={r.id} summary={summarizeTimeOffShifts(r.conflicts.map((c) => c.outcome))} />
                 </li>
               ))}
             </ul>

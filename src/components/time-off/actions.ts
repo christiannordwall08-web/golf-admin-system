@@ -40,11 +40,21 @@ export async function createTimeOffAction(_prev: TimeOffState, formData: FormDat
   };
 }
 
-export async function cancelTimeOffAction(formData: FormData): Promise<void> {
+export type CancelState = { error?: string };
+
+/** Personen avbryter sin ansökan. Förväntade fel (redan avbruten, perioden slut) visas vid raden i stället för felsidan. */
+export async function cancelTimeOffAction(_prev: CancelState, formData: FormData): Promise<CancelState> {
   const s = await requirePermission("timeoff:request");
   const id = text(formData, "id", 60);
-  if (id) await cancelTimeOffRequest(getDb(), toActor(s), id);
+  if (!id) return { error: "Ogiltig ansökan. Ladda om sidan." };
+  try {
+    await cancelTimeOffRequest(getDb(), toActor(s), id);
+  } catch (e) {
+    if (e instanceof AppError) return { error: e.message };
+    throw e;
+  }
   for (const p of paths) revalidatePath(p);
+  return {};
 }
 
 export type DecideState = { ok?: string; error?: string };
