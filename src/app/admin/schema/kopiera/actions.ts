@@ -25,7 +25,7 @@ export async function copyShiftsAction(_prev: CopyState, formData: FormData): Pr
     });
     revalidatePath("/admin/schema");
     return {
-      ok: `${r.created} pass kopierades${r.skipped.length ? `, ${r.skipped.length} hoppades över.` : "."}`,
+      ok: `${r.created} pass kopierades${r.skipped.length ? `, ${r.skipped.length} hoppades över.` : "."}${r.employeesNotified > 0 ? ` ${r.employeesNotified} ${r.employeesNotified === 1 ? "person" : "personer"} fick en notis.` : ""}`,
       skipped: r.skipped.slice(0, 30),
     };
   } catch (e) {

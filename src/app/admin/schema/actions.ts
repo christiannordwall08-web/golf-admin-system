@@ -112,6 +112,7 @@ export async function createShiftAction(_prev: ShiftFormState, formData: FormDat
       endsNextDay: d.endsNextDay,
       notes: d.notes.trim() || null,
       publish: d.publish,
+      notifyOnPublish: true,
       confirmWarnings: d.confirm,
     });
     if (!result.ok) return toState(result, values);
