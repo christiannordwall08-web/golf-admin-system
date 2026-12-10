@@ -69,10 +69,14 @@ describe("obetald rast", () => {
     const s = await w.shift(w.eva, "2026-11-10", "10:00", "15:00");
     await registerScheduledTime(db, w.admin, { from: "2026-11-01", to: "2026-11-30" }, NOW);
     const e = await entryOf(s);
-    // personen stannade en timme längre; rasten ligger kvar: 360 totalt - 30 = 330, varav 30 minuter över schemat
+    // personen stannade en timme längre; rasten ligger kvar: 360 totalt - 30 = 330. Övertiden är hela timmen (passet blev 60 min
+    // längre än schemat), inte 30 min: tiden före rasten jämförs med schemats tid före rasten.
     const end = new Date(e.registeredEndsAt!.getTime() + 60 * 60_000);
     await correctWorkEntry(db, w.admin, e.id, { expectedVersion: e.version, reason: "Stannade och stängde", endedAt: end, now: NOW });
-    expect(await entryOf(s)).toMatchObject({ registeredMinutes: 330, approvedMinutes: 330, unpaidBreakMinutes: 30, overtimeMinutes: 30 });
+    expect(await entryOf(s)).toMatchObject({ registeredMinutes: 330, approvedMinutes: 330, unpaidBreakMinutes: 30, overtimeMinutes: 60 });
+    // historiken sparar golfshopens tidigare rast (30), inte 0
+    const hist = await db.workTimeCorrection.findFirstOrThrow({ where: { workTimeEntryId: e.id }, orderBy: { createdAt: "asc" } });
+    expect((hist.detail as { pausedMinutes: number[] }).pausedMinutes).toEqual([30, 30]);
     const e2 = await entryOf(s);
     await correctWorkEntry(db, w.admin, e2.id, { expectedVersion: e2.version, reason: "Tog ingen rast", pausedMinutes: 0, now: NOW });
     expect(await entryOf(s)).toMatchObject({ registeredMinutes: 360, unpaidBreakMinutes: 0, overtimeMinutes: 60 });
@@ -187,8 +191,27 @@ describe("extra tid", () => {
     const entries = await db.workTimeEntry.findMany();
     const LATER = new Date("2026-12-02T10:00:00Z");
     for (const e of entries) await approveWorkEntry(db, w.admin, e.id, LATER);
+    // en väntande rapport hindrar låsningen (annars fastnar den för alltid)
+    await expect(lockPayrollMonth(db, w.admin, { year: 2026, month: 11 }, LATER)).rejects.toThrow(/1 rapport om extra tid som väntar på svar/);
+    expect((await db.monthlyPayrollReport.findFirst({ where: { year: 2026, month: 11 } }))?.status ?? "DRAFT").toBe("DRAFT");
+    // Rapporter som ändå väntar i en låst månad (låsta före regeln, eller skickade precis samtidigt) kan besvaras:
+    await db.overtimeRequest.update({ where: { id: r2.id }, data: { status: "CANCELLED" } });
     await lockPayrollMonth(db, w.admin, { year: 2026, month: 11 }, LATER);
-    await expect(decideOvertimeRequest(db, w.admin, r2.id, { approve: true }, NOW)).rejects.toThrow(/låst/);
+    await db.overtimeRequest.update({ where: { id: r2.id }, data: { status: "PENDING" } });
+    const before = await entryOf(s2);
+    // ja → en justering i den låsta rapporten (registreringen och det frysta underlaget ändras inte)
+    expect(await decideOvertimeRequest(db, w.admin, r2.id, { approve: true }, LATER)).toEqual({ asAdjustment: true });
+    const adj = await db.payrollAdjustment.findFirstOrThrow();
+    expect(adj).toMatchObject({ employeeId: w.dan.employee.id, minutesDelta: 20, amountDeltaOre: 5_000, workTimeEntryId: before.id });
+    expect(await entryOf(s2)).toMatchObject({ registeredMinutes: before.registeredMinutes, approvedMinutes: before.approvedMinutes, version: before.version });
+    expect(await db.overtimeRequest.findUniqueOrThrow({ where: { id: r2.id } })).toMatchObject({ status: "APPROVED", decidedById: w.admin.id });
+    expect((await listMyNotifications(db, w.dan.user!.id)).find((n) => n.type === "OVERTIME_DECIDED")?.body).toContain("justering");
+    // nej → nekas som vanligt, ingen justering
+    const legacy = await db.overtimeRequest.create({ data: { employeeId: w.eva.employee.id, shiftId: w.s, workDate: dateStringToDbDate("2026-11-10"), minutes: 15, note: "Sent" } });
+    await decideOvertimeRequest(db, w.admin, legacy.id, { approve: false, comment: "Inte avtalat" }, LATER);
+    expect((await db.overtimeRequest.findUniqueOrThrow({ where: { id: legacy.id } })).status).toBe("DENIED");
+    expect(await db.payrollAdjustment.count()).toBe(1);
+    expect((await listOvertimeForAdmin(db, w.admin)).pending).toHaveLength(0);
     await expect(createOvertimeRequest(db, w.eAct, { category: "GOLFSHOP", shiftId: w.s, minutes: 20, note: "Sent" }, NOW)).rejects.toThrow(/låst/);
   });
 });

@@ -8,6 +8,7 @@ import { AppError, UnauthenticatedError, ValidationError } from "@/server/errors
 import { decideOvertimeRequest } from "@/server/services/overtime";
 import { addPayrollAdjustment } from "@/server/services/payroll-adjustments";
 import { updateTimeRules } from "@/server/services/time-rules";
+import { formatDuration } from "@/domain/money";
 import { approveAllCleanEntries, lockPayrollMonth, payrollMonthRange, registerScheduledTime, reopenPayrollMonth } from "@/server/services/payroll";
 
 /** Server Actions för månadens arbetstid: hämta Golfshops tid från schemat, massgodkänna, låsa och öppna igen. */
@@ -85,7 +86,8 @@ export async function addAdjustmentAction(_prev: MonthState, formData: FormData)
 export async function decideOvertimeAction(_prev: MonthState, formData: FormData): Promise<MonthState> {
   return run("overtime:decide", async (actor) => {
     const approve = field(formData, "decision") === "approve";
-    await decideOvertimeRequest(getDb(), actor, field(formData, "id"), { approve, comment: field(formData, "comment") });
+    const r = await decideOvertimeRequest(getDb(), actor, field(formData, "id"), { approve, comment: field(formData, "comment") });
+    if (approve && r.asAdjustment) return "Godkänt. Månaden är redan stängd, så tiden lades till som en justering i den låsta rapporten. Personen har fått en notis.";
     return approve ? "Godkänt. Tiden är tillagd och personen har fått en notis." : "Nekat. Personen har fått en notis med din anledning.";
   });
 }
@@ -96,6 +98,6 @@ export async function updateTimeRulesAction(_prev: MonthState, formData: FormDat
     const minutes = Number(field(formData, "breakMinutes").replace(",", "."));
     if (!Number.isFinite(hours) || !Number.isFinite(minutes)) throw new ValidationError("Ange siffror.");
     const r = await updateTimeRules(getDb(), actor, { breakAfterMinutes: Math.round(hours * 60), breakMinutes: Math.round(minutes) });
-    return r.breakMinutes === 0 ? "Ingen automatisk rast dras av längre. Redan registrerad tid är oförändrad." : `Sparat: pass på minst ${r.breakAfterMinutes / 60} timmar får ${r.breakMinutes} minuters rast avdragen. Gäller pass som registreras från nu, redan registrerad tid är oförändrad.`;
+    return r.breakMinutes === 0 ? "Ingen automatisk rast dras av längre. Redan registrerad tid är oförändrad." : `Sparat: pass på minst ${formatDuration(r.breakAfterMinutes)} får ${r.breakMinutes} minuters rast avdragen. Gäller pass som registreras från nu, redan registrerad tid är oförändrad.`;
   });
 }

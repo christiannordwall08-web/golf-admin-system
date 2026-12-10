@@ -1,5 +1,5 @@
 import { compensationOre } from "@/domain/money";
-import { resolveRateForDate } from "@/domain/pay-rates";
+import { rateForApprovedWork } from "@/domain/pay-rates";
 import { can } from "@/domain/roles";
 import { addDaysToDateString, dateStringToDbDate, dbDateToString, formatMonthYear, localToInstant, minutesBetween } from "@/domain/time";
 import { approveWorkEntry } from "@/modules/bollplockare/server/reports";
@@ -9,6 +9,7 @@ import { ConflictError, ForbiddenError, ValidationError } from "@/server/errors"
 import { fullName, toRatePeriods } from "@/server/queries/mappers";
 import { unpaidBreakFor } from "@/domain/time-rules";
 import { isMonthLocked } from "./month-lock";
+import { lockMonthRow } from "./payroll-lock";
 import { notify } from "./notifications";
 import type { Actor } from "./pay-rates";
 import { getTimeRules } from "./time-rules";
@@ -18,7 +19,9 @@ import { getTimeRules } from "./time-rules";
  *  - Golfshops arbetstid är schemat: varje avslutat, publicerat och ej inställt pass hos en anställd med timlön får en preliminär
  *    registrering (WorkTimeEntry, källa SCHEDULE) som Admin sedan godkänner eller korrigerar som all annan tid.
  *  - En låst månad kan inte ändras (godkännande och korrigering stoppas i reports.ts). Låsningen fryser underlaget i
- *    MonthlyPayrollReport/PayrollReportLine med namn, timlön och belopp som de var vid låsningen.
+ *    MonthlyPayrollReport/PayrollReportLine med namn, timlön och belopp som de var vid låsningen. Timlönen är den som sparades när
+ *    tiden godkändes (`rateForApprovedWork`), så en senare ändrad timlön eller lönetyp aldrig ändrar godkänd tid.
+ *  - Låsning och ändringar av tid i samma månad utesluter varandra med ett radlås på månadens rapport (payroll-lock.ts).
  *  - Systemet beräknar löneunderlag, inte löneutbetalningar: OB, raster och tillägg ingår inte.
  */
 
@@ -35,6 +38,25 @@ export { isMonthLocked };
 // Golfshops tid från schemat
 // ---------------------------------------------------------------------------------------------------------------------
 
+/** Avslutade, publicerade och ej inställda Golfshop-pass hos anställda med timlön som saknar registrering. */
+const unregisteredShiftsWhere = (from: string, to: string, now: Date) => ({
+  category: "GOLFSHOP" as const,
+  openEnded: false,
+  publicationStatus: "PUBLISHED" as const,
+  cancelledAt: null,
+  workStatus: { notIn: ["CANCELLED", "ABSENT"] as ("CANCELLED" | "ABSENT")[] },
+  localDate: { gte: dateStringToDbDate(from), lte: dateStringToDbDate(to) },
+  endsAt: { lte: now },
+  workTimeEntry: null,
+  assignedEmployee: { hourlyPaid: true },
+});
+
+/** Antal avslutade Golfshop-pass i månaden som saknar registrering (visas för Admin innan månaden stängs). */
+export async function countUnregisteredShifts(db: DbClient, year: number, month: number, now: Date = new Date()): Promise<number> {
+  const { first, last } = payrollMonthRange(year, month);
+  return db.shift.count({ where: unregisteredShiftsWhere(first, last, now) });
+}
+
 /**
  * Skapar preliminära registreringar för avslutade Golfshop-pass som saknar en (idempotent: kör man igen skapas inget dubbelt).
  * Hoppar över: ej publicerade, inställda och frånvarande pass, anställda utan timlön (fast lön och administratörer),
@@ -50,17 +72,7 @@ export async function registerScheduledTime(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.from) || !/^\d{4}-\d{2}-\d{2}$/.test(input.to) || input.from > input.to) throw new ValidationError("Ogiltigt datumintervall.");
 
   const shifts = await db.shift.findMany({
-    where: {
-      category: "GOLFSHOP",
-      openEnded: false,
-      publicationStatus: "PUBLISHED",
-      cancelledAt: null,
-      workStatus: { notIn: ["CANCELLED", "ABSENT"] },
-      localDate: { gte: dateStringToDbDate(input.from), lte: dateStringToDbDate(input.to) },
-      endsAt: { lte: now },
-      workTimeEntry: null,
-      assignedEmployee: { hourlyPaid: true },
-    },
+    where: unregisteredShiftsWhere(input.from, input.to, now),
     select: { id: true, assignedEmployeeId: true, localDate: true, startsAt: true, endsAt: true },
     orderBy: { startsAt: "asc" },
   });
@@ -80,23 +92,32 @@ export async function registerScheduledTime(
     const minutes = minutesBetween(s.startsAt, s.endsAt);
     const unpaidBreak = unpaidBreakFor(minutes, rules);
     try {
-      await db.workTimeEntry.create({
-        data: {
-          shiftId: s.id,
-          employeeId: s.assignedEmployeeId,
-          workDate: s.localDate,
-          category: "GOLFSHOP",
-          source: "SCHEDULE",
-          status: "PRELIMINARY",
-          scheduledStartsAt: s.startsAt,
-          scheduledEndsAt: s.endsAt,
-          scheduledMinutes: minutes,
-          registeredStartsAt: s.startsAt,
-          registeredEndsAt: s.endsAt,
-          registeredMinutes: minutes - unpaidBreak,
-          unpaidBreakMinutes: unpaidBreak,
-        },
+      // Radlåset på månaden gör att en samtidig låsning inte kan frysa underlaget medan registreringen skapas.
+      const ok = await db.$transaction(async (tx) => {
+        if ((await lockMonthRow(tx, Number(key.slice(0, 4)), Number(key.slice(5, 7)), "share")).status === "LOCKED") return false;
+        await tx.workTimeEntry.create({
+          data: {
+            shiftId: s.id,
+            employeeId: s.assignedEmployeeId,
+            workDate: s.localDate,
+            category: "GOLFSHOP",
+            source: "SCHEDULE",
+            status: "PRELIMINARY",
+            scheduledStartsAt: s.startsAt,
+            scheduledEndsAt: s.endsAt,
+            scheduledMinutes: minutes,
+            registeredStartsAt: s.startsAt,
+            registeredEndsAt: s.endsAt,
+            registeredMinutes: minutes - unpaidBreak,
+            unpaidBreakMinutes: unpaidBreak,
+          },
+        });
+        return true;
       });
+      if (!ok) {
+        skippedLocked++;
+        continue;
+      }
       created++;
     } catch (e) {
       if ((e as { code?: string }).code === "P2002") continue; // en samtidig körning hann före
@@ -179,8 +200,10 @@ export async function getPayrollMonth(db: DbClient, year: number, month: number)
 }
 
 /**
- * Låser en avslutad månad och fryser löneunderlaget. Kräver att alla registreringar är godkända eller korrigerade (inga
- * pågående eller preliminära) och att alla med timlön har en timlön för dagen. Annars listas vad som hindrar.
+ * Låser en avslutad månad och fryser löneunderlaget. Först hämtas Golfshop-pass som saknar registrering från schemat (annars blir
+ * ett glömt pass obetalt utan varning). Kräver sedan att alla registreringar är godkända eller korrigerade (inga pågående eller
+ * preliminära), att ingen rapport om extra tid väntar på svar och att alla med timlön har en timlön för dagen. Annars listas vad som hindrar.
+ * Kontrollerna, läsningen av registreringarna och låsningen sker i en transaktion med radlås på månaden.
  */
 export async function lockPayrollMonth(db: PrismaClient, actor: Actor, input: { year: number; month: number }, now: Date = new Date()): Promise<{ lines: number; totalApprovedMinutes: number; totalCompensationOre: number }> {
   if (!can(actor.role, "payroll:approve")) throw new ForbiddenError("Endast Admin får låsa en månad.");
@@ -189,64 +212,70 @@ export async function lockPayrollMonth(db: PrismaClient, actor: Actor, input: { 
   const { first, last, nextFirst } = payrollMonthRange(year, month);
   if (now < localToInstant(nextFirst, "00:00")) throw new ValidationError("Månaden är inte slut än och kan inte låsas.");
   if (await isMonthLocked(db, year, month)) throw new ConflictError("Månaden är redan låst.");
+  const fetched = await registerScheduledTime(db, actor, { from: first, to: last }, now);
+  const range = { gte: dateStringToDbDate(first), lte: dateStringToDbDate(last) };
 
-  const entries = await db.workTimeEntry.findMany({
-    where: { workDate: { gte: dateStringToDbDate(first), lte: dateStringToDbDate(last) } },
-    include: { employee: { include: { payRates: true } }, shift: { select: { originalEmployee: { select: { firstName: true, lastName: true } }, originalEmployeeId: true } } },
-    orderBy: [{ workDate: "asc" }, { scheduledStartsAt: "asc" }],
-  });
+  return db.$transaction(async (tx) => {
+    const row = await lockMonthRow(tx, year, month, "update");
+    if (row.status === "LOCKED") throw new ConflictError("Månaden är redan låst.");
 
-  const open = entries.filter((e) => e.registeredEndsAt === null).length;
-  const preliminary = entries.filter((e) => e.registeredEndsAt !== null && e.status === "PRELIMINARY").length;
-  const problems: string[] = [];
-  if (open > 0) problems.push(`${open} pågående`);
-  if (preliminary > 0) problems.push(`${preliminary} ej godkända`);
-  if (problems.length) throw new ValidationError(`Månaden kan inte låsas: ${problems.join(" och ")} registrering${open + preliminary === 1 ? "" : "ar"}. Godkänn eller korrigera dem först.`);
+    const entries = await tx.workTimeEntry.findMany({
+      where: { workDate: range },
+      include: { employee: { include: { payRates: true } }, shift: { select: { originalEmployee: { select: { firstName: true, lastName: true } }, originalEmployeeId: true } } },
+      orderBy: [{ workDate: "asc" }, { scheduledStartsAt: "asc" }],
+    });
+    const pendingOvertime = await tx.overtimeRequest.count({ where: { status: "PENDING", workDate: range } });
 
-  const approved = entries.filter((e) => (e.status === "APPROVED" || e.status === "CORRECTED") && e.approvedMinutes !== null);
-  const missingRate = new Set<string>();
-  const lines = approved.flatMap((e) => {
-    if (!e.employee.hourlyPaid) return []; // fast lön eller ingår inte i timlön: ingen ersättningsrad
-    const rate = resolveRateForDate(toRatePeriods(e.employee.payRates), dbDateToString(e.workDate));
-    if (!rate) {
-      missingRate.add(fullName(e.employee));
-      return [];
+    const open = entries.filter((e) => e.registeredEndsAt === null).length;
+    const preliminary = entries.filter((e) => e.registeredEndsAt !== null && e.status === "PRELIMINARY").length;
+    const problems: string[] = [];
+    if (open > 0) problems.push(`${open} pågående registrering${open === 1 ? "" : "ar"}`);
+    if (preliminary > 0) {
+      const note = fetched.created > 0 ? ` (varav ${fetched.created} Golfshop-pass som saknade registrering och hämtades från schemat nu)` : "";
+      problems.push(`${preliminary} ej godkänd${preliminary === 1 ? "" : "a"} registrering${preliminary === 1 ? "" : "ar"}${note}`);
     }
-    const originalName = e.shift.originalEmployeeId !== e.employeeId ? fullName(e.shift.originalEmployee) : null;
-    return [{ e, rate, comp: compensationOre(e.approvedMinutes!, rate.hourlyRateOre), originalName }];
-  });
-  if (missingRate.size > 0) throw new ValidationError(`Månaden kan inte låsas: timlön saknas för ${[...missingRate].sort().join(", ")}.`);
+    if (pendingOvertime > 0) problems.push(`${pendingOvertime} ${pendingOvertime === 1 ? "rapport" : "rapporter"} om extra tid som väntar på svar`);
+    if (problems.length) throw new ValidationError(`Månaden kan inte låsas: ${problems.join(", ")}. Godkänn, korrigera eller besvara dem först.`);
 
-  const totalApprovedMinutes = approved.reduce((n, e) => n + (e.approvedMinutes ?? 0), 0);
-  const totalCompensationOre = lines.reduce((n, l) => n + l.comp, 0);
+    const approved = entries.filter((e) => (e.status === "APPROVED" || e.status === "CORRECTED") && e.approvedMinutes !== null);
+    const missingRate = new Set<string>();
+    const lines = approved.flatMap((e) => {
+      const rate = rateForApprovedWork(toRatePeriods(e.employee.payRates), { payRateId: e.payRateId, workDate: dbDateToString(e.workDate), hourlyPaid: e.employee.hourlyPaid });
+      if (!rate) {
+        if (e.employee.hourlyPaid) missingRate.add(fullName(e.employee));
+        return []; // fast lön eller ingår inte i timlön: ingen ersättningsrad
+      }
+      const originalName = e.shift.originalEmployeeId !== e.employeeId ? fullName(e.shift.originalEmployee) : null;
+      return [{ e, rate, comp: compensationOre(e.approvedMinutes!, rate.hourlyRateOre), originalName }];
+    });
+    if (missingRate.size > 0) throw new ValidationError(`Månaden kan inte låsas: timlön saknas för ${[...missingRate].sort().join(", ")}.`);
 
-  await db.$transaction(async (tx) => {
-    const report = await tx.monthlyPayrollReport.upsert({
-      where: { year_month: { year, month } },
-      create: { year, month, status: "LOCKED", totalApprovedMinutes, totalCompensationOre: BigInt(totalCompensationOre), approvedAt: now, approvedById: actor.id, lockedAt: now, lockedById: actor.id },
-      update: { status: "LOCKED", totalApprovedMinutes, totalCompensationOre: BigInt(totalCompensationOre), approvedAt: now, approvedById: actor.id, lockedAt: now, lockedById: actor.id },
+    const totalApprovedMinutes = approved.reduce((n, e) => n + (e.approvedMinutes ?? 0), 0);
+    const totalCompensationOre = lines.reduce((n, l) => n + l.comp, 0);
+
+    const report = await tx.monthlyPayrollReport.update({
+      where: { id: row.id },
+      data: { status: "LOCKED", totalApprovedMinutes, totalCompensationOre: BigInt(totalCompensationOre), approvedAt: now, approvedById: actor.id, lockedAt: now, lockedById: actor.id },
     });
     await tx.payrollReportLine.deleteMany({ where: { reportId: report.id } });
-    for (const l of lines) {
-      await tx.payrollReportLine.create({
-        data: {
-          reportId: report.id,
-          workTimeEntryId: l.e.id,
-          shiftId: l.e.shiftId,
-          employeeId: l.e.employeeId,
-          employeeName: fullName(l.e.employee),
-          category: l.e.category,
-          workDate: l.e.workDate,
-          scheduledStartsAt: l.e.scheduledStartsAt,
-          scheduledEndsAt: l.e.scheduledEndsAt,
-          scheduledMinutes: l.e.scheduledMinutes,
-          approvedMinutes: l.e.approvedMinutes!,
-          hourlyRateOre: l.rate.hourlyRateOre,
-          compensationOre: l.comp,
-          originalEmployeeName: l.originalName,
-        },
-      });
-    }
+    await tx.payrollReportLine.createMany({
+      data: lines.map((l) => ({
+        reportId: report.id,
+        workTimeEntryId: l.e.id,
+        shiftId: l.e.shiftId,
+        employeeId: l.e.employeeId,
+        employeeName: fullName(l.e.employee),
+        category: l.e.category,
+        workDate: l.e.workDate,
+        scheduledStartsAt: l.e.scheduledStartsAt,
+        scheduledEndsAt: l.e.scheduledEndsAt,
+        scheduledMinutes: l.e.scheduledMinutes,
+        approvedMinutes: l.e.approvedMinutes!,
+        hourlyRateOre: l.rate.hourlyRateOre,
+        compensationOre: l.comp,
+        originalEmployeeName: l.originalName,
+      })),
+    });
     await writeAudit(tx, { actorId: actor.id, action: "PAYROLL_MONTH_LOCKED", entityType: "MonthlyPayrollReport", entityId: report.id, after: { year, month, lines: lines.length, totalApprovedMinutes, totalCompensationOre } });
     // Personalen får veta att månaden är klar: deras godkända tid är nu underlag för lön. Ingen utbetalning görs av systemet.
     const perPerson = new Map<string, { category: "GOLFSHOP" | "BOLLPLOCKARE"; minutes: number }>();
@@ -268,8 +297,8 @@ export async function lockPayrollMonth(db: PrismaClient, actor: Actor, input: { 
         at: now,
       });
     }
+    return { lines: lines.length, totalApprovedMinutes, totalCompensationOre };
   });
-  return { lines: lines.length, totalApprovedMinutes, totalCompensationOre };
 }
 
 /**
@@ -286,6 +315,9 @@ export async function reopenPayrollMonth(db: PrismaClient, actor: Actor, input: 
   const adjustments = await db.payrollAdjustment.count({ where: { reportId: report.id } });
   if (adjustments > 0) throw new ValidationError(`Månaden har ${adjustments} justering${adjustments === 1 ? "" : "ar"} efter låsning och kan inte öppnas igen. Gör i stället en ny justering åt andra hållet.`);
   await db.$transaction(async (tx) => {
+    // Radlås: en justering som sparas samtidigt hinner antingen före (och stoppar öppningen) eller ser att månaden är öppen.
+    if ((await lockMonthRow(tx, input.year, input.month, "update")).status !== "LOCKED") throw new ValidationError("Månaden är inte låst.");
+    if ((await tx.payrollAdjustment.count({ where: { reportId: report.id } })) > 0) throw new ValidationError("Månaden har fått en justering under tiden och kan inte öppnas igen.");
     await tx.payrollReportLine.deleteMany({ where: { reportId: report.id } });
     await tx.monthlyPayrollReport.update({ where: { id: report.id }, data: { status: "DRAFT", lockedAt: null, lockedById: null, approvedAt: null, approvedById: null, totalApprovedMinutes: null, totalCompensationOre: null } });
     await writeAudit(tx, {

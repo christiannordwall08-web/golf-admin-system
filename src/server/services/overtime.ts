@@ -4,10 +4,12 @@ import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { fullName } from "@/server/queries/mappers";
-import { anyDateInLockedMonth } from "./month-lock";
+import { anyDateInLockedMonth, isMonthLocked } from "./month-lock";
 import { adminUserIds, notify } from "./notifications";
 import type { Actor } from "./pay-rates";
 import { registerScheduledTime } from "./payroll";
+import { createAdjustmentTx } from "./payroll-adjustments";
+import { assertMonthOpenTx, lockMonthRow } from "./payroll-lock";
 
 /**
  * Extra tid (övertid). Personen rapporterar att hen jobbat längre än passet, Admin godkänner eller nekar. Först vid godkännande läggs
@@ -158,7 +160,9 @@ export async function cancelOvertimeRequest(db: PrismaClient, actor: Actor, id: 
 
 /**
  * Admin godkänner eller nekar. Godkänd extra tid läggs till i registrerad tid (och i godkänd tid om passet redan var godkänt, då som
- * "Korrigerad" med en rad i historiken). Ett nej kräver en kort anledning. Låst månad kan inte ändras.
+ * "Korrigerad" med en rad i historiken). Ett nej kräver en kort anledning.
+ * Låst månad (rapporten låstes innan den besvarades): ett nej går som vanligt; ett ja ändrar inte registreringen utan blir en
+ * justering i den låsta rapporten (samma som Admin kan göra för hand), så att personen ändå får tiden. Returnerar om det blev en justering.
  */
 export async function decideOvertimeRequest(
   db: PrismaClient,
@@ -166,7 +170,7 @@ export async function decideOvertimeRequest(
   id: string,
   input: { approve: boolean; comment?: string },
   now: Date = new Date(),
-): Promise<void> {
+): Promise<{ asAdjustment: boolean }> {
   if (!can(actor.role, "overtime:decide")) throw new ForbiddenError("Endast Admin får svara på extra tid.");
   const comment = input.comment?.trim() || null;
   if (!input.approve && (!comment || comment.length < 3)) throw new ValidationError("Skriv en kort anledning när du nekar.");
@@ -174,7 +178,10 @@ export async function decideOvertimeRequest(
   if (!r) throw new NotFoundError("Rapporten finns inte.");
   if (r.status !== "PENDING") throw new ValidationError("Rapporten är redan avgjord eller avbruten.");
   const date = dbDateToString(r.workDate);
-  if (await anyDateInLockedMonth(db, [date])) throw new ValidationError("Månaden är låst. Gör en justering i den låsta rapporten i stället.");
+  const year = Number(date.slice(0, 4));
+  const month = Number(date.slice(5, 7));
+  const locked = await isMonthLocked(db, year, month);
+  if (locked) return decideInLockedMonth(db, actor, { id, approve: input.approve, comment, date, year, month, minutes: r.minutes, note: r.note, employeeId: r.employeeId, shiftId: r.shiftId, userId: r.employee.userId, category: r.employee.category }, now);
 
   let entry = null as Awaited<ReturnType<typeof db.workTimeEntry.findUnique>>;
   if (input.approve) {
@@ -193,6 +200,8 @@ export async function decideOvertimeRequest(
       data: { status: input.approve ? "APPROVED" : "DENIED", decidedById: actor.id, decidedAt: now, decisionComment: comment },
     });
     if (count === 0) throw new ValidationError("Rapporten är redan avgjord eller avbruten."); // två admins samtidigt
+    // Månaden får inte ha låsts sedan kontrollen ovan (radlås, se payroll-lock.ts). Låstes den nyss: försök igen, då blir det en justering.
+    await assertMonthOpenTx(tx, date);
     if (input.approve && entry) {
       const wasApproved = entry.status === "APPROVED" || entry.status === "CORRECTED";
       const upd = await tx.workTimeEntry.updateMany({
@@ -233,12 +242,57 @@ export async function decideOvertimeRequest(
         type: "OVERTIME_DECIDED",
         title: input.approve ? "Din extra tid är godkänd" : "Din extra tid är nekad",
         body: `${formatDateShort(localToInstant(date, "12:00"))}, ${r.minutes} min${comment ? `. ${comment}` : ""}`,
-        linkPath: `/${r.employee.category === "BOLLPLOCKARE" ? "bollplockare" : "golfshop"}/timmar`,
+        linkPath: `/${r.employee.category === "BOLLPLOCKARE" ? "bollplockare" : "golfshop"}/timmar?m=${date.slice(0, 7)}`,
         entityType: "OvertimeRequest",
         entityId: id,
         at: now,
       });
     }
+  });
+  return { asAdjustment: false };
+}
+
+async function decideInLockedMonth(
+  db: PrismaClient,
+  actor: Actor,
+  r: { id: string; approve: boolean; comment: string | null; date: string; year: number; month: number; minutes: number; note: string | null; employeeId: string; shiftId: string; userId: string | null; category: WorkCategory },
+  now: Date,
+): Promise<{ asAdjustment: boolean }> {
+  const entry = r.approve ? await db.workTimeEntry.findUnique({ where: { shiftId: r.shiftId }, select: { id: true } }) : null;
+  return db.$transaction(async (tx) => {
+    const { count } = await tx.overtimeRequest.updateMany({
+      where: { id: r.id, status: "PENDING" },
+      data: { status: r.approve ? "APPROVED" : "DENIED", decidedById: actor.id, decidedAt: now, decisionComment: r.comment },
+    });
+    if (count === 0) throw new ValidationError("Rapporten är redan avgjord eller avbruten.");
+    let asAdjustment = false;
+    if (r.approve) {
+      const report = await lockMonthRow(tx, r.year, r.month, "share");
+      if (report.status !== "LOCKED") throw new ConflictError("Månaden öppnades just igen. Försök igen.");
+      // Justeringen värderas, revisionsloggas och notifieras precis som en manuell justering (payroll-adjustments.ts).
+      await createAdjustmentTx(tx, actor, { reportId: report.id, year: r.year, month: r.month, employeeId: r.employeeId, minutesDelta: r.minutes, date: r.date, reason: `Godkänd extra tid efter låsning: ${r.minutes} min. ${r.note ?? ""}`.trim().slice(0, 300), workTimeEntryId: entry?.id ?? null }, now);
+      asAdjustment = true;
+    }
+    await writeAudit(tx, {
+      actorId: actor.id,
+      action: r.approve ? "OVERTIME_APPROVED" : "OVERTIME_DENIED",
+      entityType: "OvertimeRequest",
+      entityId: r.id,
+      metadata: { minutes: r.minutes, workDate: r.date, lockedMonth: true, asAdjustment },
+    });
+    if (r.userId) {
+      await notify(tx, {
+        userIds: [r.userId],
+        type: "OVERTIME_DECIDED",
+        title: r.approve ? "Din extra tid är godkänd" : "Din extra tid är nekad",
+        body: `${formatDateShort(localToInstant(r.date, "12:00"))}, ${r.minutes} min${r.approve ? ". Månaden var redan stängd, så tiden läggs till som en justering." : ""}${r.comment ? `. ${r.comment}` : ""}`,
+        linkPath: `/${r.category === "BOLLPLOCKARE" ? "bollplockare" : "golfshop"}/timmar?m=${r.date.slice(0, 7)}`,
+        entityType: "OvertimeRequest",
+        entityId: r.id,
+        at: now,
+      });
+    }
+    return { asAdjustment };
   });
 }
 

@@ -34,7 +34,7 @@ export function OvertimeDecisionRow({ id, name, label, minutes, note }: { id: st
 }
 
 /** Regeln för obetald rast. Gäller pass som registreras efter ändringen. */
-export function TimeRulesForm({ afterHours, breakMinutes }: { afterHours: number; breakMinutes: number }) {
+export function TimeRulesForm({ afterHours, breakMinutes }: { afterHours: string; breakMinutes: number }) {
   const [state, action] = useActionState<MonthState, FormData>(updateTimeRulesAction, {});
   return (
     <form action={action} className="flex flex-col gap-3">
@@ -43,7 +43,7 @@ export function TimeRulesForm({ afterHours, breakMinutes }: { afterHours: number
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-40">
           <Label htmlFor="tr-after">Pass på minst (timmar)</Label>
-          <Input id="tr-after" name="afterHours" inputMode="decimal" defaultValue={afterHours || ""} placeholder="5" />
+          <Input id="tr-after" name="afterHours" inputMode="decimal" defaultValue={afterHours} placeholder="5" />
         </div>
         <div className="w-40">
           <Label htmlFor="tr-break">får rast (minuter)</Label>

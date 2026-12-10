@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { dateStringToDbDate } from "@/domain/time";
-import { correctWorkEntry, listWorkEntries } from "@/modules/bollplockare/server/reports";
+import { approveWorkEntry, correctWorkEntry, listWorkEntries } from "@/modules/bollplockare/server/reports";
 import { ConflictError, ForbiddenError, ValidationError } from "@/server/errors";
-import { approveAllCleanEntries, getPayrollMonth, lockPayrollMonth, registerScheduledTime, reopenPayrollMonth } from "@/server/services/payroll";
+import { approveAllCleanEntries, countUnregisteredShifts, getPayrollMonth, lockPayrollMonth, registerScheduledTime, reopenPayrollMonth } from "@/server/services/payroll";
 import { cancelShift, createShift, restoreShift, updateShift } from "@/server/services/shifts";
 import { makeAdmin, makeEmployee, makeShift, resetDb, testDb } from "./helpers";
 
@@ -181,5 +181,53 @@ describe("låst månad stoppar även schemaändringar", () => {
     // öppnas månaden igen går det att ändra
     await reopenPayrollMonth(db, w.admin, { year: 2026, month: 10, reason: "Rättelse av pass" });
     expect(await createShift(db, w.admin, { employeeId: w.gun.employee.id, date: "2026-10-20", from: "11:00", to: "15:00", confirmWarnings: true, now: NOW })).toMatchObject({ ok: true });
+  });
+});
+
+describe("låsningen hittar glömda Golfshop-pass och tål dubbelklick (QA tid-lon-export)", () => {
+  it("ett pass som lagts in efter att tiden hämtats stoppar låsningen tills det är godkänt, i stället för att bli obetalt", async () => {
+    const w = await world();
+    await w.shift(w.gun.employee.id, "2026-10-05");
+    await registerScheduledTime(db, w.admin, { from: "2026-10-01", to: "2026-10-31" }, NOW);
+    await approveAllCleanEntries(db, w.admin, { from: "2026-10-01", to: "2026-10-31" }, NOW);
+    await w.shift(w.gun.employee.id, "2026-10-28"); // glömt pass, inlagt i efterhand
+    expect(await countUnregisteredShifts(db, 2026, 10, NOW)).toBe(1);
+    await expect(lockPayrollMonth(db, w.admin, { year: 2026, month: 10 }, NOW)).rejects.toThrow(/1 ej godkänd registrering \(varav 1 Golfshop-pass som saknade registrering/);
+    expect(await countUnregisteredShifts(db, 2026, 10, NOW)).toBe(0); // hämtat av låsningsförsöket
+    expect(await getPayrollMonth(db, 2026, 10)).toMatchObject({ status: "OPEN" });
+    await approveAllCleanEntries(db, w.admin, { from: "2026-10-01", to: "2026-10-31" }, NOW);
+    expect(await lockPayrollMonth(db, w.admin, { year: 2026, month: 10 }, NOW)).toMatchObject({ lines: 2, totalApprovedMinutes: 480 });
+  });
+
+  it("två låsningar samtidigt ger en låsning, ett 'redan låst' och en notis per person", async () => {
+    const w = await world();
+    await w.shift(w.gun.employee.id, "2026-10-05");
+    await registerScheduledTime(db, w.admin, { from: "2026-10-01", to: "2026-10-31" }, NOW);
+    await approveAllCleanEntries(db, w.admin, { from: "2026-10-01", to: "2026-10-31" }, NOW);
+    const res = await Promise.allSettled([lockPayrollMonth(db, w.admin, { year: 2026, month: 10 }, NOW), lockPayrollMonth(db, w.admin, { year: 2026, month: 10 }, NOW)]);
+    expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const failed = res.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(failed.reason).toBeInstanceOf(ConflictError);
+    expect(await db.payrollReportLine.count()).toBe(1);
+    expect(await db.notification.count({ where: { type: "PAYROLL_REPORT_READY", userId: w.gun.user!.id } })).toBe(1);
+    expect(await db.auditLog.count({ where: { action: "PAYROLL_MONTH_LOCKED" } })).toBe(1);
+  });
+
+  it("ett godkännande som pågår samtidigt som låsningen hamnar antingen före (och följer med) eller stoppas", async () => {
+    const w = await world();
+    await w.shift(w.gun.employee.id, "2026-10-05");
+    await registerScheduledTime(db, w.admin, { from: "2026-10-01", to: "2026-10-31" }, NOW);
+    const entry = await db.workTimeEntry.findFirstOrThrow();
+    const [approve, lock] = await Promise.allSettled([approveWorkEntry(db, w.admin, entry.id, NOW), lockPayrollMonth(db, w.admin, { year: 2026, month: 10 }, NOW)]);
+    const after = await db.workTimeEntry.findUniqueOrThrow({ where: { id: entry.id } });
+    if (lock.status === "fulfilled") {
+      // låsningen såg ett godkänt pass: då måste det finnas i det frysta underlaget
+      expect(approve.status).toBe("fulfilled");
+      expect(await db.payrollReportLine.count({ where: { workTimeEntryId: entry.id } })).toBe(1);
+    } else {
+      // låsningen hann före godkännandet och vägrade (ej godkänt), eller godkännandet stoppades av låst månad
+      expect(await db.payrollReportLine.count()).toBe(0);
+      expect(["APPROVED", "PRELIMINARY"]).toContain(after.status);
+    }
   });
 });

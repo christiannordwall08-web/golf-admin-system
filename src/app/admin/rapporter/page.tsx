@@ -18,9 +18,9 @@ import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { OVERTIME_STATUS_LABEL, listOvertimeForAdmin } from "@/server/services/overtime";
 import { getTimeRules } from "@/server/services/time-rules";
-import { getPayrollMonth } from "@/server/services/payroll";
+import { countUnregisteredShifts, getPayrollMonth } from "@/server/services/payroll";
 import { PrintButton } from "@/components/ui/print-button";
-import { listPayrollAdjustments } from "@/server/services/payroll-adjustments";
+import { listAdjustableEmployees, listPayrollAdjustments } from "@/server/services/payroll-adjustments";
 import { AdjustmentForm } from "./_components/adjustment-panel";
 import { MonthPanel } from "./_components/month-panel";
 import { OvertimeDecisionRow, TimeRulesForm } from "./_components/overtime-panel";
@@ -49,7 +49,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   const summaryName = (s: (typeof summary)[number]) => ((nameCount.get(s.employeeName) ?? 0) > 1 ? `${s.employeeName} (${s.category === "GOLFSHOP" ? "Golfshop" : "Bollplockare"})` : s.employeeName);
   const payrollMonth = await getPayrollMonth(getDb(), ym.year, ym.month);
   const [overtime, rules] = await Promise.all([listOvertimeForAdmin(getDb(), toActor(session)), getTimeRules(getDb())]);
-  const adjustments = payrollMonth.status === "LOCKED" ? await listPayrollAdjustments(getDb(), toActor(session), ym.year, ym.month) : [];
+  const locked = payrollMonth.status === "LOCKED";
+  const [adjustments, adjustable, unregistered] = await Promise.all([
+    locked ? listPayrollAdjustments(getDb(), toActor(session), ym.year, ym.month) : Promise.resolve([]),
+    // Personlistan för justeringar är oberoende av sidans filter: alla med timlön som var anställda i månaden.
+    locked ? listAdjustableEmployees(getDb(), toActor(session), ym.year, ym.month) : Promise.resolve([]),
+    locked ? Promise.resolve(0) : countUnregisteredShifts(getDb(), ym.year, ym.month, now),
+  ]);
   const adjustmentMinutes = adjustments.reduce((n, a) => n + a.minutesDelta, 0);
   const adjustmentOre = adjustments.reduce((n, a) => n + a.amountDeltaOre, 0);
   const qs = (over: Record<string, string | undefined>) => {
@@ -58,8 +64,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
     for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v); // utelämnade värden (undefined) tas bort, inte skrivs som texten "undefined"
     return p.toString();
   };
-  const exportHref = `/admin/rapporter/export?${qs({})}`;
+  // Huvudknapparna exporterar alltid HELA månaden (löneunderlaget), oberoende av filtren på sidan.
+  const exportHref = `/admin/rapporter/export?m=${monthParam(ym)}`;
   const excelHref = `${exportHref}&format=xlsx`;
+  const filtered = status !== "ALL" || category !== null || employeeId !== undefined;
+  const breakAfter = formatDuration(rules.breakAfterMinutes);
 
   return (
     <>
@@ -93,6 +102,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
               ? "Månaden är stängd för lön: ingen tid kan godkännas eller ändras. Hittar du ett fel hos någon gör du en justering nedan. Har inga justeringar gjorts kan du också öppna månaden igen."
               : "Gör så här när månaden är slut: 1) hämta golfshopens tid, 2) godkänn tiden, 3) stäng månaden för lön. Bara godkänd tid ger ersättning."}
           </p>
+          {unregistered > 0 ? (
+            <Notice tone="warning" title={`${unregistered} avslutade Golfshop-pass saknar registrering`}>
+              De följer inte med i löneunderlaget förrän de hämtats (steg 1) och godkänts. När du stänger månaden hämtas de automatiskt, och månaden kan inte stängas förrän de är godkända.
+            </Notice>
+          ) : null}
           <MonthPanel month={monthParam(ym)} locked={payrollMonth.status === "LOCKED"} />
           {payrollMonth.status === "LOCKED" ? (
             <p className="text-sm text-ink-muted">
@@ -128,11 +142,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                 </Table>
               </TableWrap>
             ) : null}
-            <AdjustmentForm month={monthParam(ym)} last={last} employees={summary.map((s) => ({ id: s.employeeId, name: summaryName(s) }))} />
+            <AdjustmentForm month={monthParam(ym)} last={last} employees={adjustable} />
           </CardContent>
         </Card>
       ) : null}
 
+      {filtered ? (
+        <p className="mb-3 text-sm text-ink-muted">Listan nedan är filtrerad. Excel och CSV ovan innehåller alltid hela månaden; <a href={`/admin/rapporter/export?${qs({})}&format=xlsx`} className="font-medium text-brand-700 hover:underline">ladda ner bara urvalet</a> (filnamnet säger att det är ett urval).</p>
+      ) : null}
       {summary.length > 0 ? (
         <Card className="mb-6 overflow-hidden">
           <h2 className="border-b border-line px-5 py-3 text-base font-semibold">Månadens sammanställning per person</h2>
@@ -195,10 +212,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       ) : null}
 
       <details className="mt-6 rounded-card border border-line bg-white shadow-card">
-        <summary className="cursor-pointer px-5 py-3 text-sm font-medium">Regler för obetald rast{rules.breakMinutes > 0 ? ` · pass på minst ${rules.breakAfterMinutes / 60} timmar får ${rules.breakMinutes} min avdraget` : " · ingen automatisk rast"}</summary>
+        <summary className="cursor-pointer px-5 py-3 text-sm font-medium">Regler för obetald rast{rules.breakMinutes > 0 ? ` · pass på minst ${breakAfter} får ${rules.breakMinutes} min avdraget` : " · ingen automatisk rast"}</summary>
         <div className="border-t border-line p-5">
           <p className="mb-3 text-sm text-ink-muted">Golfshopens tid kommer från schemat. Här kan du låta systemet dra av en obetald rast automatiskt för långa pass.</p>
-          <TimeRulesForm afterHours={rules.breakAfterMinutes / 60} breakMinutes={rules.breakMinutes} />
+          <TimeRulesForm afterHours={rules.breakAfterMinutes ? String(rules.breakAfterMinutes / 60).replace(".", ",") : ""} breakMinutes={rules.breakMinutes} />
         </div>
       </details>
 
