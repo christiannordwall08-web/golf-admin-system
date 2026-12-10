@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { detectImage } from "@/domain/daily-closing";
+import { stripImageMetadata } from "@/domain/image-metadata";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
 import { NotFoundError, ValidationError } from "@/server/errors";
@@ -8,8 +9,9 @@ import type { FileStorage } from "@/server/storage/file-storage";
 
 /**
  * Den inloggades egen profil: profilbild och kontaktuppgifter. Allt avgränsas med userId från sessionen.
- * Namn och inloggnings-e-post ändras bara av Admin (de styr inloggning och personalregister). Bilden sparas krypterad och
- * skalas ned i webbläsaren innan den skickas, vilket också tar bort bildens metadata (t.ex. var den togs).
+ * Namn och inloggnings-e-post ändras bara av Admin (de styr inloggning och personalregister). Bilden skalas ned i webbläsaren
+ * innan den skickas, och servern tar ALLTID bort bildens metadata (EXIF med t.ex. var den togs, XMP, ICC, kommentarer) innan
+ * den sparas krypterad, oavsett vad klienten skickat (CLAUDE.md regel 14: ingen platsinformation, många är minderåriga).
  */
 export const MAX_AVATAR_BYTES = 3 * 1024 * 1024;
 
@@ -76,17 +78,19 @@ export async function updateMyContact(db: PrismaClient, userId: string, raw: unk
 export async function setMyAvatar(db: PrismaClient, storage: FileStorage, userId: string, bytes: Uint8Array, now = new Date()): Promise<string> {
   if (bytes.length === 0) throw new ValidationError("Välj en bild.");
   if (bytes.length > MAX_AVATAR_BYTES) throw new ValidationError("Bilden är för stor (högst 3 MB).");
-  const kind = detectImage(bytes);
-  if (!kind) throw new ValidationError("Bilden måste vara JPEG, PNG eller WebP.");
+  if (!detectImage(bytes)) throw new ValidationError("Bilden måste vara JPEG, PNG eller WebP.");
+  const clean = stripImageMetadata(bytes);
+  if (!clean) throw new ValidationError("Bilden kunde inte läsas. Prova en annan bild.");
+  const kind = clean.kind;
   if (!/^[A-Za-z0-9_-]+$/.test(userId)) throw new ValidationError("Ogiltigt konto.");
   const user = await db.user.findUnique({ where: { id: userId }, select: { avatarKey: true } });
   if (!user) throw new NotFoundError("Kontot finns inte.");
   const key = `avatars/${userId}/${randomBytes(8).toString("hex")}.${kind.ext}`;
-  await storage.put(key, bytes);
+  await storage.put(key, clean.bytes);
   try {
     await db.$transaction(async (tx) => {
       await tx.user.update({ where: { id: userId }, data: { avatarKey: key, avatarUpdatedAt: now } });
-      await writeAudit(tx, { actorId: userId, action: "AVATAR_CHANGED", entityType: "User", entityId: userId, metadata: { sizeBytes: bytes.length, mime: kind.mime } });
+      await writeAudit(tx, { actorId: userId, action: "AVATAR_CHANGED", entityType: "User", entityId: userId, metadata: { sizeBytes: clean.bytes.length, mime: kind.mime } });
     });
   } catch (e) {
     await storage.delete(key).catch(() => undefined);
