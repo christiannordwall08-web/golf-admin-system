@@ -126,13 +126,18 @@ export async function validateSession(
   };
 }
 
+/** Avslutar en session. Enhetens pushprenumeration (kopplad till sessionen) raderas med den. */
 export async function revokeSession(db: DbClient, token: string | undefined | null): Promise<void> {
   if (!token) return;
   await db.session.deleteMany({ where: { id: hashToken(token) } });
 }
 
-/** Loggar ut en användare överallt (t.ex. vid inaktivering eller lösenordsbyte). */
+/**
+ * Loggar ut en användare överallt (t.ex. vid inaktivering, ny kod eller lösenordsbyte). Pushprenumerationerna hör till
+ * sessionerna och tas bort med dem, så att ingen enhet får fler notiser för kontot.
+ */
 export async function revokeAllUserSessions(db: DbClient, userId: string): Promise<number> {
+  await db.pushSubscription.deleteMany({ where: { userId } });
   const { count } = await db.session.deleteMany({ where: { userId } });
   return count;
 }
