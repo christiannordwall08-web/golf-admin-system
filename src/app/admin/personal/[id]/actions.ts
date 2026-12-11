@@ -48,8 +48,10 @@ export async function changeRateAction(_prev: ManageState, formData: FormData): 
     if (ore <= 0 || ore > 200_000) throw new ValidationError("Timlönen måste vara mellan 1 och 2000 kr/h.");
     const from = field(formData, "effectiveFrom");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) throw new ValidationError("Ange från vilket datum den nya timlönen gäller.");
-    await changeHourlyRate(getDb(), actor, { employeeId: id, hourlyRateOre: ore, effectiveFrom: from, reason: field(formData, "reason").trim().slice(0, 200) || undefined });
-    return "Timlönen är ändrad. Redan arbetade pass behåller sin gamla timlön.";
+    const { approvedEntriesKeepRate: n } = await changeHourlyRate(getDb(), actor, { employeeId: id, hourlyRateOre: ore, effectiveFrom: from, reason: field(formData, "reason").trim().slice(0, 200) || undefined });
+    // Redan godkänd tid behåller timlönen från godkännandet (se changeHourlyRate); Admin får veta hur många pass det gäller.
+    if (n === 0) return "Timlönen är ändrad. Den gäller arbetad tid från och med datumet.";
+    return `Timlönen är ändrad. ${n} redan ${n === 1 ? "godkänt pass behåller" : "godkända pass behåller"} sin tidigare timlön; korrigera ${n === 1 ? "det" : "dem"} om den nya ska gälla.`;
   });
 }
 
