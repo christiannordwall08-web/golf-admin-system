@@ -62,7 +62,10 @@ export function PlannerProvider({ people, defaultLabel, children }: { people: Pl
         <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold">Dra ett namn till en dag</h2>
           <p className="text-xs text-ink-muted">
-            Standardtid {defaultLabel}. Det blir ett utkast som du kan ändra. På mobil: tryck på namnet och sedan på dagen.
+            Standardtid {defaultLabel}. Det blir ett utkast som du kan ändra.
+            {/* Kalendern att dra till finns bara på surfplatta och dator (dagslistan på mobil visar bara dagar som redan har pass). */}
+            <span className="hidden md:inline"> Du kan också trycka på namnet och sedan på dagen.</span>
+            <span className="md:hidden"> Kalendern att planera i visas på en större skärm. På mobil lägger du till pass med Nytt pass.</span>
           </p>
         </div>
         {people.length === 0 ? (

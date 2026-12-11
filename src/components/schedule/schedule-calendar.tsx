@@ -33,7 +33,10 @@ export type CalendarShift = {
   version?: number;
 };
 
-/** Kan tas bort direkt i kalendern: kommande eller pågående pass som inte redan är inställda. */
+/**
+ * Kan tas bort direkt i kalendern: bara pass som inte har börjat. Ett pågående pass (personen kan redan vara incheckad)
+ * ställs in via passets sida, där Admin ser vad som redan registrerats.
+ */
 const removable = (s: CalendarShift) => s.version !== undefined && s.phase === "UPCOMING";
 
 /** Publicerat pass som ännu inte är bekräftat av personen och som inte har varit: visas med en tydlig markering. */
