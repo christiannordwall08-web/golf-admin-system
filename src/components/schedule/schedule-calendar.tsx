@@ -101,7 +101,7 @@ export function ScheduleCalendar({
               const dayShifts = byDate.get(day.date) ?? [];
               const cellClass = cn(
                 "min-h-28 border-r border-line p-1.5 last:border-r-0",
-                !day.inMonth && "bg-stone-50/60 text-ink-muted/60",
+                !day.inMonth && "bg-stone-50/60 text-ink-muted",
                 day.isWeekend && day.inMonth && "bg-stone-50/30",
               );
               const Cell = plannable && day.inMonth ? DayDropZone : "div";
@@ -114,7 +114,7 @@ export function ScheduleCalendar({
                         href={newShiftHref(day.date)}
                         aria-label={`Nytt pass ${day.date}`}
                         title="Nytt pass"
-                        className="flex size-6 items-center justify-center rounded-full text-base leading-none text-ink-muted/60 hover:bg-brand-100 hover:text-brand-800"
+                        className="flex size-6 items-center justify-center rounded-full text-base leading-none text-ink-muted hover:bg-brand-100 hover:text-brand-800"
                       >
                         +
                       </Link>

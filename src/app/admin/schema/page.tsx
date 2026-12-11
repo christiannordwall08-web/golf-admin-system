@@ -93,7 +93,7 @@ export default async function AdminSchedulePage({
         key={label}
         href={`/admin/schema?${qs}`}
         aria-current={active ? "page" : undefined}
-        className={active ? "rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white" : "rounded-full border border-line bg-white px-3.5 py-1.5 text-sm font-medium text-ink-muted hover:bg-brand-50"}
+        className={active ? "inline-flex items-center max-lg:min-h-11 rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white" : "inline-flex items-center max-lg:min-h-11 rounded-full border border-line bg-white px-3.5 py-1.5 text-sm font-medium text-ink-muted hover:bg-brand-50"}
       >
         {label}
       </Link>

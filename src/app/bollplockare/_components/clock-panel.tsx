@@ -231,7 +231,9 @@ function ClockPanelInner({ initial, token, sessionExpiresAt }: { initial: PanelS
             <div>
               <p className="text-sm font-semibold">1. Ta ett foto på den färdiga rangen</p>
               <p className="text-xs text-ink-muted">Fota rangen, inte personer. Bara Admin och du själv kan se bilden.</p>
-              <input ref={fileRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => void onPhoto(e.target.files?.[0])} />
+              {/* Knapparna nedan öppnar bildväljaren och har synlig fokusram. Det dolda fältet tas ur tabbordningen, annars hamnar
+                  fokus på ett osynligt element (QA: ingen synlig fokusmarkering på bildväljaren). */}
+              <input ref={fileRef} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => void onPhoto(e.target.files?.[0])} />
               {photo ? (
                 <div className="mt-2 flex items-center gap-3">
                   {/* eslint-disable-next-line @next/next/no-img-element -- lokal förhandsgranskning av bilden i telefonen */}

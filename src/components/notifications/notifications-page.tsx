@@ -14,7 +14,7 @@ import { markAllReadAction } from "./actions";
 export async function NotificationsPage({ userId, basePath, important = false }: { userId: string; basePath?: string; important?: boolean }) {
   const items = await listMyNotifications(getDb(), userId, 50, { hideRoutine: important });
   const unread = await countMyUnread(getDb(), userId); // alla olästa, inte bara de som ryms på sidan
-  const chip = (active: boolean) => (active ? "rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white" : "rounded-full border border-line bg-white px-3.5 py-1.5 text-sm font-medium text-ink-muted hover:bg-brand-50");
+  const chip = (active: boolean) => (active ? "inline-flex items-center max-lg:min-h-11 rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white" : "inline-flex items-center max-lg:min-h-11 rounded-full border border-line bg-white px-3.5 py-1.5 text-sm font-medium text-ink-muted hover:bg-brand-50");
   return (
     <>
       {basePath ? (
