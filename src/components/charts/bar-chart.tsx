@@ -52,11 +52,12 @@ export function BarChart({
 
   return (
     <figure className="m-0">
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`${title}. Högsta värde ${formatValue(values[peak])} (${data[peak].label}).`}>
+      <div className="overflow-x-auto">
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full min-w-[560px]" role="img" aria-label={`${title}. Högsta värde ${formatValue(values[peak])} (${data[peak].label}).`}>
         {ticks.map((t) => (
           <g key={t}>
             <line x1={PAD.left} x2={W - PAD.right} y1={y(t)} y2={y(t)} className="stroke-line" strokeWidth={1} strokeDasharray={t === 0 ? undefined : "2 4"} />
-            <text x={PAD.left - 8} y={y(t)} dy="0.32em" textAnchor="end" className="fill-ink-muted text-[11px] tabular-nums">{formatAxis(t)}</text>
+            <text x={PAD.left - 8} y={y(t)} dy="0.32em" textAnchor="end" className="fill-ink-muted text-[14px] tabular-nums">{formatAxis(t)}</text>
           </g>
         ))}
         {data.map((d, i) => {
@@ -74,12 +75,13 @@ export function BarChart({
               ) : d.value === null ? (
                 <line x1={x} x2={x + barW} y1={PAD.top + plotH - 1} y2={PAD.top + plotH - 1} className="stroke-ink-muted" strokeWidth={2} strokeDasharray="2 2" />
               ) : null}
-              {i === peak ? <text x={x + barW / 2} y={y(v) - 6} textAnchor="middle" className="fill-ink text-[11px] font-semibold tabular-nums">{formatAxis(v)}</text> : null}
-              {i % labelEvery === 0 ? <text x={x + barW / 2} y={H - 10} textAnchor="middle" className="fill-ink-muted text-[11px]">{d.label}</text> : null}
+              {i === peak ? <text x={x + barW / 2} y={y(v) - 6} textAnchor="middle" className="fill-ink text-[14px] font-semibold tabular-nums">{formatAxis(v)}</text> : null}
+              {i % labelEvery === 0 ? <text x={x + barW / 2} y={H - 10} textAnchor="middle" className="fill-ink-muted text-[14px]">{d.label}</text> : null}
             </g>
           );
         })}
       </svg>
+      </div>
       <details className="mt-1 text-sm">
         <summary className="cursor-pointer text-xs text-ink-muted">Visa som tabell</summary>
         <table className="mt-2 w-full text-sm">

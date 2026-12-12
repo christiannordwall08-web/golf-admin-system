@@ -27,7 +27,7 @@ import type { DbClient, PrismaClient } from "@/server/db-client";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { getClosingsForPeriod } from "./closing-export";
 import type { Actor } from "./daily-closing";
-import { laborByDate } from "./economy";
+import { type LaborLoader, createLaborLoader, laborByDate } from "./economy";
 
 /**
  * Statistik för Admin: allt räknas vid varje sidvisning ur de riktiga dagsavsluten (senast inskickade per dag), arbetstiden och
@@ -81,14 +81,14 @@ export type StatisticsView = {
   previousHasData: boolean;
 };
 
-async function loadDays(db: DbClient, actor: Actor, from: string, to: string, today: string, now: Date) {
+async function loadDays(db: DbClient, actor: Actor, from: string, to: string, today: string, now: Date, loader: LaborLoader) {
   const dates = elapsedDates({ from, to }, today);
   if (dates.length === 0) return { days: [] as StatsDay[], rows: [] as DayRow[], months: [] as string[] };
   const end = dates[dates.length - 1];
   const [closings, laborShop, laborRange] = await Promise.all([
     getClosingsForPeriod(db, actor, { kind: "custom", from, to: end, label: "", key: `${from}_${end}` }, now),
-    laborByDate(db, actor, from, end, "GOLFSHOP"),
-    laborByDate(db, actor, from, end, "BOLLPLOCKARE"),
+    laborByDate(db, actor, from, end, "GOLFSHOP", loader),
+    laborByDate(db, actor, from, end, "BOLLPLOCKARE", loader),
   ]);
   const sumLabor = (m: Map<string, { approved: number; preliminary: number }>, d: string) => (m.get(d)?.approved ?? 0) + (m.get(d)?.preliminary ?? 0);
   const days: StatsDay[] = closings.days.map((d) => ({
@@ -132,7 +132,8 @@ export async function getStatistics(db: DbClient, actor: Actor, input: { p?: str
   const range = resolveStatsRange(input, today, season);
   const cmp = comparisonRange(range, today);
 
-  const [cur, prev] = await Promise.all([loadDays(db, actor, range.from, range.to, today, now), cmp ? loadDays(db, actor, cmp.from, cmp.to, today, now) : null]);
+  const loader = createLaborLoader(db, actor); // lönetiden läses en gång per period och delas av Golfshop och Bollplockare
+  const [cur, prev] = await Promise.all([loadDays(db, actor, range.from, range.to, today, now, loader), cmp ? loadDays(db, actor, cmp.from, cmp.to, today, now, loader) : null]);
   const costEntries = await loadCosts(db, [...new Set([...cur.months, ...(prev?.months ?? [])])]);
   const costRows: StatsCostRow[] = costEntries.map((c) => ({ month: c.month, category: c.category, amountOre: c.amountOre }));
 

@@ -1,3 +1,4 @@
+import { pillClass } from "@/components/ui/pill";
 import { AlertTriangle, CheckCircle2, CircleDollarSign, Info, Percent, Wallet } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -21,9 +22,9 @@ export const metadata: Metadata = { title: "Ekonomi" };
 /** Kronor utan ören för axlar och stora tal ("12 300 kr"). */
 const kr = (ore: number) => `${Math.round(ore / 100).toLocaleString("sv-SE")} kr`;
 const shortKr = (ore: number) => (ore >= 1_000_000_00 ? `${(ore / 1_000_000_00).toLocaleString("sv-SE", { maximumFractionDigits: 1 })} mn` : ore >= 1_000_00 ? `${Math.round(ore / 1_000_00).toLocaleString("sv-SE")} tkr` : kr(ore));
-const change = (c: number, p: number) => {
+const change = (c: number, p: number, against: string) => {
   const ch = changePercent(c, p);
-  return ch === null ? "Inget att jämföra med" : `${ch > 0 ? "+" : ""}${ch} % mot perioden före`;
+  return ch === null ? "Inget att jämföra med" : `${ch > 0 ? "+" : ""}${ch} % mot ${against}`;
 };
 
 export default async function EconomyPage({ searchParams }: { searchParams: Promise<{ vecka?: string; m?: string; fran?: string; till?: string }> }) {
@@ -36,8 +37,12 @@ export default async function EconomyPage({ searchParams }: { searchParams: Prom
   const today = stockholmDateOf(now);
   const isWeek = period.kind === "week";
   const dayLabel = (d: string) => (isWeek ? ["mån", "tis", "ons", "tor", "fre", "lör", "sön"][o.days.findIndex((x) => x.date === d)] : String(Number(d.slice(8))));
+  const vatLabel = o.basis === "NET" ? "utan moms" : "inklusive moms";
+  const trendVat = o.trendBasis === "NET" ? "utan moms" : "inklusive moms";
+  const against = `${o.previous.label.toLowerCase()}${o.previousPartial ? " (lika många dagar)" : ""}`;
+  const noClosings = o.current.closingDays === 0;
   const nav = (p: typeof period) => `/admin/ekonomi?${periodQuery(p)}`;
-  const toggle = (active: boolean) => (active ? "rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white" : "rounded-full border border-line bg-white px-3.5 py-1.5 text-sm font-medium text-ink-muted hover:bg-brand-50");
+  const toggle = pillClass;
 
   return (
     <>
@@ -59,14 +64,14 @@ export default async function EconomyPage({ searchParams }: { searchParams: Prom
       </div>
 
       <section aria-label="Nyckeltal" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rise-in"><StatCard label="Omsättning" value={kr(o.current.revenueOre)} icon={Wallet} hint={`${change(o.current.revenueOre, o.prev.revenueOre)} · ${o.current.closingDays} dagar med dagsavslut`} /></div>
+        <div className="rise-in"><StatCard label={`Omsättning (${vatLabel})`} value={noClosings ? "Inga avslut" : kr(o.current.revenueOre)} icon={Wallet} hint={noClosings ? "Inga dagsavslut i perioden" : `${change(o.current.revenueOre, o.prev.revenueOre, against)} · ${o.current.closingDays} dagar med dagsavslut`} /></div>
         <div className="rise-in [animation-delay:60ms]"><StatCard label="Lönekostnad (timlön)" value={kr(o.current.laborOre)} icon={CircleDollarSign} hint={`Med semesterersättning ${kr(withHolidayPay(o.current.laborOre))} · före skatt och arbetsgivaravgifter`} /></div>
-        <div className="rise-in [animation-delay:120ms]"><StatCard label="Lön av omsättningen" value={share === null ? "–" : `${String(share).replace(".", ",")} %`} icon={Percent} hint={share === null ? "Kräver dagsavslut" : "Lönekostnad delat med omsättning"} /></div>
+        <div className="rise-in [animation-delay:120ms]"><StatCard label="Lön av omsättningen" value={share === null ? "–" : `${String(share).replace(".", ",")} %`} icon={Percent} hint={share === null ? "Kräver dagsavslut" : `Lönekostnad delat med omsättning ${vatLabel}`} /></div>
         <div className="rise-in [animation-delay:180ms]"><StatCard label="Saknade dagsavslut" value={o.current.missingClosings} icon={AlertTriangle} hint="Dagar med golfshoppass men utan avslut" /></div>
       </section>
 
       <Card className="mt-6">
-        <CardHeader><CardTitle>Rapport för {period.label.toLowerCase()}</CardTitle><CardDescription>Fasta regler, ingen AI: samma siffror ger alltid samma text. Jämfört med {o.previous.label.toLowerCase()}.</CardDescription></CardHeader>
+        <CardHeader><CardTitle>Rapport för {period.label.toLowerCase()}</CardTitle><CardDescription>Fasta regler, ingen AI: samma siffror ger alltid samma text. Omsättning {vatLabel}. Jämfört med {against}.</CardDescription></CardHeader>
         <CardContent>
           <ul className="flex flex-col gap-2">
             {o.observations.map((ob, i) => {
@@ -84,7 +89,7 @@ export default async function EconomyPage({ searchParams }: { searchParams: Prom
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <Card>
-          <CardHeader><CardTitle>Omsättning per dag</CardTitle><CardDescription>Dagens summa ur dagsavslutet. Streckad linje = inget avslut.</CardDescription></CardHeader>
+          <CardHeader><CardTitle>Omsättning per dag</CardTitle><CardDescription>Dagens summa ur dagsavslutet, {vatLabel}. Streckad linje = inget avslut.</CardDescription></CardHeader>
           <CardContent>
             <BarChart
               title="Omsättning per dag"
@@ -113,7 +118,7 @@ export default async function EconomyPage({ searchParams }: { searchParams: Prom
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <Card>
-          <CardHeader><CardTitle>Omsättning, tolv månader</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Omsättning, tolv månader</CardTitle><CardDescription>{trendVat[0].toUpperCase() + trendVat.slice(1)}.</CardDescription></CardHeader>
           <CardContent>
             <BarChart title="Omsättning per månad" data={o.trend.map((t) => ({ key: t.key, label: t.label, value: t.revenueOre }))} formatValue={formatSek} formatAxis={shortKr} labelEvery={2} emptyText="Inga dagsavslut de senaste tolv månaderna." />
           </CardContent>
@@ -127,7 +132,7 @@ export default async function EconomyPage({ searchParams }: { searchParams: Prom
       </div>
 
       <Notice tone="info" title="Vad siffrorna bygger på" className="mt-6">
-        Omsättningen är dagens summa i dagsavsluten (det senast inskickade per dag). Lönekostnaden är timlön för arbetad tid; fast månadslön,
+        Omsättningen är dagens summa i dagsavsluten (det senast inskickade per dag), utan moms när momsen finns angiven på alla avslut, annars inklusive moms. Det är samma regel som i Statistik. En pågående period jämförs med lika många dagar i perioden före. Lönekostnaden är timlön för arbetad tid; fast månadslön,
         arbetsgivaravgifter och andra kostnader ingår inte. Vinst mot inköpspris kommer när inköpspriserna finns i systemet.
       </Notice>
     </>

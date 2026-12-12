@@ -5,7 +5,7 @@ import { approveWorkEntry, correctWorkEntry, endOpenWorkEntry } from "@/modules/
 import { runBollplockareSweeps } from "@/modules/bollplockare/server/sweeps";
 import { ForbiddenError } from "@/server/errors";
 import { listMyNotifications } from "@/server/services/notifications";
-import { lockPayrollMonth } from "@/server/services/payroll";
+import { lockPayrollMonth, resolveShiftWithoutTime } from "@/server/services/payroll";
 import { createShift } from "@/server/services/shifts";
 import { qrKit } from "./qr-kit";
 import { makeAdmin, makeEmployee, resetDb, testDb } from "./helpers";
@@ -119,6 +119,10 @@ describe("admin avslutar ett öppet pass (endOpenWorkEntry)", () => {
   it("ett öppet pass hindrar månadslåsningen tills admin avslutat det", async () => {
     const w = await forgetToClockOut();
     const e = await db.workTimeEntry.findFirstOrThrow();
+    // dag 2 är ett publicerat pass där ingen checkade in: det måste få ett beslut innan månaden kan låsas
+    await expect(lockPayrollMonth(db, w.admin, { year: 2026, month: 10 }, at("2026-11-02", "09:00"))).rejects.toThrow(/saknar tid/);
+    const d2 = await db.shift.findFirstOrThrow({ where: { workTimeEntry: null } });
+    await resolveShiftWithoutTime(db, w.admin, { shiftId: d2.id, didNotWork: true, now: at("2026-11-02", "09:00") });
     await expect(lockPayrollMonth(db, w.admin, { year: 2026, month: 10 }, at("2026-11-02", "09:00"))).rejects.toThrow(/1 pågående/);
     await endOpenWorkEntry(db, w.admin, e.id, { endedAt: at(D1, "21:00"), reason: "Bekräftat med personen", now: at(D2, "09:00") });
     await db.payRate.create({ data: { employeeId: w.erik.employee.id, hourlyRateOre: 13_500, validFrom: dateStringToDbDate("2026-01-01"), createdById: w.adminUser.id } });

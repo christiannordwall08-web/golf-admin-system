@@ -23,6 +23,8 @@
   --color-ink: #16211b;
   --color-ink-muted: #5d6b63;
   --color-line: #e2e7e3;
+  /* Kant på fält och kontroller: minst 3:1 mot vit/bakgrund (WCAG 1.4.11). --color-line är bara för avdelare. */
+  --color-field: #7d8a82;
 
   /* Status */
   --color-danger-50: #fef2f2;

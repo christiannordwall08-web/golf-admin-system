@@ -1,3 +1,4 @@
+import { pillClass } from "@/components/ui/pill";
 import { Avatar } from "@/components/ui/avatar";
 import { LogOut } from "lucide-react";
 import type { ReactNode } from "react";
@@ -12,6 +13,7 @@ import { BottomNav } from "./bottom-nav";
 import { MobileNav } from "./mobile-nav";
 import type { NavItem } from "./nav-config";
 import { NavLinks } from "./nav-links";
+import { NavTabs } from "./nav-tabs";
 
 export type AreaLink = { href: string; label: string; current: boolean };
 
@@ -46,11 +48,7 @@ export function AppShell({
               key={a.href}
               href={a.href}
               aria-current={a.current ? "page" : undefined}
-              className={
-                a.current
-                  ? "rounded-full bg-brand-700 px-3 py-1 text-xs font-medium text-white"
-                  : "rounded-full border border-line px-3 py-1 text-xs font-medium text-ink-muted hover:bg-brand-50"
-              }
+              className={pillClass(a.current)}
             >
               {a.label}
             </Link>
@@ -100,7 +98,10 @@ export function AppShell({
           {signOut}
         </header>
         <main className={`flex-1 px-4 py-6 sm:px-6 lg:px-10 lg:py-9${bottomNav ? " max-lg:pb-24" : ""}`}>
-          <div className="mx-auto w-full max-w-6xl">{children}</div>
+          <div className="mx-auto w-full max-w-6xl">
+            <NavTabs items={nav} />
+            {children}
+          </div>
         </main>
         {bottomNav ? <BottomNav items={nav} /> : null}
       </div>

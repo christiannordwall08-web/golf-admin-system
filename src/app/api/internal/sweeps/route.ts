@@ -3,6 +3,7 @@ import { runBollplockareSweeps } from "@/modules/bollplockare/server/sweeps";
 import { addDaysToDateString, stockholmDateOf } from "@/domain/time";
 import { getDb } from "@/server/db";
 import { getStorage } from "@/server/storage/file-storage";
+import { applyDueEmploymentEnds } from "@/server/services/employee-admin";
 import { registerScheduledTime } from "@/server/services/payroll";
 import { runMonthEndSweeps } from "@/server/services/monthly-report";
 import { runScheduleSweeps } from "@/server/services/schedule-flow";
@@ -22,19 +23,37 @@ export async function POST(request: Request) {
   const b = Buffer.from(secret);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return new Response("Forbidden", { status: 403 });
   const db = getDb();
-  const result = await runBollplockareSweeps(db, new Date(), getStorage());
+  const now = new Date();
+  // Varje steg körs för sig: ett steg som kastar får inte stoppa övriga. Felet loggas utan meddelande (kan innehålla personuppgifter).
+  const failed: string[] = [];
+  const step = async <T,>(name: string, run: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await run();
+    } catch (e) {
+      failed.push(name);
+      console.error(`Schemalagd kontroll misslyckades: ${name} (${e instanceof Error ? e.name : "okänt fel"})`);
+      return null;
+    }
+  };
+  const result = await step("bollplockare", () => runBollplockareSweeps(db, now, getStorage()));
   // Golfshops arbetstid är schemat: avslutade pass de senaste 40 dagarna får en preliminär registrering att godkänna.
-  const today = stockholmDateOf(new Date());
-  const scheduledTime = await registerScheduledTime(db, null, { from: addDaysToDateString(today, -40), to: today });
+  const today = stockholmDateOf(now);
+  const scheduledTime = await step("schemalagd tid", () => registerScheduledTime(db, null, { from: addDaysToDateString(today, -40), to: today }));
+  // Anställningar vars slutdatum passerat spärras även när ingen har öppnat en sida.
+  const employmentEnds = await step("slutdatum för anställning", () => applyDueEmploymentEnds(db, now));
   // Påminnelse till Admin när nästa månads schema ska ut, och till personal som inte svarat på sitt schema.
-  const scheduleFlow = await runScheduleSweeps(db);
+  const scheduleFlow = await step("schemaflöde", () => runScheduleSweeps(db));
   // Vid månadsskiftet: föregående månads rapport är klar att granska.
-  const monthEnd = await runMonthEndSweeps(db);
+  const monthEnd = await step("månadsskifte", () => runMonthEndSweeps(db));
   // Pushnotiser som inte hann skickas direkt (t.ex. vid en omstart). Gör ingenting om push inte är påslaget.
-  const config = pushConfig();
-  const push = config ? await deliverPendingPush(db, webPushSender(config)) : null;
+  const push = await step("push", async () => {
+    const config = pushConfig();
+    return config ? await deliverPendingPush(db, webPushSender(config)) : null;
+  });
   // Mejl som inte hann skickas direkt eller som misslyckades. Gör ingenting om mejl inte är påslaget.
-  const mail = emailConfig();
-  const email = mail ? await deliverPendingEmails(db, smtpSender(mail), process.env.APP_URL ?? "http://localhost:3000") : null;
-  return Response.json({ ...result, scheduledTime, scheduleFlow, monthEnd, push, email }, { headers: { "Cache-Control": "no-store" } });
+  const email = await step("mejl", async () => {
+    const mail = emailConfig();
+    return mail ? await deliverPendingEmails(db, smtpSender(mail), process.env.APP_URL ?? "http://localhost:3000") : null;
+  });
+  return Response.json({ ...result, scheduledTime, employmentEnds, scheduleFlow, monthEnd, push, email, failed }, { headers: { "Cache-Control": "no-store" } });
 }

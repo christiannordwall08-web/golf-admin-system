@@ -13,6 +13,7 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Table, TableWrap, Td, Th } from "@/components/ui/table";
 import { monthParam, parseMonthParam } from "@/domain/calendar";
 import { formatDuration, formatSek } from "@/domain/money";
+import { reviewHref } from "@/domain/review-back";
 import { CATEGORY_LABEL } from "@/domain/roles";
 import { formatDateLong, formatDateShort, formatMonthYear, formatTime, localToInstant } from "@/domain/time";
 import { statusLabel } from "@/modules/bollplockare/server/reports";
@@ -43,7 +44,7 @@ export default async function PersonReportPage({ params, searchParams }: { param
 
   return (
     <>
-      <Link href={`/admin/rapporter?m=${month}`} className="mb-3 inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink print:hidden"><ArrowLeft className="size-4" aria-hidden /> Godkänn tid & lön</Link>
+      <Link href={`/admin/rapporter?m=${month}`} className="mb-3 inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink print:hidden"><ArrowLeft className="size-4" aria-hidden /> Godkänn tid och lön</Link>
       <PageHeader
         title={`Månadsrapport · ${r.employee.name}`}
         description={`${CATEGORY_LABEL[r.employee.category]} · ${formatMonthYear(ym.year, ym.month)}`}
@@ -87,7 +88,7 @@ export default async function PersonReportPage({ params, searchParams }: { param
                       <Td align="right">{x.approvedMinutes === null ? "–" : formatDuration(x.approvedMinutes)}</Td>
                       <Td align="right">{x.compensationOre === null ? "–" : formatSek(x.compensationOre)}</Td>
                       <Td>{statusLabel(x.status)}{x.corrected ? " · korrigerad" : ""}{x.needsReview ? " · behöver kontrolleras" : ""}</Td>
-                      <Td className="print:hidden"><Link href={`/admin/bollplockare/pass/${x.entryId}`} className="text-brand-700 hover:underline">Granska</Link></Td>
+                      <Td className="print:hidden"><Link href={reviewHref(x.entryId, `/admin/rapporter/person/${id}?m=${monthParam(ym)}`)} className="text-brand-700 hover:underline">Granska</Link></Td>
                     </tr>
                   ))}
                 </tbody>
@@ -100,7 +101,7 @@ export default async function PersonReportPage({ params, searchParams }: { param
       {r.adjustments.length > 0 ? (
         <Card className="mt-6">
           <CardContent className="p-0">
-            <h2 className="border-b border-line px-4 py-3 text-base font-semibold">Justeringar efter att månaden stängts</h2>
+            <h2 className="border-b border-line px-4 py-3 text-base font-semibold">Justeringar efter att månaden låsts</h2>
             <ul className="divide-y divide-line text-sm">
               {r.adjustments.map((a) => (
                 <li key={a.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5">

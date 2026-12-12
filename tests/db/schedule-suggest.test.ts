@@ -5,7 +5,7 @@ import { saveMyAvailability } from "@/server/services/availability";
 import { setDayOverride } from "@/modules/bollplockare/server/settings";
 import { setInScheduleSuggestions } from "@/server/services/employee-admin";
 import { listMyNotifications } from "@/server/services/notifications";
-import { applyScheduleSuggestion, getScheduleSuggestion } from "@/server/services/schedule-suggest";
+import { applyScheduleSuggestion, getScheduleSuggestion, listSuggestionCandidates } from "@/server/services/schedule-suggest";
 import { createShift } from "@/server/services/shifts";
 import { createTimeOffRequest } from "@/server/services/time-off";
 import { makeAdmin, makeEmployee, resetDb, testDb } from "./helpers";
@@ -40,6 +40,53 @@ describe("vem som ingår", () => {
     await setInScheduleSuggestions(db, w.admin, w.hanna.employee.id, false);
     const v = await getScheduleSuggestion(db, w.admin, PARAMS, NOW);
     expect(v.people.map((p) => p.name).sort()).toEqual(["Cecilia J", "Mia J", "Tora J"]);
+  });
+});
+
+describe("Admin väljer vilka som ingår, alla eller några", () => {
+  it("listar alla aktiva i gruppen, med de markerade som förval, och bara för Admin", async () => {
+    const w = await world();
+    const golfshop = await listSuggestionCandidates(db, w.admin, "GOLFSHOP");
+    expect(golfshop.map((c) => [c.name, c.included])).toEqual([["Cecilia J", true], ["Hanna J", true], ["Mia J", true], ["Olle J", false], ["Tora J", true]]);
+    expect((await listSuggestionCandidates(db, w.admin, "BOLLPLOCKARE")).map((c) => c.name)).toEqual(["Bo B"]);
+    await expect(listSuggestionCandidates(db, w.act(w.hanna.user!), "GOLFSHOP")).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it("förslaget gäller de som kryssats i, även en som inte är markerad under Personal, och inga andra", async () => {
+    const w = await world();
+    const v = await getScheduleSuggestion(db, w.admin, { ...PARAMS, personIds: [w.outsider.employee.id, w.cecilia.employee.id] }, NOW);
+    expect(v.people.map((p) => p.name).sort()).toEqual(["Cecilia J", "Olle J"]);
+    const ids = new Set(v.suggestion.assignments.map((a) => a.personId));
+    expect([...ids].sort()).toEqual([w.cecilia.employee.id, w.outsider.employee.id].sort());
+    // Utan val gäller förvalet: de markerade under Personal.
+    const dflt = await getScheduleSuggestion(db, w.admin, PARAMS, NOW);
+    expect(dflt.people.map((p) => p.name).sort()).toEqual(["Cecilia J", "Hanna J", "Mia J", "Tora J"]);
+    // Alla i gruppen går också bra.
+    const everyone = await listSuggestionCandidates(db, w.admin, "GOLFSHOP");
+    const all = await getScheduleSuggestion(db, w.admin, { ...PARAMS, personIds: everyone.map((c) => c.id) }, NOW);
+    expect(all.people).toHaveLength(5);
+  });
+
+  it("en tom lista är ett fel, och en person från en annan grupp kommer aldrig med", async () => {
+    const w = await world();
+    await expect(getScheduleSuggestion(db, w.admin, { ...PARAMS, personIds: [] }, NOW)).rejects.toBeInstanceOf(ValidationError);
+    const v = await getScheduleSuggestion(db, w.admin, { ...PARAMS, personIds: [w.hanna.employee.id, w.ball.employee.id] }, NOW);
+    expect(v.people.map((p) => p.name)).toEqual(["Hanna J"]);
+  });
+
+  it("bollplockarna väljs på samma sätt", async () => {
+    const w = await world();
+    const v = await getScheduleSuggestion(db, w.admin, { ...PARAMS, category: "BOLLPLOCKARE", weekdays: [1, 2, 3, 4, 5, 6, 7], personIds: [w.ball.employee.id] }, NOW);
+    expect(v.people.map((p) => p.name)).toEqual(["Bo B"]);
+  });
+
+  it("att lägga in förslaget ger utkast bara åt de valda", async () => {
+    const w = await world();
+    const r = await applyScheduleSuggestion(db, w.admin, { ...PARAMS, personIds: [w.hanna.employee.id, w.tora.employee.id] }, NOW);
+    expect(r.created).toBeGreaterThan(0);
+    const shifts = await db.shift.findMany({ select: { assignedEmployeeId: true, publicationStatus: true } });
+    expect(new Set(shifts.map((x) => x.assignedEmployeeId))).toEqual(new Set([w.hanna.employee.id, w.tora.employee.id]));
+    expect(shifts.every((x) => x.publicationStatus === "DRAFT")).toBe(true);
   });
 });
 

@@ -12,17 +12,20 @@ import { Table, TableWrap, Td, Th } from "@/components/ui/table";
 import { monthParam, parseMonthParam, shiftMonth } from "@/domain/calendar";
 import { formatDuration, formatSek } from "@/domain/money";
 import type { WorkCategory } from "@/domain/roles";
-import { addDaysToDateString, formatDateShort, formatMonthYear, formatTime } from "@/domain/time";
+import { formatDayShort } from "@/domain/date-format";
+import { monthProgress } from "@/domain/payroll-month";
+import { reviewHref } from "@/domain/review-back";
+import { addDaysToDateString, formatDateLong, formatDateShort, formatMonthYear, formatTime, localToInstant, stockholmDateOf } from "@/domain/time";
 import { listWorkEntries, statusLabel, summarizeByEmployee } from "@/modules/bollplockare/server/reports";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { OVERTIME_STATUS_LABEL, listOvertimeForAdmin } from "@/server/services/overtime";
 import { getTimeRules } from "@/server/services/time-rules";
-import { getPayrollMonth } from "@/server/services/payroll";
+import { getPayrollMonth, listShiftsWithoutTime, payrollMonthRange, registerScheduledTime } from "@/server/services/payroll";
 import { PrintButton } from "@/components/ui/print-button";
 import { listPayrollAdjustments } from "@/server/services/payroll-adjustments";
 import { AdjustmentForm } from "./_components/adjustment-panel";
-import { MonthPanel } from "./_components/month-panel";
+import { type MissingShiftView, MonthPanel } from "./_components/month-panel";
 import { OvertimeDecisionRow, TimeRulesForm } from "./_components/overtime-panel";
 
 export const metadata: Metadata = { title: "Godkänn tid och lön" };
@@ -41,13 +44,28 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   const first = `${monthParam(ym)}-01`;
   const last = addDaysToDateString(`${monthParam(shiftMonth(ym, 1))}-01`, -1);
   const employeeId = sp.anstalld && /^[a-z0-9]{10,40}$/i.test(sp.anstalld) ? sp.anstalld : undefined;
-  const rows = await listWorkEntries(getDb(), toActor(session), { from: first, to: last, status, employeeId, category });
+  // Golfshopens tid läggs in automatiskt när passet är slut: här ser vi till att allt som hunnit bli klart i månaden finns med.
+  await registerScheduledTime(getDb(), null, { from: first, to: last < stockholmDateOf(now) ? last : stockholmDateOf(now) }, now).catch(() => undefined);
+  // Utan filter är de två listorna identiska: läs då lönetiden en gång.
+  const monthRows = await listWorkEntries(getDb(), toActor(session), { from: first, to: last, status: "ALL", category: null });
+  const rows = status === "ALL" && !employeeId && !category ? monthRows : await listWorkEntries(getDb(), toActor(session), { from: first, to: last, status, employeeId, category });
   const summary = summarizeByEmployee(rows);
   // En person med två arbetsplatser har två rader: visa vilken arbetsplats raden gäller.
   const nameCount = new Map<string, number>();
   for (const s of summary) nameCount.set(s.employeeName, (nameCount.get(s.employeeName) ?? 0) + 1);
   const summaryName = (s: (typeof summary)[number]) => ((nameCount.get(s.employeeName) ?? 0) > 1 ? `${s.employeeName} (${s.category === "GOLFSHOP" ? "Golfshop" : "Bollplockare"})` : s.employeeName);
   const payrollMonth = await getPayrollMonth(getDb(), ym.year, ym.month);
+  // Pass som passerat utan någon tid hittas via passet: en bollplockare som aldrig checkat in har ingen registrering att titta på.
+  const withoutTime = payrollMonth.status === "LOCKED" ? [] : await listShiftsWithoutTime(getDb(), toActor(session), { from: first, to: last }, now);
+  const missingViews: MissingShiftView[] = withoutTime.slice(0, 30).map((m) => ({
+    shiftId: m.shiftId,
+    name: m.employeeName,
+    group: m.category === "GOLFSHOP" ? "Golfshop" : "Bollplockare",
+    dateLabel: formatDateLong(m.startsAt),
+    plannedStart: formatTime(m.startsAt).replace(".", ":"),
+    plannedEnd: formatTime(m.endsAt).replace(".", ":"),
+  }));
+  const progress = monthProgress(monthRows, { monthEnded: now >= localToInstant(payrollMonthRange(ym.year, ym.month).nextFirst, "00:00"), locked: payrollMonth.status === "LOCKED", missingTime: withoutTime.length });
   const [overtime, rules] = await Promise.all([listOvertimeForAdmin(getDb(), toActor(session)), getTimeRules(getDb())]);
   const adjustments = payrollMonth.status === "LOCKED" ? await listPayrollAdjustments(getDb(), toActor(session), ym.year, ym.month) : [];
   const adjustmentMinutes = adjustments.reduce((n, a) => n + a.minutesDelta, 0);
@@ -66,7 +84,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       <PageHeader
         title="Godkänn tid och lön"
         description={`Registrerad och godkänd arbetstid · ${formatMonthYear(ym.year, ym.month)}`}
-        actions={<><MonthNav basePath="/admin/rapporter" params={{ status, ...(katParam ? { kat: katParam } : {}) }} ym={ym} now={now} /><a href={excelHref} className={buttonVariants({ variant: "primary" })}><Download className="size-4" aria-hidden /> Ladda ner Excel</a><a href={`${exportHref}&format=csv`} className={buttonVariants({ variant: "secondary" })}>CSV</a><Link href="/admin/rapporter/arkiv" className={buttonVariants({ variant: "secondary" })}>Arkiv</Link><PrintButton /></>}
+        actions={<><MonthNav basePath="/admin/rapporter" params={{ status, ...(katParam ? { kat: katParam } : {}) }} ym={ym} now={now} /><a href={excelHref} className={buttonVariants({ variant: "secondary" })}><Download className="size-4" aria-hidden /> Ladda ner Excel</a><a href={`${exportHref}&format=csv`} className={buttonVariants({ variant: "secondary" })}>CSV</a><Link href="/admin/rapporter/arkiv" className={buttonVariants({ variant: "secondary" })}>Arkiv</Link><PrintButton /></>}
       />
       <div className="mb-4 flex flex-wrap gap-2" role="navigation" aria-label="Filter">
         {STATUS_KEYS.map((k) => (
@@ -88,12 +106,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
               <span className="text-sm text-ink-muted">Låst {formatDateShort(payrollMonth.lockedAt)} av {payrollMonth.lockedBy ?? "–"} · {formatDuration(payrollMonth.totalApprovedMinutes ?? 0)} · {formatSek(payrollMonth.totalCompensationOre ?? 0)}</span>
             ) : null}
           </div>
-          <p className="text-sm text-ink-muted">
-            {payrollMonth.status === "LOCKED"
-              ? "Månaden är stängd för lön: ingen tid kan godkännas eller ändras. Hittar du ett fel hos någon gör du en justering nedan. Har inga justeringar gjorts kan du också öppna månaden igen."
-              : "Gör så här när månaden är slut: 1) hämta golfshopens tid, 2) godkänn tiden, 3) stäng månaden för lön. Bara godkänd tid ger ersättning."}
-          </p>
-          <MonthPanel month={monthParam(ym)} locked={payrollMonth.status === "LOCKED"} />
+          {payrollMonth.status === "LOCKED" ? (
+            <p className="text-sm text-ink-muted">Månaden är låst: ingen tid kan godkännas eller ändras. Hittar du ett fel hos någon gör du en justering nedan. Har inga justeringar gjorts kan du också öppna månaden igen.</p>
+          ) : (
+            <p className="text-sm text-ink-muted">Så här går det till: tiderna läggs in av sig själva, du godkänner dem, och när månaden är slut låser du den så att lönen kan skickas.</p>
+          )}
+          <MonthPanel month={monthParam(ym)} progress={progress} missing={missingViews} reviewHref={`/admin/rapporter?${qs({ status: "NEEDS_REVIEW", kat: undefined })}`} />
           {payrollMonth.status === "LOCKED" ? (
             <p className="text-sm text-ink-muted">
               <a href={`/admin/rapporter/export?m=${monthParam(ym)}&format=paxml`} className="font-medium text-brand-700 hover:underline">Ladda ner PAXml till lönesystemet</a>
@@ -107,7 +125,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         <Card className="mb-6">
           <CardContent className="flex flex-col gap-4 p-5">
             <div>
-              <h2 className="text-base font-semibold">Rätta en persons tid efter att månaden stängts</h2>
+              <h2 className="text-base font-semibold">Rätta en persons tid efter att månaden låsts</h2>
               <p className="mt-1 text-sm text-ink-muted">Har du hittat ett fel hos en person? Lägg till eller dra av minuter här, så behöver du inte öppna hela månaden. Personen får en notis och justeringen syns i exporten. Den kan inte tas bort, så ett misstag rättas med en ny justering åt andra hållet.</p>
             </div>
             {adjustments.length > 0 ? (
@@ -117,7 +135,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                   <tbody>
                     {adjustments.map((a) => (
                       <tr key={a.id}>
-                        <Td className="font-medium">{a.employeeName}</Td><Td className="tabular-nums">{a.date}</Td>
+                        <Td className="font-medium">{a.employeeName}</Td><Td className="tabular-nums">{formatDayShort(a.date, stockholmDateOf(now))}</Td>
                         <Td align="right" className="tabular-nums">{a.minutesDelta > 0 ? "+" : "−"}{formatDuration(Math.abs(a.minutesDelta))}</Td>
                         <Td align="right" className="tabular-nums">{a.amountDeltaOre > 0 ? "+" : "−"}{formatSek(Math.abs(a.amountDeltaOre))}</Td>
                         <Td>{a.reason}</Td><Td className="text-ink-muted">{a.createdBy} · {formatDateShort(a.createdAt)}</Td>
@@ -162,13 +180,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
             <tbody>
               {rows.map((r) => (
                 <tr key={r.entryId}>
-                  <Td className="font-medium">{r.employeeName}</Td><Td className="tabular-nums">{r.workDate}</Td><Td>{r.category === "BOLLPLOCKARE" ? "Bollplockare" : "Golfshop"}</Td>
+                  <Td className="font-medium">{r.employeeName}</Td><Td className="tabular-nums">{formatDayShort(r.workDate, stockholmDateOf(now))}</Td><Td>{r.category === "BOLLPLOCKARE" ? "Bollplockare" : "Golfshop"}</Td>
                   <Td className="tabular-nums">{r.closeTime?.replace(":", ".") ?? "–"}</Td>
                   <Td className="tabular-nums">{r.startedAt ? formatTime(r.startedAt) : "–"}</Td><Td className="tabular-nums">{r.endedAt ? formatTime(r.endedAt) : "Pågår"}</Td>
                   <Td align="right">{r.totalMinutes !== null ? formatDuration(r.totalMinutes) : "–"}</Td><Td align="right">{r.pausedMinutes ? `${r.pausedMinutes} min` : "–"}</Td>
                   <Td align="right" className="font-medium">{formatDuration(r.registeredMinutes)}</Td><Td align="right">{r.approvedMinutes !== null ? formatDuration(r.approvedMinutes) : "–"}</Td>
                   <Td>{r.open ? <Badge tone="info">Pågår</Badge> : r.needsReview ? <Badge tone="warning">Kräver granskning</Badge> : <Badge tone={r.approvedMinutes !== null ? "success" : "neutral"}>{statusLabel(r.status)}</Badge>}{r.corrected ? <Badge tone="neutral" className="ml-1">Korrigerad</Badge> : null}</Td>
-                  <Td><Link href={`/admin/bollplockare/pass/${r.entryId}`} className="text-brand-700 hover:underline">Granska</Link></Td>
+                  <Td><Link href={reviewHref(r.entryId, `/admin/rapporter?${qs({})}`)} className="text-brand-700 hover:underline">Granska</Link></Td>
                 </tr>
               ))}
             </tbody>

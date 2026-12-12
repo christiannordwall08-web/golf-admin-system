@@ -1,3 +1,4 @@
+import { formatDayLong } from "@/domain/date-format";
 import { formatSek } from "./money";
 
 /** Semesterersättning enligt procentregeln (samma som i löneunderlaget). */
@@ -12,6 +13,8 @@ export type EconomyDay = {
   date: string;
   /** Dagens summa ur dagsavslutet (senast inskickade). Null = inget avslut. */
   revenueOre: number | null;
+  /** Momsen i dagens summa, om den angetts. Behövs för att visa omsättning utan moms som Statistik gör. */
+  vatOre?: number | null;
   /** Lön på godkänd tid. */
   approvedLaborOre: number;
   /** Lön på tid som inte är godkänd än (registrerad tid × timlön). */
@@ -29,6 +32,19 @@ export type EconomyTotals = {
   closingDays: number;
   missingClosings: number;
 };
+
+/**
+ * Samma regel som Statistik: omsättning UTAN moms när moms finns angiven på alla avslut som jämförs, annars INKLUSIVE moms.
+ * Så visar Ekonomi och Statistik samma siffra för samma period.
+ */
+export function economyBasis(...groups: (readonly EconomyDay[])[]): "NET" | "GROSS" {
+  return groups.every((days) => days.every((d) => d.revenueOre === null || (d.vatOre !== null && d.vatOre !== undefined))) ? "NET" : "GROSS";
+}
+
+/** Dagarna med omsättning i vald grund (utan moms = summa minus moms). */
+export function withBasis(days: readonly EconomyDay[], basis: "NET" | "GROSS"): EconomyDay[] {
+  return days.map((d) => (basis === "NET" && d.revenueOre !== null ? { ...d, revenueOre: d.revenueOre - (d.vatOre ?? 0) } : d));
+}
 
 export function totalsOf(days: readonly EconomyDay[]): EconomyTotals {
   const t = { revenueOre: 0, laborOre: 0, approvedLaborOre: 0, preliminaryLaborOre: 0, closingDays: 0, missingClosings: 0 };
@@ -102,7 +118,7 @@ export function buildObservations(input: {
     if (withRevenue.length >= 3) {
       const best = withRevenue.reduce((a, b) => (b.revenueOre! > a.revenueOre! ? b : a));
       const avg = Math.round(c.revenueOre / c.closingDays);
-      out.push({ tone: "info", text: `Bästa dagen var ${input.weekdayName(best.date)} ${best.date} med ${formatSek(best.revenueOre!)}. Snittet per dag var ${formatSek(avg)}.` });
+      out.push({ tone: "info", text: `Bästa dagen var ${formatDayLong(best.date)} med ${formatSek(best.revenueOre!)}. Snittet per dag var ${formatSek(avg)}.` });
     }
   }
 

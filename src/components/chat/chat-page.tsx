@@ -1,3 +1,4 @@
+import { formatDayShort } from "@/domain/date-format";
 import { Pin, PinOff, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { deleteChatMessageAction, pinChatMessageAction, startDirectChatAction } from "@/app/chat-actions";
@@ -14,7 +15,7 @@ import { ChatAutoRefresh, ChatComposer, ScrollToEnd } from "./chat-client";
 
 function when(d: Date, today: string): string {
   const date = stockholmDateOf(d);
-  return date === today ? formatTime(d) : `${date.slice(8)}/${Number(date.slice(5, 7))} ${formatTime(d)}`;
+  return date === today ? formatTime(d) : `${formatDayShort(date)} ${formatTime(d)}`;
 }
 
 function Message({ m, base, canPin, today }: { m: ChatMessageRow; base: ChatBasePath; canPin: boolean; today: string }) {
@@ -67,8 +68,8 @@ export async function ChatPage({ viewer, base, selected }: { viewer: ChatViewer;
     <>
       <PageHeader title="Chatt" description={viewer.isAdmin ? "Skriv till all personal, en grupp eller en person. Fäst det som är viktigt." : "Skriv till kollegorna i din grupp, eller direkt till Admin."} />
       <ChatAutoRefresh />
-      <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">
-        <Card className="h-fit p-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
+        <Card className="h-fit min-w-0 p-2">
           <nav aria-label="Chattar">
             <ul className="flex flex-col gap-0.5">
               {channels.map((c) => (
@@ -90,16 +91,16 @@ export async function ChatPage({ viewer, base, selected }: { viewer: ChatViewer;
               <input type="hidden" name="base" value={base} />
               <label htmlFor="chat-start" className="text-xs font-medium text-ink-muted">{viewer.isAdmin ? "Skriv till en person" : "Skriv till Admin"}</label>
               <div className="flex gap-1.5">
-                <select id="chat-start" name="userId" required className="min-w-0 flex-1 rounded-lg border border-line bg-white px-2 py-1.5 text-sm">
+                <select id="chat-start" name="userId" required className="min-w-0 flex-1 rounded-lg border border-field bg-white px-2 py-1.5 text-sm">
                   {targets.map((t) => <option key={t.userId} value={t.userId}>{t.name}{t.isAdmin && viewer.isAdmin ? " (admin)" : ""}</option>)}
                 </select>
-                <button type="submit" className="rounded-lg border border-line px-2.5 text-sm font-medium hover:bg-brand-50">Öppna</button>
+                <button type="submit" className="rounded-lg border border-field px-2.5 text-sm font-medium hover:bg-brand-50">Öppna</button>
               </div>
             </form>
           ) : null}
         </Card>
 
-        <Card className="flex min-h-[60vh] flex-col p-0">
+        <Card className="flex min-h-[60vh] min-w-0 flex-col p-0">
           {view ? (
             <>
               <div className="border-b border-line px-4 py-3">
@@ -110,7 +111,7 @@ export async function ChatPage({ viewer, base, selected }: { viewer: ChatViewer;
                 <section aria-label="Fästa meddelanden" className="border-b border-line bg-amber-50/60 px-4 py-2.5">
                   <ul className="flex flex-col gap-1.5">
                     {view.pinned.map((p) => (
-                      <li key={p.id} className="flex gap-2 text-sm"><Pin className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden /><span><span className="font-medium">{p.authorName}:</span> <span className="whitespace-pre-wrap">{p.body}</span></span></li>
+                      <li key={p.id} className="flex gap-2 text-sm"><Pin className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden /><span className="min-w-0 [overflow-wrap:anywhere]"><span className="font-medium">{p.authorName}:</span> <span className="whitespace-pre-wrap">{p.body}</span></span></li>
                     ))}
                   </ul>
                 </section>

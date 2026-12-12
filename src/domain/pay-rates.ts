@@ -71,6 +71,15 @@ export function resolveRateForDate(periods: readonly RatePeriod[], date: string)
   return matches[0] ?? null;
 }
 
+/**
+ * Lönenivån för en registrerad tid: den som gällde när Admin godkände tiden (`payRateId`, fryst vid godkännandet) om den finns kvar,
+ * annars den som gäller för dagen. Så ändras inte lönen på tid som redan är godkänd när en ny timlön läggs in senare.
+ */
+export function resolveEntryRate(periods: readonly RatePeriod[], date: string, payRateId: string | null | undefined): RatePeriod | null {
+  const frozen = payRateId ? periods.find((p) => p.id === payRateId) : undefined;
+  return frozen ?? resolveRateForDate(periods, date);
+}
+
 export type RateChangePlan = {
   /** Perioden som ska stängas (sätt validTo), eller null om ingen är öppen. */
   close: { id: string; validTo: string } | null;

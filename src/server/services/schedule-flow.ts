@@ -174,7 +174,7 @@ export async function finalizeSchedule(
       userIds,
       type: "SCHEDULE_FINALIZED",
       title: `Schemat för ${formatMonthYear(input.year, input.month)} är fastställt`,
-      body: "Det här är det slutgiltiga schemat. Vill du ändra något, be om ett passbyte.",
+      body: "Det här är det fastställda schemat. Vill du ändra något, be om ett passbyte.",
       linkPath: schedulePath(input.category, input.year, input.month),
       entityType: "Schedule",
       entityId: schedule.id,

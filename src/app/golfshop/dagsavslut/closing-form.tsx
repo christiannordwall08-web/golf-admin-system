@@ -1,7 +1,7 @@
 "use client";
 
 import { Camera } from "lucide-react";
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
@@ -30,15 +30,21 @@ async function measureSharpness(file: File): Promise<number | null> {
 
 export function ClosingForm({ dates }: { dates: { value: string; label: string }[] }) {
   const [state, formAction] = useActionState<ClosingFormState, FormData>(submitClosingAction, {});
-  const [preview, setPreview] = useState<string | null>(null);
-  const [sharpness, setSharpness] = useState<number | null>(null);
+  // Förhandsvisningen hör till den inskickning den valdes före: efter ett fel tömmer webbläsaren filfältet, och då ska bilden inte se vald ut.
+  const [picked, setPicked] = useState<{ url: string; forState: ClosingFormState } | null>(null);
+  const [sharp, setSharp] = useState<{ value: number | null; forState: ClosingFormState } | null>(null);
+  const preview = picked && picked.forState === state ? picked.url : null;
+  const sharpness = sharp && sharp.forState === state ? sharp.value : null;
+  const messageRef = useRef<HTMLDivElement>(null);
+
+  // Svaret visas vid knappen, så flytta vyn dit när det kommer.
+  useEffect(() => {
+    if (state.ok || state.error) messageRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [state]);
 
   return (
     // key: formuläret nollställs (inklusive vald bild) först efter en lyckad inskickning.
     <form key={state.nonce ?? "form"} action={formAction} className="flex flex-col gap-4">
-      {state.ok ? <Notice tone="success">{state.message}</Notice> : null}
-      {state.error ? <Notice tone="danger">{state.error}</Notice> : null}
-
       <div>
         <Label htmlFor="photo">Bild på dagsavslutet</Label>
         {/* capture öppnar kameran direkt på mobilen; på dator väljs en fil. Typen kontrolleras ändå på servern. */}
@@ -67,12 +73,12 @@ export function ClosingForm({ dates }: { dates: { value: string; label: string }
           className="sr-only"
           onChange={(e) => {
             const file = e.target.files?.[0];
-            setPreview((old) => {
-              if (old) URL.revokeObjectURL(old);
-              return file ? URL.createObjectURL(file) : null;
+            setPicked((old) => {
+              if (old) URL.revokeObjectURL(old.url);
+              return file ? { url: URL.createObjectURL(file), forState: state } : null;
             });
-            setSharpness(null);
-            if (file) void measureSharpness(file).then(setSharpness);
+            setSharp(null);
+            if (file) void measureSharpness(file).then((value) => setSharp({ value, forState: state }));
           }}
         />
         <input type="hidden" name="sharpness" value={sharpness ?? ""} />
@@ -118,8 +124,13 @@ export function ClosingForm({ dates }: { dates: { value: string; label: string }
       </fieldset>
 
       <div>
-        <Label htmlFor="note">Kommentar (valfritt)</Label>
-        <Input id="note" name="note" maxLength={500} defaultValue={state.values?.note} placeholder="t.ex. kassadifferens, regn på eftermiddagen" />
+        <Label htmlFor="closing-note">Kommentar (valfritt)</Label>
+        <Input id="closing-note" name="note" maxLength={500} defaultValue={state.values?.note} placeholder="t.ex. kassadifferens, regn på eftermiddagen" />
+      </div>
+
+      <div ref={messageRef} className="flex flex-col gap-2" aria-live="polite">
+        {state.ok ? <Notice tone="success">{state.message}</Notice> : null}
+        {state.error ? <Notice tone="danger">{state.error}</Notice> : null}
       </div>
 
       <SubmitButton size="lg" pendingText="Skickar…" className="w-full sm:w-auto">Skicka dagsavslut</SubmitButton>

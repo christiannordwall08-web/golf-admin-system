@@ -253,6 +253,17 @@ export async function postSwapMessage(db: PrismaClient, actor: Actor, requestId:
   });
 }
 
+/**
+ * Tar bort markeringen "ändring begärd" utan att nollställa personens bekräftelse: har personen bekräftat passet i dess nuvarande version
+ * går den tillbaka till Bekräftat, annars till Väntar. Ett svar på en ändringsbegäran ändrar inte passet.
+ */
+async function clearChangeRequested(tx: DbClient, shiftId: string): Promise<void> {
+  const shift = await tx.shift.findUnique({ where: { id: shiftId }, select: { version: true, approvalStatus: true } });
+  if (!shift || shift.approvalStatus !== "CHANGE_REQUESTED") return;
+  const confirmed = await tx.shiftApproval.count({ where: { shiftId, shiftVersion: shift.version, decision: "APPROVED" } });
+  await tx.shift.updateMany({ where: { id: shiftId, approvalStatus: "CHANGE_REQUESTED" }, data: { approvalStatus: confirmed > 0 ? "APPROVED" : "PENDING" } });
+}
+
 /** Den som frågade kan avbryta så länge Admin inte beslutat. Passet förblir hens. */
 export async function cancelSwapRequest(db: PrismaClient, actor: Actor, requestId: string): Promise<void> {
   const r = await loadRequest(db, requestId);
@@ -262,7 +273,7 @@ export async function cancelSwapRequest(db: PrismaClient, actor: Actor, requestI
   await db.$transaction(async (tx) => {
     const { count } = await tx.shiftSwapRequest.updateMany({ where: { id: r.id, status: { in: OPEN_STATUSES } }, data: { status: "CANCELLED" } });
     if (count === 0) throw new ConflictError("Förfrågan ändrades just nu.");
-    if (r.kind === "CHANGE") await tx.shift.updateMany({ where: { id: r.shiftId, approvalStatus: "CHANGE_REQUESTED" }, data: { approvalStatus: "PENDING" } });
+    if (r.kind === "CHANGE") await clearChangeRequested(tx, r.shiftId);
     await writeAudit(tx, { actorId: actor.id, action: "SWAP_CANCELLED", entityType: "ShiftSwapRequest", entityId: r.id });
     const recipients = r.proposedEmployee?.userId ? [r.proposedEmployee.userId] : r.status === "AWAITING_ADMIN" ? await adminUserIds(tx) : [];
     await notify(tx, { userIds: recipients, type: "SWAP_CANCELLED", title: `${fullName(r.requester)} drog tillbaka sin förfrågan`, body: shiftLabel(r.shift), linkPath: employeePath(r.shift.category, r.id), entityType: "ShiftSwapRequest", entityId: r.id });
@@ -282,7 +293,7 @@ export async function decideSwap(db: PrismaClient, actor: Actor, requestId: stri
     await db.$transaction(async (tx) => {
       const { count } = await tx.shiftSwapRequest.updateMany({ where: { id: r.id, status: "AWAITING_ADMIN" }, data: { status: "DENIED", decidedById: actor.id, decidedAt: now, adminComment: comment } });
       if (count === 0) throw new ConflictError();
-      if (r.kind === "CHANGE") await tx.shift.updateMany({ where: { id: r.shiftId, approvalStatus: "CHANGE_REQUESTED" }, data: { approvalStatus: "PENDING" } });
+      if (r.kind === "CHANGE") await clearChangeRequested(tx, r.shiftId);
       await writeAudit(tx, { actorId: actor.id, action: "SWAP_DENIED", entityType: "ShiftSwapRequest", entityId: r.id, metadata: { comment } });
       await notify(tx, { userIds: [r.requester.userId, r.proposedEmployee?.userId].flatMap((u) => (u ? [u] : [])), type: "SWAP_DENIED", title: `Passbytet ${shiftLabel(r.shift)} nekades`, body: comment, linkPath: employeePath(r.shift.category, r.id), entityType: "ShiftSwapRequest", entityId: r.id });
     });
@@ -293,9 +304,9 @@ export async function decideSwap(db: PrismaClient, actor: Actor, requestId: stri
     await db.$transaction(async (tx) => {
       const { count } = await tx.shiftSwapRequest.updateMany({ where: { id: r.id, status: "AWAITING_ADMIN" }, data: { status: "APPROVED", decidedById: actor.id, decidedAt: now, adminComment: comment } });
       if (count === 0) throw new ConflictError();
-      await tx.shift.updateMany({ where: { id: r.shiftId, approvalStatus: "CHANGE_REQUESTED" }, data: { approvalStatus: "PENDING" } });
+      await clearChangeRequested(tx, r.shiftId);
       await writeAudit(tx, { actorId: actor.id, action: "SWAP_APPROVED", entityType: "ShiftSwapRequest", entityId: r.id, metadata: { kind: "CHANGE", comment } });
-      if (r.requester.userId) await notify(tx, { userIds: [r.requester.userId], type: "SWAP_APPROVED", title: "Din ändringsbegäran är godkänd", body: comment ?? "Admin uppdaterar schemat.", linkPath: employeePath(r.shift.category, r.id), entityType: "ShiftSwapRequest", entityId: r.id });
+      if (r.requester.userId) await notify(tx, { userIds: [r.requester.userId], type: "SWAP_APPROVED", title: "Admin har läst din ändringsbegäran", body: comment ?? "Passet är kvar som det är tills Admin ändrar det.", linkPath: employeePath(r.shift.category, r.id), entityType: "ShiftSwapRequest", entityId: r.id });
     });
     return;
   }

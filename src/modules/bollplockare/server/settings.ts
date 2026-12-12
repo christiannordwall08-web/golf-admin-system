@@ -192,7 +192,7 @@ export async function resyncOpenEndedShifts(db: PrismaClient, actor: Actor | nul
           userIds: [s.assignedEmployee.userId],
           type: "SHIFT_CHANGED",
           title: `Ändrad incheckningstid ${formatDateLong(localToInstant(date, "12:00"))}`,
-          body: `Rangen stänger ${(day.closeTime ?? settings.defaultCloseTime).replace(":", ".")}. Du kan klocka in från ${formatTime(earliest)}.`,
+          body: `Rangen stänger ${(day.closeTime ?? settings.defaultCloseTime).replace(":", ".")}. Du kan checka in från ${formatTime(earliest)}.`,
           linkPath: "/bollplockare/schema",
           entityType: "Shift",
           entityId: s.id,

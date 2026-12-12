@@ -3,6 +3,10 @@
 //  - Finns egna schemafiler i .local/*.json importeras de (riktiga personer/pass) och skendata hoppas över.
 //  - Annars läggs påhittad testdata in (npm run db:seed:demo).
 // Endast för utveckling. Kör: npm run preview   (Ctrl+C stoppar allt)
+//
+// NÄTVERK: förhandsvisningen saknar inloggning, så den lyssnar BARA på den egna datorn (localhost) som standard.
+// För att prova från en telefon på samma wifi: PREVIEW_LAN=1 DEV_ORIGINS=<datorns IP> npm run preview
+// Då kan ALLA på samma nätverk öppna appen utan inloggning (och se testdata eller dina importerade .local-data). Använd bara på ett nät du litar på.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
@@ -54,7 +58,17 @@ if (localFiles.length > 0) {
 }
 
 console.log("4/4  Startar appen i förhandsvisningsläge ...\n");
-app = spawn("npx", ["next", "dev"], {
+const lan = process.env.PREVIEW_LAN === "1";
+if (lan) {
+  console.warn(
+    "\n!!! PREVIEW_LAN=1: appen är nu nåbar från HELA det lokala nätverket och har INGEN inloggning.\n" +
+      "!!! Alla på samma wifi/nät kan se och ändra allt i förhandsvisningen. Kör aldrig detta på ett allmänt eller delat nät.\n" +
+      (process.env.DEV_ORIGINS ? "" : "!!! Tips: sätt också DEV_ORIGINS=<datorns IP> så att telefonen får hot reload och formulär att fungera.\n"),
+  );
+} else {
+  console.log("Lyssnar bara på localhost. Vill du nå appen från en telefon: PREVIEW_LAN=1 DEV_ORIGINS=<datorns IP> npm run preview\n");
+}
+app = spawn("npx", ["next", "dev", "--hostname", lan ? "0.0.0.0" : "127.0.0.1"], {
   env: { ...env, DEV_PREVIEW: "1", PREVIEW_DEMO_DATA: localFiles.length > 0 ? "0" : "1" },
   stdio: "inherit",
   shell: process.platform === "win32",

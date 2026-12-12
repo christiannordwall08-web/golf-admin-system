@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -19,12 +19,17 @@ export type StockPoint = {
   missing?: boolean;
 };
 
-export type StockLine = { key: string; label: string; /** Ton när det är flera linjer: första är huvudlinjen. */ tone?: "main" | "second" | "third" };
+/**
+ * Färg per sak, aldrig per trend: golfshop = grön, rangen = blå, summan av flera = neutral (se components/ui/entity-colors.ts).
+ * "second" och "third" är äldre namn för golfshop och rangen.
+ */
+export type StockLine = { key: string; label: string; tone?: "main" | "golfshop" | "range" | "second" | "third" };
 export type StockView = { id: string; label: string; lines: StockLine[]; /** Skäl till att vyn inte kan visas (t.ex. vinst som inte kan beräknas). */ unavailable?: string };
 
-const W = 720;
+/** Startbredd innan den verkliga bredden är uppmätt. Ritytan följer sedan behållarens bredd (1 enhet = 1 pixel), så texten blir aldrig förminskad på telefon. */
+const W0 = 720;
 const H = 280;
-const PAD = { top: 20, right: 16, bottom: 34, left: 58 };
+const PAD = { top: 20, right: 16, bottom: 34, left: 56 };
 
 const kr = (ore: number) => `${Math.round(ore / 100).toLocaleString("sv-SE")} kr`;
 const shortKr = (ore: number) => {
@@ -77,17 +82,29 @@ function smoothPath(pts: { x: number; y: number }[]): string {
 }
 
 const TONE_CLASS = {
-  up: { stroke: "stroke-brand-600", fill: "fill-brand-600", dot: "bg-brand-600", text: "text-brand-700" },
-  down: { stroke: "stroke-danger-600", fill: "fill-danger-600", dot: "bg-danger-600", text: "text-danger-700" },
-  second: { stroke: "stroke-slate-500", fill: "fill-slate-500", dot: "bg-slate-500", text: "text-slate-600" },
-  third: { stroke: "stroke-amber-500", fill: "fill-amber-500", dot: "bg-amber-500", text: "text-amber-700" },
+  golfshop: { stroke: "stroke-brand-600", fill: "fill-brand-600", dot: "bg-brand-600", text: "text-brand-700" },
+  range: { stroke: "stroke-info-700", fill: "fill-info-700", dot: "bg-info-700", text: "text-info-700" },
+  total: { stroke: "stroke-stone-600", fill: "fill-stone-600", dot: "bg-stone-600", text: "text-stone-700" },
 } as const;
 
 export function StockChart({ title, points, views, emptyText = "Inga dagsavslut att visa för perioden." }: { title: string; points: StockPoint[]; views: StockView[]; emptyText?: string }) {
   const uid = useId().replace(/:/g, "");
   const [viewId, setViewId] = useState(views[0].id);
   const [hover, setHover] = useState<number | null>(null);
+  const [W, setW] = useState(W0);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const view = views.find((v) => v.id === viewId) ?? views[0];
+
+  // Ritytan har samma bredd som sidan, så att etiketterna alltid visas i sin egentliga storlek (12 px).
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const update = () => setW(Math.max(260, Math.round(el.getBoundingClientRect().width)));
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [points.length, view.id, view.unavailable]);
 
   const geo = useMemo(() => {
     const n = points.length;
@@ -123,12 +140,15 @@ export function StockChart({ title, points, views, emptyText = "Inga dagsavslut 
       return { line: l, segments, up: last >= first, flat };
     });
     return { n, plotW, plotH, x, y, ticks, lines, hasData, zeroY: y(0) };
-  }, [points, view]);
+  }, [points, view, W]);
 
   if (points.length === 0) return <p className="py-10 text-center text-sm text-ink-muted">{emptyText}</p>;
 
-  const toneOf = (l: StockLine, up: boolean) => (l.tone === "second" ? TONE_CLASS.second : l.tone === "third" ? TONE_CLASS.third : up ? TONE_CLASS.up : TONE_CLASS.down);
-  const labelEvery = Math.max(1, Math.ceil(geo.n / 8));
+  // En färg per sak: ingen röd/grön efter om kurvan gått upp eller ned (röd är bara för fel, som saknade dagsavslut).
+  const toneOf = (l: StockLine) =>
+    l.tone === "range" || l.tone === "third" ? TONE_CLASS.range : l.tone === "golfshop" || l.tone === "second" ? TONE_CLASS.golfshop : view.lines.length > 1 ? TONE_CLASS.total : TONE_CLASS.golfshop;
+  // Så många etiketter som får plats utan att trängas (ca 46 px per etikett).
+  const labelEvery = Math.max(1, Math.ceil(geo.n / Math.max(2, Math.floor(geo.plotW / 46))));
   const h = hover !== null && hover < geo.n ? hover : null;
 
   const moveTo = (clientX: number, rect: DOMRect) => {
@@ -141,13 +161,12 @@ export function StockChart({ title, points, views, emptyText = "Inga dagsavslut 
 
   return (
     <figure className="m-0">
-      <div className="mb-3 flex flex-wrap items-center gap-2" role="tablist" aria-label={`Vy för ${title}`}>
+      <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label={`Vy för ${title}`}>
         {views.map((v) => (
           <button
             key={v.id}
             type="button"
-            role="tab"
-            aria-selected={v.id === view.id}
+            aria-pressed={v.id === view.id}
             onClick={() => {
               setViewId(v.id);
               setHover(null);
@@ -161,7 +180,7 @@ export function StockChart({ title, points, views, emptyText = "Inga dagsavslut 
           <span className="ml-auto flex flex-wrap items-center gap-3 text-xs text-ink-muted">
             {view.lines.map((l) => (
               <span key={l.key} className="inline-flex items-center gap-1.5">
-                <span className={cn("inline-block size-2 rounded-full", toneOf(l, true).dot)} aria-hidden />
+                <span className={cn("inline-block size-2 rounded-full", toneOf(l).dot)} aria-hidden />
                 {l.label}
               </span>
             ))}
@@ -177,7 +196,7 @@ export function StockChart({ title, points, views, emptyText = "Inga dagsavslut 
       ) : !geo.hasData ? (
         <p className="py-10 text-center text-sm text-ink-muted">{emptyText}</p>
       ) : (
-        <div className="relative">
+        <div className="relative" ref={wrapRef}>
           <svg
             key={view.id}
             viewBox={`0 0 ${W} ${H}`}
@@ -202,8 +221,8 @@ export function StockChart({ title, points, views, emptyText = "Inga dagsavslut 
             <defs>
               {geo.lines.map((l, k) => (
                 <linearGradient key={l.line.key} id={`${uid}g${k}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopOpacity="0.22" stopColor="currentColor" className={toneOf(l.line, l.up).text} />
-                  <stop offset="100%" stopOpacity="0" stopColor="currentColor" className={toneOf(l.line, l.up).text} />
+                  <stop offset="0%" stopOpacity="0.22" stopColor="currentColor" className={toneOf(l.line).text} />
+                  <stop offset="100%" stopOpacity="0" stopColor="currentColor" className={toneOf(l.line).text} />
                 </linearGradient>
               ))}
             </defs>
@@ -211,12 +230,12 @@ export function StockChart({ title, points, views, emptyText = "Inga dagsavslut 
             {geo.ticks.map((t) => (
               <g key={t}>
                 <line x1={PAD.left} x2={W - PAD.right} y1={geo.y(t)} y2={geo.y(t)} className={t === 0 ? "stroke-ink-muted/40" : "stroke-line"} strokeWidth={1} strokeDasharray={t === 0 ? undefined : "2 5"} />
-                <text x={PAD.left - 10} y={geo.y(t)} dy="0.32em" textAnchor="end" className="fill-ink-muted text-[11px] tabular-nums">{shortKr(t)}</text>
+                <text x={PAD.left - 10} y={geo.y(t)} dy="0.32em" textAnchor="end" className="fill-ink-muted text-xs tabular-nums">{shortKr(t)}</text>
               </g>
             ))}
             {points.map((p, i) =>
               i % labelEvery === 0 || i === geo.n - 1 ? (
-                <text key={p.key} x={geo.x(i)} y={H - 12} textAnchor="middle" className="fill-ink-muted text-[11px]">{p.label}</text>
+                <text key={p.key} x={geo.x(i)} y={H - 12} textAnchor="middle" className="fill-ink-muted text-xs">{p.label}</text>
               ) : null,
             )}
 
@@ -224,7 +243,7 @@ export function StockChart({ title, points, views, emptyText = "Inga dagsavslut 
             {points.map((p, i) => (p.missing ? <circle key={`m${p.key}`} cx={geo.x(i)} cy={H - PAD.bottom + 4} r={3.5} className="fill-danger-600" /> : null))}
 
             {geo.lines.map((l, k) => {
-              const cls = toneOf(l.line, l.up);
+              const cls = toneOf(l.line);
               const first = k === 0 && view.lines.length === 1;
               return (
                 <g key={l.line.key}>
@@ -255,7 +274,7 @@ export function StockChart({ title, points, views, emptyText = "Inga dagsavslut 
                 <line x1={geo.x(h)} x2={geo.x(h)} y1={PAD.top} y2={H - PAD.bottom} className="stroke-ink-muted/50" strokeWidth={1} strokeDasharray="3 4" />
                 {geo.lines.map((l) => {
                   const v = points[h].values[l.line.key];
-                  return v === null || v === undefined ? null : <circle key={l.line.key} cx={geo.x(h)} cy={geo.y(v)} r={5} strokeWidth={2.5} className={cn(toneOf(l.line, l.up).fill, "stroke-white")} />;
+                  return v === null || v === undefined ? null : <circle key={l.line.key} cx={geo.x(h)} cy={geo.y(v)} r={5} strokeWidth={2.5} className={cn(toneOf(l.line).fill, "stroke-white")} />;
                 })}
               </g>
             ) : null}
@@ -272,7 +291,7 @@ export function StockChart({ title, points, views, emptyText = "Inga dagsavslut 
                 const v = hp.values[l.key];
                 return (
                   <p key={l.key} className="mt-1 flex items-center justify-between gap-4 tabular-nums">
-                    <span className="inline-flex items-center gap-1.5 text-ink-muted"><span className={cn("inline-block size-2 rounded-full", toneOf(l, geo.lines.find((x) => x.line.key === l.key)?.up ?? true).dot)} aria-hidden />{l.label}</span>
+                    <span className="inline-flex items-center gap-1.5 text-ink-muted"><span className={cn("inline-block size-2 rounded-full", toneOf(l).dot)} aria-hidden />{l.label}</span>
                     <span className={cn("font-semibold", v === null || v === undefined ? "text-ink-muted" : v < 0 ? "text-danger-700" : "text-ink")}>{v === null || v === undefined ? "–" : kr(v)}</span>
                   </p>
                 );
@@ -282,6 +301,35 @@ export function StockChart({ title, points, views, emptyText = "Inga dagsavslut 
           ) : null}
         </div>
       )}
+      {!view.unavailable && geo.hasData ? (
+        <details className="mt-3 text-sm">
+          <summary className="inline-flex min-h-10 cursor-pointer items-center rounded-lg px-1 font-medium text-brand-700 hover:underline">Visa som tabell</summary>
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full min-w-64 border-collapse text-left tabular-nums">
+              <caption className="sr-only">{title}, {view.label}</caption>
+              <thead>
+                <tr className="border-b border-line text-xs text-ink-muted">
+                  <th scope="col" className="py-1.5 pr-3 font-medium">Period</th>
+                  {view.lines.map((l) => (
+                    <th key={l.key} scope="col" className="px-2 py-1.5 text-right font-medium">{l.label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {points.map((p) => (
+                  <tr key={p.key} className="border-b border-line/60">
+                    <th scope="row" className="py-1.5 pr-3 font-normal">{p.title}{p.missing ? " (dagsavslut saknas)" : ""}</th>
+                    {view.lines.map((l) => {
+                      const v = p.values[l.key];
+                      return <td key={l.key} className="px-2 py-1.5 text-right">{v === null || v === undefined ? "–" : kr(v)}</td>;
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      ) : null}
       <figcaption className="sr-only">
         {title}: {points.length} punkter. Högsta {kr(Math.max(...points.flatMap((p) => view.lines.map((l) => p.values[l.key]).filter((v): v is number => v != null)), 0))}.
       </figcaption>

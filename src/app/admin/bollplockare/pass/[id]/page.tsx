@@ -9,6 +9,7 @@ import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TableWrap, Td, Th } from "@/components/ui/table";
 import { formatDuration } from "@/domain/money";
+import { reviewBackLabel, reviewBackPath } from "@/domain/review-back";
 import { formatDateLong, formatDateShort, formatTime, localToInstant } from "@/domain/time";
 import { getWorkEntryDetail, statusLabel } from "@/modules/bollplockare/server/reports";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
@@ -29,8 +30,10 @@ const local = (d: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/
 const person = (u: { name: string | null; email: string } | null | undefined) => (u ? (u.name ?? u.email) : "–");
 const witnessName = (u: { name: string | null; email: string; employees?: { firstName: string; lastName: string }[] } | null | undefined) => (u?.employees?.[0] ? `${u.employees[0].firstName} ${u.employees[0].lastName}`.trim() : person(u));
 
-export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tillbaka?: string; fel?: string }> }) {
   const session = await requireAdminArea();
+  const sp = await searchParams;
+  const back = reviewBackPath(sp.tillbaka);
   const detail = await getWorkEntryDetail(getDb(), toActor(session), (await params).id).catch((e) => {
     if (e instanceof NotFoundError) return null;
     throw e;
@@ -44,12 +47,13 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
 
   return (
     <div className="mx-auto w-full max-w-4xl">
-      <Link href="/admin/bollplockare" className="text-sm text-brand-700 hover:underline">← Bollplockare</Link>
+      <Link href={back ?? "/admin/bollplockare"} className="text-sm text-brand-700 hover:underline">← {back ? reviewBackLabel(back) : "Bollplockare"}</Link>
       <PageHeader
         title={`${row.employeeName} · ${formatDateLong(localToInstant(row.workDate, "12:00"))}`}
         description={`Rangen stängde ${row.closeTime?.replace(":", ".") ?? "–"} · ${statusLabel(e.status)}`}
         actions={!ended ? <Badge tone="info">Pågår</Badge> : approved ? <Badge tone="success">{statusLabel(e.status)}</Badge> : row.needsReview ? <Badge tone="warning">Kräver granskning</Badge> : <Badge tone="neutral">Preliminär</Badge>}
       />
+      {sp.fel ? <Notice tone="danger" className="mb-4">{sp.fel.slice(0, 300)}</Notice> : null}
 
       <Card className="mb-6">
         <CardContent className="grid gap-3 p-5 text-sm sm:grid-cols-3">
@@ -100,12 +104,14 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <CardContent className="flex flex-col gap-6">
             <form action={approveEntryAction}>
               <input type="hidden" name="id" value={e.id} />
+              {back ? <input type="hidden" name="back" value={back} /> : null}
               <Button type="submit" size="lg">Godkänn registrerad tid ({formatDuration(e.registeredMinutes)})</Button>
             </form>
             <div className="border-t border-line pt-5">
               <p className="mb-3 text-sm font-semibold">Eller korrigera</p>
               <CorrectionForm
                 entryId={e.id}
+                back={back ?? undefined}
                 version={e.version}
                 startedAt={local(e.registeredStartsAt!)}
                 endedAt={local(e.registeredEndsAt!)}
@@ -116,7 +122,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           </CardContent>
         </Card>
       ) : null}
-      {ended && approved ? <Notice tone="success" className="mb-6">Tiden är {statusLabel(e.status).toLowerCase()}. Behöver den ändras gör du det under Godkänn tid & lön (om månaden är stängd för lön: som en justering).</Notice> : null}
+      {ended && approved ? <Notice tone="success" className="mb-6">Tiden är {statusLabel(e.status).toLowerCase()}. Behöver den ändras gör du det under Godkänn tid och lön (om månaden är stängd för lön: som en justering).</Notice> : null}
 
       {pauses.length > 0 ? (
       <Card className="mb-6">

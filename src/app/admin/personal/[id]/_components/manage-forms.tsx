@@ -44,7 +44,7 @@ const confirmThen = (text: string) => (e: React.MouseEvent<HTMLButtonElement>) =
 export function RateForm({ employeeId, currentRate, today }: { employeeId: string; currentRate: string | null; today: string }) {
   const [state, action] = useActionState<ManageState, FormData>(changeRateAction, {});
   return (
-    <Section title="Ändra timlön" hint={currentRate ? `Nuvarande timlön: ${currentRate}. Redan arbetade pass behåller sin gamla timlön.` : "Ingen timlön är satt än."}>
+    <Section title="Ändra timlön" hint={currentRate ? `Nuvarande timlön: ${currentRate}. Tid som redan är godkänd behåller sin gamla timlön. Tid som inte är godkänd än räknas med den nya från datumet. I en låst månad kan lönen inte ändras i efterhand.` : "Ingen timlön är satt än."}>
       <form action={action} className="flex flex-col gap-3">
         <input type="hidden" name="employeeId" value={employeeId} />
         <Result state={state} />
@@ -114,12 +114,12 @@ export function DetailsForm({ employeeId, values, hasAccount }: { employeeId: st
   );
 }
 
-export function StatusForm({ employeeId, active, endDate, name, isSelf, today }: { employeeId: string; active: boolean; endDate: string | null; name: string; isSelf: boolean; today: string }) {
+export function StatusForm({ employeeId, active, endDate, name, isSelf, today, upcomingDates = [] }: { employeeId: string; active: boolean; endDate: string | null; name: string; isSelf: boolean; today: string; upcomingDates?: string[] }) {
   const [state, action] = useActionState<ManageState, FormData>(setStatusAction, {});
   return (
     <Section
       title="Anställning"
-      hint={active ? "Att avsluta en anställning raderar inget: personen och all historik finns kvar, men kontot spärras och personen kan inte logga in." : `Avslutad ${endDate ?? ""}. Du kan aktivera anställningen igen.`}
+      hint={active ? `Att avsluta en anställning raderar inget: personen och all historik finns kvar. Sista dag är sista arbetsdagen: kontot fungerar till och med den dagen och spärras sedan. Kommande pass efter sista dagen släpps som lediga pass.${endDate ? ` Sista dag är satt till ${endDate}.` : ""}` : `Avslutad ${endDate ?? ""}. Du kan aktivera anställningen igen.`}
     >
       <form action={action} className="flex flex-col gap-3">
         <input type="hidden" name="employeeId" value={employeeId} />
@@ -131,7 +131,18 @@ export function StatusForm({ employeeId, active, endDate, name, isSelf, today }:
           ) : (
             <div className="flex flex-wrap items-end gap-3">
               <div><Label htmlFor="endDate">Sista dag</Label><Input id="endDate" name="endDate" type="date" defaultValue={today} required /></div>
-              <Button type="submit" variant="danger" onClick={confirmThen(`Avsluta ${genitive(name)} anställning? Kontot spärras och personen loggas ut. Historiken finns kvar.`)}>Avsluta anställning</Button>
+              <Button
+                type="submit"
+                variant="danger"
+                onClick={(e) => {
+                  const end = (e.currentTarget.form?.elements.namedItem("endDate") as HTMLInputElement | null)?.value || today;
+                  const after = upcomingDates.filter((d) => d > end).length;
+                  const text = `Avsluta ${genitive(name)} anställning med sista dag ${end}? ${after > 0 ? `${after} kommande ${after === 1 ? "pass" : "pass"} efter den dagen släpps som lediga pass (utkast ställs in). ` : "Inga kommande pass efter den dagen. "}${end <= today ? "Kontot spärras direkt och personen loggas ut." : "Kontot spärras efter sista dagen."} Historiken finns kvar.`;
+                  if (!window.confirm(text)) e.preventDefault();
+                }}
+              >
+                Avsluta anställning
+              </Button>
             </div>
           )
         ) : (

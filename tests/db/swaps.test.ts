@@ -196,8 +196,24 @@ describe("öppen förfrågan, dagsbyte och ändringsbegäran", () => {
     expect((await db.shift.findUniqueOrThrow({ where: { id: s } })).approvalStatus).toBe("CHANGE_REQUESTED");
     expect((await listMyNotifications(db, w.adminUser.id)).find((n) => n.type === "SWAP_REQUESTED")?.linkPath).toBe(`/admin/passbyten/${id}`);
     await decideSwap(db, w.admin, id, { approve: true, comment: "Jag ändrar schemat", now: NOW });
-    expect((await db.shift.findUniqueOrThrow({ where: { id: s } })).approvalStatus).toBe("PENDING");
+    expect((await db.shift.findUniqueOrThrow({ where: { id: s } })).approvalStatus).toBe("PENDING"); // aldrig bekräftat: väntar fortfarande
     expect((await listMyNotifications(db, w.erik.user!.id)).some((n) => n.type === "SWAP_APPROVED")).toBe(true);
+  });
+});
+
+describe("ändringsbegäran nollställer inte bekräftelsen", () => {
+  it("ett bekräftat pass är fortfarande bekräftat när Admin svarar, godkänt eller nekat", async () => {
+    const w = await world();
+    for (const [approve, date] of [[true, A], [false, B]] as const) {
+      const s = await w.shift(w.erik, date);
+      const sh = await db.shift.findUniqueOrThrow({ where: { id: s } });
+      await db.shift.update({ where: { id: s }, data: { approvalStatus: "APPROVED" } });
+      await db.shiftApproval.create({ data: { shiftId: s, employeeId: w.erik.employee.id, shiftVersion: sh.version, decision: "APPROVED" } });
+      const { id } = await createSwapRequest(db, w.eAct, { shiftId: s, kind: "CHANGE", reason: "Kan inte före 21", now: NOW });
+      expect((await db.shift.findUniqueOrThrow({ where: { id: s } })).approvalStatus).toBe("CHANGE_REQUESTED");
+      await decideSwap(db, w.admin, id, { approve, comment: "Svar", now: NOW });
+      expect((await db.shift.findUniqueOrThrow({ where: { id: s } })).approvalStatus).toBe("APPROVED");
+    }
   });
 });
 

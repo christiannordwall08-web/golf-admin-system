@@ -50,7 +50,7 @@ export async function TimeOffPage({ category }: { category: WorkCategory }) {
   const mine = await getMyAvailability(getDb(), actor, category, next.year, next.month);
   return (
     <div className="mx-auto w-full max-w-3xl">
-      <PageHeader title="Ledighet och önskemål" description={`${CATEGORY_LABEL[category]} · önskemål inför nästa månad, och ansökan om ledighet`} />
+      <PageHeader title="Önskemål och ledighet" description={`${CATEGORY_LABEL[category]} · önskemål inför nästa månad, och ansökan om ledighet`} />
       <Card className="mb-6">
         <CardHeader>
           <CardTitle>Önskemål för {formatMonthYear(next.year, next.month)}</CardTitle>

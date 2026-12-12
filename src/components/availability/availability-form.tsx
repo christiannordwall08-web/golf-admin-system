@@ -62,7 +62,7 @@ export function AvailabilityForm({
       type="button"
       onClick={() => setMode(m)}
       aria-pressed={mode === m}
-      className={cn("min-h-11 rounded-full border px-4 text-sm font-medium", mode === m ? tone : "border-line bg-white text-ink-muted hover:bg-brand-50")}
+      className={cn("min-h-11 rounded-full border px-4 text-sm font-medium", mode === m ? tone : "border-field bg-white text-ink-muted hover:bg-brand-50")}
     >
       {label}
     </button>
@@ -106,10 +106,12 @@ export function AvailabilityForm({
                     aria-label={`${d.day}: ${cannot.has(d.date) ? "kan inte" : prefer.has(d.date) ? "gärna" : "ingen markering"}`}
                     className={cn(
                       "min-h-11 rounded-lg border text-sm tabular-nums",
-                      cannot.has(d.date) ? "border-danger-200 bg-danger-50 font-semibold text-danger-700" : prefer.has(d.date) ? "border-emerald-300 bg-emerald-50 font-semibold text-emerald-800" : "border-line bg-white hover:bg-brand-50",
+                      cannot.has(d.date) ? "border-2 border-danger-700 bg-danger-50 font-semibold text-danger-700" : prefer.has(d.date) ? "border-2 border-dashed border-brand-700 bg-brand-50 font-semibold text-brand-800" : "border-field bg-white hover:bg-brand-50",
                     )}
                   >
                     {d.day}
+                    {/* Tecken så att valet syns utan färg: ✕ = kan inte, ✓ = gärna. */}
+                    {cannot.has(d.date) ? <span aria-hidden className="block text-xs leading-none">✕</span> : prefer.has(d.date) ? <span aria-hidden className="block text-xs leading-none">✓</span> : null}
                   </button>
                 ),
               )}
@@ -117,8 +119,8 @@ export function AvailabilityForm({
           ))}
         </div>
         <p className="mt-2 flex flex-wrap gap-x-4 text-xs text-ink-muted">
-          <span><span className="mr-1 inline-block size-2.5 rounded-sm bg-danger-200" aria-hidden />Kan inte ({cannot.size})</span>
-          <span><span className="mr-1 inline-block size-2.5 rounded-sm bg-emerald-300" aria-hidden />Gärna ({prefer.size})</span>
+          <span><span aria-hidden className="mr-1 font-semibold text-danger-700">✕</span>Kan inte ({cannot.size})</span>
+          <span><span aria-hidden className="mr-1 font-semibold text-brand-800">✓</span>Gärna ({prefer.size})</span>
           <span>Omarkerade dagar går bra att jobba.</span>
         </p>
       </div>
@@ -129,8 +131,8 @@ export function AvailabilityForm({
           <Input id="wantedShifts" name="wantedShifts" type="number" min={0} max={31} inputMode="numeric" defaultValue={initial.wantedShifts ?? ""} placeholder="till exempel 6" />
         </div>
         <div>
-          <Label htmlFor="note">Något mer Admin ska veta? (valfritt)</Label>
-          <Input id="note" name="note" maxLength={300} defaultValue={initial.note} placeholder="till exempel: hellre helger" />
+          <Label htmlFor="availability-note">Något mer Admin ska veta? (valfritt)</Label>
+          <Input id="availability-note" name="note" maxLength={300} defaultValue={initial.note} placeholder="till exempel: hellre helger" />
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-3">

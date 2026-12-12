@@ -3,6 +3,7 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { homeFor, primaryCategory } from "@/domain/roles";
+import { clientIpFromHeaders } from "@/server/auth/client-ip";
 import { limiterKey, loginLimiter } from "@/server/auth/rate-limit";
 import { readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
 import { createSession, revokeSession } from "@/server/auth/session-store";
@@ -15,7 +16,7 @@ export async function redeemLoginSlipAction(formData: FormData): Promise<void> {
   const token = typeof formData.get("token") === "string" ? (formData.get("token") as string).slice(0, 64) : "";
   const db = getDb();
   const h = await headers();
-  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || null;
+  const ip = clientIpFromHeaders(h);
   const key = limiterKey(ip);
   if (key && loginLimiter.isBlocked(key, Date.now())) redirect(`/login/lapp/${encodeURIComponent(token)}`);
 

@@ -19,6 +19,19 @@ const schema = z.object({ category: z.enum(["GOLFSHOP", "BOLLPLOCKARE"]), from: 
 
 const dayNumber = (d: string) => Math.round(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))) / 86_400_000);
 
+/**
+ * Hur många dagar kopian flyttas: alltid hela veckor, så att varje pass behåller sin veckodag (ett pass på en måndag blir ett pass på en måndag).
+ * Närmaste hela vecka till vald start, men aldrig så kort att målet överlappar källan. Om valt datum inte ligger på samma veckodag flyttas alltså kopian lite.
+ */
+export function weekAlignedOffset(from: string, to: string, targetStart: string): number {
+  const days = dayNumber(to) - dayNumber(from) + 1;
+  const raw = dayNumber(targetStart) - dayNumber(from);
+  if (raw === 0) return 0;
+  const sign = raw < 0 ? -1 : 1;
+  const nearest = Math.round(Math.abs(raw) / 7) * 7;
+  return sign * Math.max(nearest, Math.ceil(days / 7) * 7);
+}
+
 export type CopyResult = { created: number; skipped: { who: string; date: string; reason: string }[] };
 
 export async function copyShifts(
@@ -35,8 +48,8 @@ export async function copyShifts(
   const days = dayNumber(to) - dayNumber(from) + 1;
   if (days < 1) throw new ValidationError("Slutdatum måste vara samma dag eller efter startdatum.");
   if (days > MAX_COPY_DAYS) throw new ValidationError(`Du kan kopiera högst ${MAX_COPY_DAYS} dagar åt gången.`);
-  const offset = dayNumber(targetStart) - dayNumber(from);
-  if (offset === 0) throw new ValidationError("Målet är samma period som källan.");
+  if (dayNumber(targetStart) - dayNumber(from) === 0) throw new ValidationError("Målet är samma period som källan.");
+  const offset = weekAlignedOffset(from, to, targetStart); // hela veckor: veckodagen behålls
   if (Math.abs(offset) < days) throw new ValidationError("Målperioden överlappar källperioden. Välj en start efter slutet (eller före början) på det du kopierar.");
 
   const source = await db.shift.findMany({

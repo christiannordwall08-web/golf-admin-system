@@ -1,7 +1,8 @@
+import { formatDayShort } from "@/domain/date-format";
 import { HOLIDAY_PAY_PERCENT, holidayPayOre } from "@/domain/payroll-export";
 import { type WorkCategory, can } from "@/domain/roles";
 import { compensationOre } from "@/domain/money";
-import { type RatePeriod, resolveRateForDate } from "@/domain/pay-rates";
+import { type RatePeriod, resolveEntryRate, resolveRateForDate } from "@/domain/pay-rates";
 import { dateStringToDbDate, dbDateToString, formatTime } from "@/domain/time";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
@@ -79,7 +80,7 @@ async function loadEntries(db: DbClient, filter: WorkEntryFilter) {
           : {};
   return db.workTimeEntry.findMany({
     where: {
-      source: { in: ["GPS", "SCHEDULE"] },
+      source: { in: ["GPS", "SCHEDULE", "ADMIN_MANUAL"] },
       workDate: { gte: dateStringToDbDate(filter.from), lte: dateStringToDbDate(filter.to) },
       ...(filter.employeeId ? { employeeId: filter.employeeId } : {}),
       ...(filter.category ? { category: filter.category } : {}),
@@ -98,8 +99,9 @@ async function toRows(db: DbClient, entries: EntryRecord[]): Promise<WorkEntryRo
   return entries.map((e) => {
     const date = dbDateToString(e.workDate);
     const s = e.bollplockareSession;
-    const rate: RatePeriod | null = e.employee.hourlyPaid ? resolveRateForDate(toRatePeriods(e.employee.payRates), date) : null;
     const approved = e.status === "APPROVED" || e.status === "CORRECTED";
+    // Godkänd tid bär den timlön som gällde vid godkännandet (payRateId). Annan tid räknas preliminärt med dagens gällande nivå för dagen.
+    const rate: RatePeriod | null = e.employee.hourlyPaid ? resolveEntryRate(toRatePeriods(e.employee.payRates), date, approved ? e.payRateId : null) : null;
     return {
       entryId: e.id,
       employeeId: e.employeeId,
@@ -372,7 +374,7 @@ export async function correctWorkEntry(db: PrismaClient, actor: Actor, entryId: 
       await notify(tx, {
         userIds: [e.employee.userId],
         type: "WORKTIME_CORRECTED",
-        title: `Din arbetstid ${dbDateToString(e.workDate)} har korrigerats`,
+        title: `Din arbetstid ${formatDayShort(dbDateToString(e.workDate))} har korrigerats`,
         body: `${formatTime(prevStart)}–${formatTime(prevEnd)} (${e.registeredMinutes} min) → ${formatTime(startedAt)}–${formatTime(endedAt)} (${registeredMinutes} min). Anledning: ${reason}`,
         linkPath: "/bollplockare/timmar",
         entityType: "WorkTimeEntry",

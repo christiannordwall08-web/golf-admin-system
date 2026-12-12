@@ -21,7 +21,8 @@ export type CalendarShift = {
   employeeIsAdmin?: boolean;
   originalEmployeeName?: string | null;
   phase: ShiftPhase;
-  approvalStatus: "PENDING" | "APPROVED" | "CHANGE_REQUESTED" | "APPROVED_AFTER_SWAP";
+  /** Utelämnas när bekräftelsen inte är känd eller inte ska visas (t.ex. kollegors pass i Vem jobbar). */
+  approvalStatus?: "PENDING" | "APPROVED" | "CHANGE_REQUESTED" | "APPROVED_AFTER_SWAP";
   publicationStatus?: "DRAFT" | "PUBLISHED";
   /** Pass utan fast sluttid (bollplockare): visar "in från HH.mm" i stället för ett tidsintervall. */
   openEnded?: boolean;
@@ -212,7 +213,7 @@ export function ScheduleCalendar({
                       {showCategory ? <CategoryBadge category={s.category} /> : null}
                       <span className="flex flex-wrap gap-1.5">
                         {s.publicationStatus ? <DraftBadge publicationStatus={s.publicationStatus} /> : null}
-                        <ApprovalBadge status={s.approvalStatus} />
+                        {s.approvalStatus ? <ApprovalBadge status={s.approvalStatus} /> : null}
                         {s.phase !== "UPCOMING" ? <PhaseBadge phase={s.phase} /> : null}
                       </span>
                       {s.originalEmployeeName ? (

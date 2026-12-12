@@ -31,7 +31,7 @@ import { addWorkplace, setEmploymentStatus } from "@/server/services/employee-ad
 import { listMyNotifications } from "@/server/services/notifications";
 import { changeOwnPassword } from "@/server/services/own-account";
 import { approveMyShift } from "@/server/services/shift-response";
-import { approveAllCleanEntries, getPayrollMonth, lockPayrollMonth, registerScheduledTime, reopenPayrollMonth } from "@/server/services/payroll";
+import { approveAllCleanEntries, getPayrollMonth, listShiftsWithoutTime, lockPayrollMonth, registerScheduledTime, reopenPayrollMonth, resolveShiftWithoutTime } from "@/server/services/payroll";
 import { copyShifts } from "@/server/services/schedule-copy";
 import { cancelShift, createShift, publishShifts } from "@/server/services/shifts";
 import { changeHourlyRate } from "@/server/services/pay-rates";
@@ -817,6 +817,14 @@ async function monthEnd() {
   const early = await attempt("Månadsslut", "låsning", () => lockPayrollMonth(db, adam(), MONTH, now).then(() => "låst", (e: Error) => e.message));
   if (stillOpen.length > 0) check("Månadsslut", typeof early === "string" && /kan inte låsas/.test(early), "låsning vägras med tydlig förklaring så länge något är ogodkänt", `låsning gav: ${early}`);
   if (stillOpen.length > 0) for (const e of stillOpen) await approveWorkEntry(db, adam(), e.entryId, now).catch((err) => R.note("bug", "Månadsslut", `kunde inte godkänna ${e.employeeName} ${e.workDate}: ${err.message}`));
+  // ett publicerat pass där ingen checkade in saknar tid: låsningen ska vägra tills Admin sagt vad som gäller
+  const noTime = await listShiftsWithoutTime(db, adam(), { from: FIRST, to: LAST }, now);
+  if (noTime.length > 0) {
+    R.note("better", "Månadsslut", `${noTime.length} pass saknade tid (${noTime.map((x) => `${x.employeeName} ${x.date}`).join(", ")})`);
+    const refused = await attempt("Månadsslut", "låsning med pass utan tid", () => lockPayrollMonth(db, adam(), MONTH, now).then(() => "låst", (e: Error) => e.message));
+    check("Månadsslut", typeof refused === "string" && /saknar tid/.test(refused), "låsning vägras så länge ett pass saknar tid", `låsning gav: ${refused}`);
+    for (const x of noTime) await resolveShiftWithoutTime(db, adam(), { shiftId: x.shiftId, didNotWork: true, now }).catch((err) => R.note("bug", "Månadsslut", `kunde inte markera ${x.employeeName} ${x.date} som ej arbetat: ${err.message}`));
+  }
   const locked = (await getPayrollMonth(db, MONTH.year, MONTH.month)).status === "LOCKED" ? { already: true } : await attempt("Månadsslut", "lås månaden", () => lockPayrollMonth(db, adam(), MONTH, addMin(now, 10)));
   const month = await getPayrollMonth(db, MONTH.year, MONTH.month);
   check("Månadsslut", month.status === "LOCKED", `månaden låst: ${month.totalApprovedMinutes} min, ${((month.totalCompensationOre ?? 0) / 100).toLocaleString("sv-SE")} kr`, "månaden gick inte att låsa");
@@ -1008,7 +1016,7 @@ async function afterMonthFeatures() {
   R.count("justeringar i låst månad", adjustments.length);
 
   // ---- Tvåfaktor för admin
-  const setup = await attempt("Tvåfaktor", "starta", () => startTwoFactorSetup(db, P.adam.userId));
+  const setup = await attempt("Tvåfaktor", "starta", () => startTwoFactorSetup(db, P.adam.userId, P.adam.code));
   if (setup) {
     await mustReject("Tvåfaktor", "fel kod vid uppsättning", () => confirmTwoFactorSetup(db, P.adam.userId, "000000", now), /./);
     const done = await attempt("Tvåfaktor", "bekräfta", () => confirmTwoFactorSetup(db, P.adam.userId, totpCode(setup.secret, stepOf(now)), now));

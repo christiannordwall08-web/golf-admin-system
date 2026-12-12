@@ -17,7 +17,7 @@ export function OvertimeForm({ category, shifts }: { category: WorkCategory; shi
       {state.ok ? <Notice tone="success">{state.ok}</Notice> : null}
       <div>
         <Label htmlFor="ot-shift">Vilket pass?</Label>
-        <select id="ot-shift" name="shiftId" required defaultValue="" className="h-11 w-full rounded-lg border border-line bg-white px-3 text-base sm:h-10 sm:text-sm">
+        <select id="ot-shift" name="shiftId" required defaultValue="" className="h-11 w-full rounded-lg border border-field bg-white px-3 text-base sm:h-10 sm:text-sm">
           <option value="" disabled>Välj pass…</option>
           {shifts.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
         </select>

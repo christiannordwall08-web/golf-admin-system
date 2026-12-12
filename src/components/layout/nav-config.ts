@@ -30,6 +30,8 @@ export type NavItem = {
   group?: string;
   /** Andra sökvägar som hör till samma menyval (flikar): menyvalet markeras även där. */
   also?: string[];
+  /** Flikar som visas överst på alla sidor som hör till posten (så att menyn kan vara kort). */
+  tabs?: { href: string; label: string }[];
 };
 
 /**
@@ -52,20 +54,36 @@ export const NAV_BY_ROLE: Record<UserRole, NavItem[]> = {
     { href: "/admin/schema", label: "Schema", icon: "calendar" },
     { href: "/admin/chatt", label: "Chatt", icon: "chat" },
     { href: "/admin/passbyten", label: "Förfrågningar", icon: "swap", also: ["/admin/ledighet", "/admin/lediga-pass"] },
-    { href: "/admin/bollplockare", label: "Bollplockare", icon: "pin", group: "Rangen" },
-    { href: "/admin/bollplockare/installningar", label: "Rangens inställningar", icon: "settings", also: ["/admin/bollplockare/skylt"] },
-    { href: "/admin/rapporter", label: "Godkänn tid & lön", icon: "report", group: "Lön och kontroll" },
+    {
+      href: "/admin/bollplockare",
+      label: "Rangen",
+      icon: "pin",
+      tabs: [
+        { href: "/admin/bollplockare", label: "Idag" },
+        { href: "/admin/bollplockare/planering", label: "Planera dagar" },
+        { href: "/admin/bollplockare/skylt", label: "Skylt" },
+        { href: "/admin/bollplockare/installningar", label: "Inställningar" },
+      ],
+    },
+    { href: "/admin/rapporter", label: "Godkänn tid och lön", icon: "report", group: "Lön och kontroll" },
     { href: "/admin/dagsavslut", label: "Dagsavslut", icon: "camera" },
-    { href: "/admin/statistik", label: "Statistik", icon: "chart" },
-    { href: "/admin/ekonomi", label: "Ekonomi", icon: "chart" },
+    {
+      href: "/admin/ekonomi",
+      label: "Ekonomi",
+      icon: "chart",
+      tabs: [
+        { href: "/admin/ekonomi", label: "Översikt" },
+        { href: "/admin/statistik", label: "Jämför perioder" },
+      ],
+    },
     { href: "/admin/logg", label: "Ändringslogg", icon: "report" },
-    { href: "/admin/konto", label: "Mitt konto", icon: "user", group: "Du" },
+    { href: "/admin/konto", label: "Mitt konto", icon: "user" },
   ],
   GOLFSHOP: [
     { href: "/golfshop", label: "Start", icon: "dashboard" },
     { href: "/golfshop/schema", label: "Schema", icon: "calendar", also: ["/golfshop/lag"] },
-    { href: "/golfshop/byten", label: "Byta eller ta pass", icon: "swap", also: ["/golfshop/lediga-pass"] },
-    { href: "/golfshop/ledighet", label: "Önskemål & ledighet", icon: "calendar" },
+    { href: "/golfshop/byten", label: "Passbyten", icon: "swap", also: ["/golfshop/lediga-pass"] },
+    { href: "/golfshop/ledighet", label: "Önskemål och ledighet", icon: "calendar" },
     { href: "/golfshop/timmar", label: "Mina timmar", icon: "clock" },
     { href: "/golfshop/dagsavslut", label: "Dagsavslut", icon: "camera" },
     { href: "/golfshop/chatt", label: "Chatt", icon: "chat" },
@@ -74,8 +92,8 @@ export const NAV_BY_ROLE: Record<UserRole, NavItem[]> = {
   BOLLPLOCKARE: [
     { href: "/bollplockare", label: "Start", icon: "dashboard" },
     { href: "/bollplockare/schema", label: "Schema", icon: "calendar", also: ["/bollplockare/lag"] },
-    { href: "/bollplockare/byten", label: "Byta pass", icon: "swap" },
-    { href: "/bollplockare/ledighet", label: "Önskemål & ledighet", icon: "calendar" },
+    { href: "/bollplockare/byten", label: "Passbyten", icon: "swap" },
+    { href: "/bollplockare/ledighet", label: "Önskemål och ledighet", icon: "calendar" },
     { href: "/bollplockare/timmar", label: "Mina timmar", icon: "clock" },
     { href: "/bollplockare/chatt", label: "Chatt", icon: "chat" },
     { href: "/bollplockare/profil", label: "Min profil", icon: "user" },

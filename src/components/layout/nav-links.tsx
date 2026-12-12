@@ -48,7 +48,7 @@ export function NavLinks({ items, onNavigate }: { items: NavItem[]; onNavigate?:
   const rootHref = items[0]?.href;
   const matches = (href: string) => (href === rootHref ? pathname === href : pathname === href || pathname.startsWith(`${href}/`));
   // Bara den mest specifika posten markeras (annars lyser både "Bollplockare" och "Rangens inställningar"). Flikar räknas med via `also`.
-  const specificity = (i: NavItem) => Math.max(-1, ...[i.href, ...(i.also ?? [])].filter(matches).map((h) => h.length));
+  const specificity = (i: NavItem) => Math.max(-1, ...[i.href, ...(i.also ?? []), ...(i.tabs?.map((t) => t.href) ?? [])].filter(matches).map((h) => h.length));
   const activeHref = items.filter((i) => !i.soon && specificity(i) >= 0).sort((a, b) => specificity(b) - specificity(a))[0]?.href;
 
   return (

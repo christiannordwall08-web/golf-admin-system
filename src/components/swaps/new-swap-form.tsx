@@ -96,7 +96,7 @@ export function NewSwapForm({ category, shifts, colleagues, colleagueShifts, shi
 
       <div>
         <Label htmlFor="reason">{messageLabel}</Label>
-        <textarea id="reason" name="reason" required minLength={3} maxLength={500} rows={3} className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm" placeholder="Kort förklaring, till exempel varför du inte kan jobba" />
+        <textarea id="reason" name="reason" required minLength={3} maxLength={500} rows={3} className="w-full rounded-lg border border-field bg-white px-3 py-2 text-sm" placeholder="Kort förklaring, till exempel varför du inte kan jobba" />
       </div>
 
       <p className="text-xs text-ink-muted">

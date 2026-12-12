@@ -16,6 +16,7 @@ import { createEmployeeAccount, resetPersonalCode } from "@/server/services/acco
 import { createLoginSlip } from "@/server/services/login-slips";
 import { qrSvg } from "@/lib/qr";
 import { getAppOrigin } from "@/server/app-origin";
+import { reviewBackPath } from "@/domain/review-back";
 import { formatDateLong } from "@/domain/time";
 
 /** Server Actions för Admins bollplockarfunktioner. Behörighet kontrolleras först, reglerna ligger i tjänsterna. */
@@ -37,7 +38,8 @@ async function guard<T>(permission: Parameters<typeof requirePermission>[0], run
 
 /** Admin byter koden på skylten. Den gamla koden slutar fungera direkt och skylten måste skrivas ut på nytt. */
 export async function rotateQrAction(): Promise<void> {
-  await guard("range:configure", (actor) => rotateQrToken(getDb(), actor));
+  const r = await guard("range:configure", (actor) => rotateQrToken(getDb(), actor));
+  if (!r.ok) redirect(`/admin/bollplockare/installningar?fel=${encodeURIComponent(r.error)}`);
   revalidatePath("/admin/bollplockare/installningar");
   revalidatePath("/admin/bollplockare/skylt");
   redirect("/admin/bollplockare/skylt?ny=1");
@@ -78,16 +80,21 @@ export async function setOverrideAction(_prev: FormState, formData: FormData): P
 }
 
 export async function removeOverrideAction(formData: FormData): Promise<void> {
-  await guard("range:configure", (actor) => removeDayOverride(getDb(), actor, field(formData, "date")));
+  const r = await guard("range:configure", (actor) => removeDayOverride(getDb(), actor, field(formData, "date")));
+  if (!r.ok) redirect(`/admin/bollplockare/installningar?fel=${encodeURIComponent(r.error)}`);
   revalidatePath("/admin/bollplockare/installningar");
 }
 
 export async function approveEntryAction(formData: FormData): Promise<void> {
   const id = field(formData, "id");
-  await guard("worktime:approve", (actor) => approveWorkEntry(getDb(), actor, id));
+  const r = await guard("worktime:approve", (actor) => approveWorkEntry(getDb(), actor, id));
+  if (!r.ok) {
+    const back = reviewBackPath(field(formData, "back"));
+    redirect(`/admin/bollplockare/pass/${id}?fel=${encodeURIComponent(r.error)}${back ? `&tillbaka=${encodeURIComponent(back)}` : ""}`);
+  }
   revalidatePath("/admin/bollplockare");
   revalidatePath("/admin/rapporter");
-  redirect(field(formData, "back") || `/admin/bollplockare/pass/${id}`);
+  redirect(reviewBackPath(field(formData, "back")) ?? `/admin/bollplockare/pass/${id}`);
 }
 
 export async function correctEntryAction(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -117,6 +124,8 @@ export async function correctEntryAction(_prev: FormState, formData: FormData): 
   if (!r.ok) return { error: r.error };
   revalidatePath(`/admin/bollplockare/pass/${id}`);
   revalidatePath("/admin/rapporter");
+  const back = reviewBackPath(field(formData, "back"));
+  if (back) redirect(back); // tillbaka till listan man kom ifrån
   return { ok: `Korrigerat. Registrerad tid är nu ${r.value.registeredMinutes} min. Bollplockaren har fått en notis.` };
 }
 

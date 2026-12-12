@@ -1,3 +1,4 @@
+import { pillClass } from "@/components/ui/pill";
 import { Bell } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Card } from "@/components/ui/card";
@@ -14,13 +15,13 @@ import { markAllReadAction } from "./actions";
 export async function NotificationsPage({ userId, basePath, important = false }: { userId: string; basePath?: string; important?: boolean }) {
   const items = await listMyNotifications(getDb(), userId, 50, { hideRoutine: important });
   const unread = await countMyUnread(getDb(), userId); // alla olästa, inte bara de som ryms på sidan
-  const chip = (active: boolean) => (active ? "rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white" : "rounded-full border border-line bg-white px-3.5 py-1.5 text-sm font-medium text-ink-muted hover:bg-brand-50");
+  const chip = pillClass;
   return (
     <>
       {basePath ? (
         <div className="mb-3 flex gap-2" role="navigation" aria-label="Filter">
           <Link href={basePath} className={chip(!important)} aria-current={!important ? "page" : undefined}>Alla</Link>
-          <Link href={`${basePath}?visa=viktiga`} className={chip(important)} aria-current={important ? "page" : undefined}>Utan in- och utklockningar</Link>
+          <Link href={`${basePath}?visa=viktiga`} className={chip(important)} aria-current={important ? "page" : undefined}>Utan incheckningar och utcheckningar</Link>
         </div>
       ) : null}
       <PageHeader

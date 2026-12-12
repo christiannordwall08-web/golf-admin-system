@@ -18,7 +18,7 @@ export function OvertimeDecisionRow({ id, name, label, minutes, note }: { id: st
         <span className="first-letter:uppercase">{label}</span>
         <span className="font-medium">{minutes} min extra</span>
       </div>
-      {note ? <p className="text-ink-muted italic">{note}</p> : null}
+      {note ? <p className="max-w-full break-words [overflow-wrap:anywhere] text-ink-muted italic">{note}</p> : null}
       {state.error ? <Notice tone="danger">{state.error}</Notice> : null}
       {state.ok ? <Notice tone="success">{state.ok}</Notice> : null}
       {state.ok ? null : (

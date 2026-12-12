@@ -48,7 +48,7 @@ export function ChatComposer({ channelId, base }: { channelId: string; base: str
           maxLength={2000}
           required
           placeholder="Skriv ett meddelande…"
-          className="min-h-11 flex-1 resize-y rounded-xl border border-line bg-white px-3 py-2 text-sm shadow-xs focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
+          className="min-h-11 flex-1 resize-y rounded-xl border border-field bg-white px-3 py-2 text-sm shadow-xs focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();

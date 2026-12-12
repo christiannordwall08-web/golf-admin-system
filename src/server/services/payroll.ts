@@ -1,16 +1,17 @@
 import { compensationOre } from "@/domain/money";
-import { resolveRateForDate } from "@/domain/pay-rates";
+import { resolveEntryRate, resolveRateForDate } from "@/domain/pay-rates";
 import { can } from "@/domain/roles";
-import { addDaysToDateString, dateStringToDbDate, dbDateToString, formatMonthYear, localToInstant, minutesBetween } from "@/domain/time";
+import { addDaysToDateString, dateStringToDbDate, dbDateToString, formatMonthYear, localToInstant, minutesBetween, stockholmDateOf } from "@/domain/time";
 import { approveWorkEntry } from "@/modules/bollplockare/server/reports";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
-import { ConflictError, ForbiddenError, ValidationError } from "@/server/errors";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { fullName, toRatePeriods } from "@/server/queries/mappers";
 import { unpaidBreakFor } from "@/domain/time-rules";
 import { isMonthLocked } from "./month-lock";
 import { notify } from "./notifications";
 import type { Actor } from "./pay-rates";
+import { applyDueEmploymentEnds } from "./employee-admin";
 import { getTimeRules } from "./time-rules";
 
 /**
@@ -109,6 +110,180 @@ export async function registerScheduledTime(
   return { created, skippedLocked };
 }
 
+let lastScheduledRun = 0;
+
+/**
+ * Golfshopens tid läggs in automatiskt när passet är slut. Den här körs när någon öppnar en sida där tiden syns (Admins tid och lön,
+ * översikten, personalens Mina timmar) och är billig: högst en gång per minut, och bara de senaste 40 dagarna. I drift körs samma sak
+ * av den schemalagda kontrollen (/api/internal/sweeps), så tiden kommer in även när ingen har öppnat något. Idempotent.
+ */
+export async function maybeRegisterScheduledTime(db: PrismaClient, now: Date = new Date()): Promise<void> {
+  if (now.getTime() - lastScheduledRun < 60_000 && now.getTime() >= lastScheduledRun) return;
+  lastScheduledRun = now.getTime();
+  const today = stockholmDateOf(now);
+  try {
+    await registerScheduledTime(db, null, { from: addDaysToDateString(today, -41), to: addDaysToDateString(today, 1) }, now);
+    await applyDueEmploymentEnds(db, now); // anställningar vars slutdatum passerat spärras
+  } catch {
+    lastScheduledRun = 0; // försök igen vid nästa sidvisning
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pass som saknar tid
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type ShiftWithoutTime = {
+  shiftId: string;
+  employeeId: string;
+  employeeName: string;
+  category: "GOLFSHOP" | "BOLLPLOCKARE";
+  date: string;
+  startsAt: Date;
+  endsAt: Date;
+};
+
+/** Pass som har passerat men saknar tid, för personer med timlön: inget är incheckat/registrerat och Admin har inte sagt "jobbade inte". */
+function missingTimeWhere(from: string, to: string, now: Date) {
+  return {
+    publicationStatus: "PUBLISHED" as const,
+    cancelledAt: null,
+    workStatus: { notIn: ["CANCELLED" as const, "ABSENT" as const] },
+    localDate: { gte: dateStringToDbDate(from), lte: dateStringToDbDate(to) },
+    endsAt: { lte: now },
+    workTimeEntry: null,
+    assignedEmployee: { hourlyPaid: true },
+  };
+}
+
+/** Antal pass utan tid i intervallet (för "Att göra" och för låsningen). Detekteras via Shift, eftersom ett pass utan incheckning inte har någon registrering. */
+export async function countShiftsWithoutTime(db: DbClient, input: { from: string; to: string }, now: Date = new Date()): Promise<number> {
+  return db.shift.count({ where: missingTimeWhere(input.from, input.to, now) });
+}
+
+export async function listShiftsWithoutTime(db: DbClient, actor: Actor, input: { from: string; to: string }, now: Date = new Date()): Promise<ShiftWithoutTime[]> {
+  if (!can(actor.role, "worktime:read:all")) throw new ForbiddenError("Endast Admin ser pass som saknar tid.");
+  const rows = await db.shift.findMany({
+    where: missingTimeWhere(input.from, input.to, now),
+    select: { id: true, category: true, localDate: true, startsAt: true, endsAt: true, assignedEmployee: { select: { id: true, firstName: true, lastName: true } } },
+    orderBy: [{ startsAt: "asc" }, { id: "asc" }],
+  });
+  return rows.map((r) => ({ shiftId: r.id, employeeId: r.assignedEmployee.id, employeeName: fullName(r.assignedEmployee), category: r.category, date: dbDateToString(r.localDate), startsAt: r.startsAt, endsAt: r.endsAt }));
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const MAX_MANUAL_MINUTES = 16 * 60;
+
+/**
+ * Admin bestämmer vad som gäller för ett pass som saknar tid: antingen anger start och slut och godkänner ("Godkänn"), eller markerar
+ * att personen inte jobbade (passet blir frånvaro och ger ingen tid). Inlagd tid får källa ADMIN_MANUAL och godkänns i samma steg av den Admin som lägger in den; det loggas med vem och när. Bara i en öppen månad. Ingen automatisk betalning eller avdrag uppstår av detta.
+ */
+export async function resolveShiftWithoutTime(
+  db: PrismaClient,
+  actor: Actor,
+  input: { shiftId: string; didNotWork: boolean; startTime?: string; endTime?: string; now?: Date },
+): Promise<{ result: "ADDED" | "NOT_WORKED"; minutes: number }> {
+  if (!can(actor.role, "worktime:approve")) throw new ForbiddenError("Endast Admin får lägga till tid.");
+  const now = input.now ?? new Date();
+  const shift = await db.shift.findUnique({ where: { id: input.shiftId }, include: { workTimeEntry: { select: { id: true } }, assignedEmployee: { select: { id: true, hourlyPaid: true, payRates: true } } } });
+  if (!shift) throw new NotFoundError("Passet finns inte.");
+  const date = dbDateToString(shift.localDate);
+  if (await isMonthLocked(db, Number(date.slice(0, 4)), Number(date.slice(5, 7)))) throw new ConflictError("Månaden är låst. Ändringar görs som en justering i den låsta rapporten.");
+  if (shift.workTimeEntry) throw new ConflictError("Passet har redan en tid. Ladda om sidan.");
+  if (shift.publicationStatus !== "PUBLISHED" || shift.cancelledAt || shift.workStatus === "CANCELLED") throw new ValidationError("Passet är inte publicerat eller är inställt.");
+  if (shift.workStatus === "ABSENT") throw new ConflictError("Passet är redan markerat som ej arbetat.");
+  if (shift.endsAt > now) throw new ValidationError("Passet är inte slut än.");
+
+  if (input.didNotWork) {
+    await db.$transaction(async (tx) => {
+      const { count } = await tx.shift.updateMany({ where: { id: shift.id, workTimeEntry: null, workStatus: { notIn: ["ABSENT", "CANCELLED"] } }, data: { workStatus: "ABSENT" } });
+      if (count === 0) throw new ConflictError("Passet ändrades just nu. Ladda om sidan.");
+      await writeAudit(tx, { actorId: actor.id, action: "SHIFT_MARKED_NOT_WORKED", entityType: "Shift", entityId: shift.id, before: { workStatus: shift.workStatus }, after: { workStatus: "ABSENT" }, metadata: { date, employeeId: shift.assignedEmployeeId } });
+    });
+    return { result: "NOT_WORKED", minutes: 0 };
+  }
+
+  if (!shift.assignedEmployee.hourlyPaid) throw new ValidationError("Personen har inte timlön, så ingen tid läggs in.");
+  const startTime = input.startTime?.trim() ?? "";
+  const endTime = input.endTime?.trim() ?? "";
+  if (!HHMM.test(startTime) || !HHMM.test(endTime)) throw new ValidationError("Ange start och slut som klockslag, till exempel 09:00 och 15:30.");
+  const startedAt = localToInstant(date, startTime);
+  let endedAt = localToInstant(date, endTime);
+  if (endedAt <= startedAt) endedAt = localToInstant(addDaysToDateString(date, 1), endTime); // pass över midnatt
+  const minutes = minutesBetween(startedAt, endedAt);
+  if (minutes < 1) throw new ValidationError("Slut måste vara efter start.");
+  if (minutes > MAX_MANUAL_MINUTES) throw new ValidationError("Ett pass får vara högst 16 timmar.");
+  if (endedAt > now) throw new ValidationError("Sluttiden kan inte ligga i framtiden.");
+
+  const rate = shift.assignedEmployee.hourlyPaid ? resolveRateForDate(toRatePeriods(shift.assignedEmployee.payRates), date) : null;
+  await db.$transaction(async (tx) => {
+    try {
+      const entry = await tx.workTimeEntry.create({
+        data: {
+          shiftId: shift.id,
+          employeeId: shift.assignedEmployeeId,
+          workDate: shift.localDate,
+          category: shift.category,
+          source: "ADMIN_MANUAL",
+          // Admin som lägger in tiden godkänner den i samma steg (en knapp, "Godkänn"). Det loggas med vem och när.
+          status: "APPROVED",
+          approvedMinutes: minutes,
+          approvedAt: now,
+          approvedById: actor.id,
+          payRateId: rate?.id ?? null,
+          scheduledStartsAt: shift.startsAt,
+          scheduledEndsAt: shift.endsAt,
+          scheduledMinutes: minutesBetween(shift.startsAt, shift.endsAt),
+          registeredStartsAt: startedAt,
+          registeredEndsAt: endedAt,
+          registeredMinutes: minutes,
+        },
+      });
+      await writeAudit(tx, {
+        actorId: actor.id,
+        action: "WORKTIME_ADDED_BY_ADMIN",
+        entityType: "WorkTimeEntry",
+        entityId: entry.id,
+        after: { source: "ADMIN_MANUAL", status: "APPROVED", approvedMinutes: minutes, registeredMinutes: minutes, startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString() },
+        metadata: { date, shiftId: shift.id, employeeId: shift.assignedEmployeeId },
+      });
+    } catch (e) {
+      if ((e as { code?: string }).code === "P2002") throw new ConflictError("Passet har redan en tid. Ladda om sidan.");
+      throw e;
+    }
+  });
+  return { result: "ADDED", minutes };
+}
+
+/**
+ * Avslutade månader (de tre senaste) som har tid men inte är låsta, till "Att göra" på översikten.
+ * `toApprove` = tider som väntar på godkännande, `missingTime` = pass utan tid. En månad utan någon tid alls tas inte med.
+ */
+export async function getMonthsToClose(db: DbClient, now: Date = new Date()): Promise<{ year: number; month: number; toApprove: number; missingTime: number }[]> {
+  const today = stockholmDateOf(now);
+  let year = Number(today.slice(0, 4));
+  let month = Number(today.slice(5, 7));
+  const out: { year: number; month: number; toApprove: number; missingTime: number }[] = [];
+  for (let i = 0; i < 3; i++) {
+    month -= 1;
+    if (month === 0) {
+      month = 12;
+      year -= 1;
+    }
+    if (await isMonthLocked(db, year, month)) continue;
+    const { first, last } = payrollMonthRange(year, month);
+    const range = { workDate: { gte: dateStringToDbDate(first), lte: dateStringToDbDate(last) } };
+    const [entries, toApprove, missingTime] = await Promise.all([
+      db.workTimeEntry.count({ where: range }),
+      db.workTimeEntry.count({ where: { ...range, status: "PRELIMINARY" } }),
+      countShiftsWithoutTime(db, { from: first, to: last }, now),
+    ]);
+    if (entries === 0 && missingTime === 0) continue;
+    out.push({ year, month, toApprove, missingTime });
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Massgodkännande
 // ---------------------------------------------------------------------------------------------------------------------
@@ -190,6 +365,9 @@ export async function lockPayrollMonth(db: PrismaClient, actor: Actor, input: { 
   if (now < localToInstant(nextFirst, "00:00")) throw new ValidationError("Månaden är inte slut än och kan inte låsas.");
   if (await isMonthLocked(db, year, month)) throw new ConflictError("Månaden är redan låst.");
 
+  const missingTime = await countShiftsWithoutTime(db, { from: first, to: last }, now);
+  if (missingTime > 0) throw new ValidationError(`Månaden kan inte låsas: ${missingTime} pass saknar tid. Godkänn en tid för passet eller markera att personen inte jobbade.`);
+
   const entries = await db.workTimeEntry.findMany({
     where: { workDate: { gte: dateStringToDbDate(first), lte: dateStringToDbDate(last) } },
     include: { employee: { include: { payRates: true } }, shift: { select: { originalEmployee: { select: { firstName: true, lastName: true } }, originalEmployeeId: true } } },
@@ -207,7 +385,7 @@ export async function lockPayrollMonth(db: PrismaClient, actor: Actor, input: { 
   const missingRate = new Set<string>();
   const lines = approved.flatMap((e) => {
     if (!e.employee.hourlyPaid) return []; // fast lön eller ingår inte i timlön: ingen ersättningsrad
-    const rate = resolveRateForDate(toRatePeriods(e.employee.payRates), dbDateToString(e.workDate));
+    const rate = resolveEntryRate(toRatePeriods(e.employee.payRates), dbDateToString(e.workDate), e.payRateId);
     if (!rate) {
       missingRate.add(fullName(e.employee));
       return [];
@@ -261,7 +439,7 @@ export async function lockPayrollMonth(db: PrismaClient, actor: Actor, input: { 
         userIds: [key.slice(0, key.length - p.category.length)],
         type: "PAYROLL_REPORT_READY",
         title: `Din tid för ${formatMonthYear(year, month)} är klar`,
-        body: `Godkänd tid: ${Math.floor(p.minutes / 60)} h ${p.minutes % 60} min. Admin har stängt månaden för lön.`,
+        body: `Godkänd tid: ${Math.floor(p.minutes / 60)} h ${p.minutes % 60} min. Admin har låst månaden.`,
         linkPath: `/${p.category === "BOLLPLOCKARE" ? "bollplockare" : "golfshop"}/timmar?m=${year}-${String(month).padStart(2, "0")}`,
         entityType: "MonthlyPayrollReport",
         entityId: report.id,

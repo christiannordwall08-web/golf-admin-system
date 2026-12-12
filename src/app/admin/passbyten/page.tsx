@@ -26,7 +26,7 @@ function SwapList({ items, quick = false }: { items: SwapRow[]; quick?: boolean 
           <Link href={`/admin/passbyten/${r.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-sm hover:bg-brand-50/50">
             <span className="min-w-32 font-medium first-letter:uppercase">{formatDateLong(localToInstant(r.shiftDate, "12:00"))} <span className="font-normal text-ink-muted">· {r.shiftTime}</span></span>
             <span className="text-ink-muted">{CATEGORY_LABEL[r.category]} · {r.requester}{r.colleague ? ` → ${r.colleague}` : ""} · {KIND[r.kind]}{r.counterDate ? ` · mot ${formatDateLong(localToInstant(r.counterDate, "12:00"))}` : ""}</span>
-            {quick ? null : <span className="ml-auto"><SwapStatusBadge status={r.status} /></span>}
+            {quick ? null : <span className="ml-auto"><SwapStatusBadge status={r.status} kind={r.kind} /></span>}
           </Link>
           {quick ? (
             <div className="flex items-center gap-2 px-4 pb-3 text-sm">

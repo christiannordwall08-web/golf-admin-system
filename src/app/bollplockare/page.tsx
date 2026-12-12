@@ -91,10 +91,9 @@ export default async function BollplockareHome() {
         </CardContent>
       </Card>
 
-      <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Link href="/bollplockare/schema" className={buttonVariants({ variant: "secondary", size: "lg" })}>Mitt schema</Link>
-        <Link href="/bollplockare/byten" className={buttonVariants({ variant: "secondary", size: "lg" })}>Be någon ta mitt pass</Link>
-        <Link href="/bollplockare/ledighet" className={buttonVariants({ variant: "secondary", size: "lg" })}>Jag kan inte jobba</Link>
+      {/* Mitt schema och Ledighet finns i menyn; här bara den handling som inte syns där. */}
+      <div className="mt-6">
+        <Link href="/bollplockare/byten/ny" className={buttonVariants({ variant: "secondary", size: "lg", className: "w-full sm:w-auto" })}>Jag kan inte jobba mitt pass</Link>
       </div>
     </div>
   );

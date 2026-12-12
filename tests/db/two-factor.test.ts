@@ -26,7 +26,7 @@ beforeEach(async () => {
 /** En administratör med påslagen tvåfaktor. Returnerar hemligheten och återställningskoderna. */
 async function adminWith2fa() {
   const admin = await makeAdmin(db, "Adam Admin");
-  const setup = await startTwoFactorSetup(db, admin.id);
+  const setup = await startTwoFactorSetup(db, admin.id, TEST_PASSWORD);
   const { recoveryCodes } = await confirmTwoFactorSetup(db, admin.id, totpCode(setup.secret, stepOf(T0)), T0);
   return { admin, secret: setup.secret, recoveryCodes };
 }
@@ -35,7 +35,7 @@ const login = (email: string, now: Date) => authenticate(db, { email, password: 
 describe("slå på tvåfaktor", () => {
   it("hemligheten sparas krypterad, aktiveras först med en riktig kod, och ger 10 återställningskoder som bara finns som hashar", async () => {
     const admin = await makeAdmin(db);
-    const setup = await startTwoFactorSetup(db, admin.id);
+    const setup = await startTwoFactorSetup(db, admin.id, TEST_PASSWORD);
     expect(setup.uri).toContain(`secret=${setup.secret}`);
     expect(await getTwoFactorStatus(db, admin.id)).toMatchObject({ enabled: false, setupPending: true });
     const stored = await db.user.findUniqueOrThrow({ where: { id: admin.id } });
@@ -54,12 +54,22 @@ describe("slå på tvåfaktor", () => {
     expect(after.totpRecoveryHashes.some((h) => recoveryCodes.some((c) => h.includes(c)))).toBe(false);
     expect(await db.auditLog.count({ where: { action: "TWO_FACTOR_ENABLED", actorId: admin.id } })).toBe(1);
     expect(JSON.stringify(await db.auditLog.findMany())).not.toContain(setup.secret); // aldrig hemligheten i loggen
-    await expect(startTwoFactorSetup(db, admin.id)).rejects.toBeInstanceOf(ValidationError); // redan på
+    await expect(startTwoFactorSetup(db, admin.id, TEST_PASSWORD)).rejects.toBeInstanceOf(ValidationError); // redan på
+  });
+
+  it("kräver lösenordet för att börja: fel eller saknat lösenord ger ingen hemlighet och räknas som felaktigt försök", async () => {
+    const admin = await makeAdmin(db);
+    await expect(startTwoFactorSetup(db, admin.id, "fel-lösenord", T0)).rejects.toBeInstanceOf(ValidationError);
+    await expect(startTwoFactorSetup(db, admin.id, "", T0)).rejects.toBeInstanceOf(ValidationError);
+    const after = await db.user.findUniqueOrThrow({ where: { id: admin.id } });
+    expect([after.totpPendingEnc, after.totpEnabledAt]).toEqual([null, null]);
+    expect(after.failedLoginCount).toBe(2);
+    expect((await startTwoFactorSetup(db, admin.id, TEST_PASSWORD, T0)).secret).toBeTruthy();
   });
 
   it("bara administratörer kan slå på tvåfaktor", async () => {
     const emp = await makeEmployee(db, { firstName: "Eva", lastName: "Shop" });
-    await expect(startTwoFactorSetup(db, emp.user!.id)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(startTwoFactorSetup(db, emp.user!.id, TEST_PASSWORD)).rejects.toBeInstanceOf(ForbiddenError);
   });
 });
 
@@ -187,7 +197,7 @@ describe("saknad APP_SECRET i drift", () => {
     try {
       expect(await login(admin.email, at(60))).toMatchObject({ ok: false, reason: "TWO_FACTOR_UNAVAILABLE" });
       const other = await makeAdmin(db, "Ny");
-      await expect(startTwoFactorSetup(db, other.id)).rejects.toThrow(/APP_SECRET/);
+      await expect(startTwoFactorSetup(db, other.id, TEST_PASSWORD)).rejects.toThrow(/APP_SECRET/);
       // ett konto utan tvåfaktor kan fortfarande logga in
       expect(await login(other.email, at(60))).toMatchObject({ ok: true });
     } finally {

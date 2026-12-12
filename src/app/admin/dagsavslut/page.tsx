@@ -1,3 +1,5 @@
+import { pillClass } from "@/components/ui/pill";
+import { formatDayLong } from "@/domain/date-format";
 import { CalendarX, CheckCircle2, Folder, Wallet } from "lucide-react";
 import type { Metadata } from "next";
 import { MonthNav } from "@/components/layout/month-nav";
@@ -64,7 +66,7 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
           <input type="hidden" name="m" value={monthParam(ym)} />
           <div className="w-full sm:w-56">
             <Label htmlFor="ds-person">Person</Label>
-            <select id="ds-person" name="anstalld" defaultValue={person?.id ?? ""} className="h-11 w-full rounded-lg border border-line bg-white px-3 text-base sm:h-10 sm:text-sm">
+            <select id="ds-person" name="anstalld" defaultValue={person?.id ?? ""} className="h-11 w-full rounded-lg border border-field bg-white px-3 text-base sm:h-10 sm:text-sm">
               <option value="">Alla</option>
               {archive.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
@@ -89,7 +91,7 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
                       const active = key === monthParam(ym);
                       return (
                         <li key={key}>
-                          <Link href={`/admin/dagsavslut?m=${key}${person ? `&anstalld=${person.id}` : ""}`} aria-current={active ? "page" : undefined} className={active ? "rounded-full bg-brand-700 px-3 py-1.5 text-white" : "rounded-full border border-line px-3 py-1.5 hover:bg-brand-50"}>
+                          <Link href={`/admin/dagsavslut?m=${key}${person ? `&anstalld=${person.id}` : ""}`} aria-current={active ? "page" : undefined} className={pillClass(active)}>
                             <span className="first-letter:uppercase">{formatMonthYear(y.year, m.month).split(" ")[0]}</span> ({m.count}{m.newCount > 0 ? `, ${m.newCount} ogranskade` : ""})
                           </Link>
                         </li>
@@ -130,8 +132,7 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
             <Card key={day.date} className={`overflow-hidden ${focus === day.date ? "border-brand-400 ring-2 ring-brand-200" : ""}`}>
               <h2 className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-stone-50/70 px-5 py-3 text-sm font-semibold">
                 <Folder className="size-4 text-brand-700" aria-hidden />
-                <span className="first-letter:uppercase">{formatDateLong(localToInstant(day.date, "12:00"))}</span>
-                <span className="font-normal text-ink-muted">{day.date.replaceAll("-", "/")}</span>
+                <span className="first-letter:uppercase">{formatDayLong(day.date)}</span>
                 <span className="ml-auto tabular-nums">Dagens summa: {formatSek(day.dayTotalOre)}</span>
               </h2>
               <ul className="divide-y divide-line">
@@ -139,7 +140,7 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
                   <li key={c.id} className="flex flex-col gap-3 p-4 sm:flex-row">
                     <a href={`/api/dagsavslut/${c.id}/bild`} target="_blank" rel="noopener noreferrer" className="shrink-0" aria-label="Öppna bilden i full storlek">
                       {/* eslint-disable-next-line @next/next/no-img-element -- skyddad bild från vår egen inloggade route */}
-                      <img src={`/api/dagsavslut/${c.id}/bild`} alt={`Dagsavslut ${day.date} från ${c.employeeName}`} loading="lazy" className="h-40 w-full rounded-lg border border-line bg-stone-100 object-cover sm:w-56" />
+                      <img src={`/api/dagsavslut/${c.id}/bild`} alt={`Dagsavslut ${formatDayLong(day.date)} från ${c.employeeName}`} loading="lazy" className="h-40 w-full rounded-lg border border-line bg-stone-100 object-cover sm:w-56" />
                     </a>
                     <div className="min-w-0 flex-1 text-sm">
                       <p className="font-semibold">{c.employeeName}</p>

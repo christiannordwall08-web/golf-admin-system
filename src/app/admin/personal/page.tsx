@@ -1,3 +1,4 @@
+import { pillClass } from "@/components/ui/pill";
 import { Search, UserPlus } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -47,7 +48,7 @@ export default async function PersonnelPage({ searchParams }: { searchParams: Pr
         key={label}
         href={`/admin/personal?${qs}`}
         aria-current={active ? "page" : undefined}
-        className={active ? "rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white" : "rounded-full border border-line bg-white px-3.5 py-1.5 text-sm font-medium text-ink-muted hover:bg-brand-50"}
+        className={pillClass(active)}
       >
         {label}
       </Link>
@@ -107,7 +108,7 @@ export default async function PersonnelPage({ searchParams }: { searchParams: Pr
       <Notice tone="info" title="Så läses tabellen" className="mt-6">
         <b>Genomfört</b> = pass vars sluttid passerat, <b>Kommande</b> = återstående schemalagt i månaden (inkl. pågående).
         Det är tid enligt schema, inte godkänd arbetstid. <b>Prel. ersättning</b> räknas bara på genomförda pass med lönen som gällde
-        respektive dag. Godkännande och löneunderlag finns under Godkänn tid & lön.
+        respektive dag. Godkännande och löneunderlag finns under Godkänn tid och lön.
         {missingRate > 0 ? (
           <>
             {" "}

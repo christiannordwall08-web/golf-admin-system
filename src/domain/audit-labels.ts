@@ -93,6 +93,8 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   WORKTIME_APPROVED_IN_BULK: "Arbetstid godkänd i bulk",
   USER_CREATED: "Konto skapat",
   WORKTIME_CORRECTED: "Arbetstid korrigerad",
+  WORKTIME_ADDED_BY_ADMIN: "Arbetstid inlagd av Admin",
+  SHIFT_MARKED_NOT_WORKED: "Pass markerat som ej arbetat",
 };
 
 export const auditActionLabel = (action: string): string => AUDIT_ACTION_LABEL[action] ?? action;

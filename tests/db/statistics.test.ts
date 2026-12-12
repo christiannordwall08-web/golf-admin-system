@@ -88,13 +88,14 @@ describe("statistik ur riktiga dagsavslut", () => {
     expect(v.current.shop.profit.state).toBe("unknown");
   });
 
-  it("det finns ingen jämförelse och inga siffror för en period som inte börjat", async () => {
+  it("ett eget intervall i framtiden ger ett begripligt fel och förvalet (förra månaden), aldrig ett serverfel", async () => {
     const w = await world();
     const v = await getStatistics(db, w.admin, { p: "eget", fran: "2026-12-10", till: "2026-12-12" }, NOW);
-    expect(v.elapsedTo).toBeNull();
-    expect(v.comparison).toBeNull();
-    expect(v.series).toEqual([]);
-    expect(v.current.grossOre).toBe(0);
+    expect(v.range.kind).toBe("eget");
+    expect(v.range.problem).toMatch(/framtiden/);
+    expect(v.range.from).toBe("2026-10-01");
+    const orimligt = await getStatistics(db, w.admin, { p: "eget", fran: "0001-01-01", till: "9999-12-31" }, NOW);
+    expect(orimligt.range.problem).toBeTruthy();
   });
 });
 

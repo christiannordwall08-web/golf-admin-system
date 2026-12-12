@@ -82,7 +82,7 @@ export function ShiftForm({
             <input type="hidden" name="to" value="15:00" />
             <div className="sm:col-span-2">
               <Notice tone="info" title="Bollplockare har ingen fast sluttid">
-                Passet utgår från rangens stängningstid och slutar när bollarna är plockade. Tidigaste incheckning sätts automatiskt (se Range &amp; GPS-inställningar).
+                Passet utgår från rangens stängningstid och slutar när bollarna är plockade. Tidigaste incheckning sätts automatiskt (se Rangens inställningar).
               </Notice>
             </div>
           </>

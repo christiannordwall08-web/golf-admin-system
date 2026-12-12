@@ -9,7 +9,8 @@ import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TableWrap, Td, Th } from "@/components/ui/table";
 import { auditActionLabel, auditEntityLabel } from "@/domain/audit-labels";
-import { addDaysToDateString, localToInstant, stockholmDateOf } from "@/domain/time";
+import { formatDayShort } from "@/domain/date-format";
+import { addDaysToDateString, formatTime, localToInstant, stockholmDateOf } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { listAuditLog } from "@/server/queries/audit";
@@ -17,7 +18,7 @@ import { listAuditLog } from "@/server/queries/audit";
 export const metadata: Metadata = { title: "Ändringslogg" };
 
 const dateOk = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined);
-const fmt = (d: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", dateStyle: "short", timeStyle: "medium" }).format(d);
+const fmt = (d: Date) => `${formatDayShort(stockholmDateOf(d))} ${formatTime(d)}`;
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ fran?: string; till?: string; handelse?: string; fore?: string }> }) {
   const session = await requireAdminArea();
@@ -42,7 +43,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
         <div><label htmlFor="till" className="mb-1 block text-xs text-ink-muted">Till</label><Input id="till" name="till" type="date" defaultValue={to} className="w-40" /></div>
         <div>
           <label htmlFor="handelse" className="mb-1 block text-xs text-ink-muted">Händelse</label>
-          <select id="handelse" name="handelse" defaultValue={sp.handelse ?? ""} className="h-10 rounded-lg border border-line bg-white px-3 text-sm">
+          <select id="handelse" name="handelse" defaultValue={sp.handelse ?? ""} className="h-10 rounded-lg border border-field bg-white px-3 text-sm">
             <option value="">Alla</option>
             {actions.map((a) => <option key={a} value={a}>{auditActionLabel(a)}</option>)}
           </select>

@@ -16,7 +16,7 @@ import { Table, TableWrap, Td, Th } from "@/components/ui/table";
 import { monthParam, parseMonthParam } from "@/domain/calendar";
 import { formatDuration, formatSek } from "@/domain/money";
 import { CATEGORY_LABEL } from "@/domain/roles";
-import { formatDateLong, formatMonthYear, formatTimeRange, localToInstant, stockholmDateOf } from "@/domain/time";
+import { dbDateToString, formatDateLong, formatMonthYear, formatTimeRange, localToInstant, stockholmDateOf } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { NotFoundError } from "@/server/errors";
@@ -49,6 +49,10 @@ export default async function EmployeeProfilePage({
     if (e instanceof NotFoundError) notFound();
     throw e;
   }
+
+  // Kommande pass (datum), så att bekräftelsen vid avslut kan säga hur många som släpps efter slutdatum.
+  const upcoming = await getDb().shift.findMany({ where: { assignedEmployeeId: p.employeeId, startsAt: { gt: now }, cancelledAt: null, workStatus: { not: "CANCELLED" } }, select: { localDate: true }, orderBy: { startsAt: "asc" }, take: 400 });
+  const upcomingDates = upcoming.map((x) => dbDateToString(x.localDate));
 
   return (
     <>
@@ -136,7 +140,7 @@ export default async function EmployeeProfilePage({
             <AdminForm employeeId={p.employeeId} hasAccount={p.hasAccount} isAdmin={p.accountRole === "ADMIN"} isSelf={p.userId === session.user.id} name={p.firstName} />
             {p.status === "ACTIVE" && !p.isAdmin ? <SuggestionForm employeeId={p.employeeId} name={p.firstName} included={p.inScheduleSuggestions} hasAccount={p.hasAccount} /> : null}
             <TwoFactorResetForm employeeId={p.employeeId} name={p.firstName} enabled={p.twoFactorEnabled} isSelf={p.userId === session.user.id} />
-            <StatusForm employeeId={p.employeeId} active={p.status === "ACTIVE"} endDate={p.employmentEndDate} name={p.firstName} isSelf={p.userId === session.user.id} today={stockholmDateOf(now)} />
+            <StatusForm employeeId={p.employeeId} active={p.status === "ACTIVE"} endDate={p.employmentEndDate} name={p.firstName} isSelf={p.userId === session.user.id} today={stockholmDateOf(now)} upcomingDates={upcomingDates} />
           </CardContent>
         </Card>
 

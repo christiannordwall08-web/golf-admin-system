@@ -1,4 +1,5 @@
 import { DateTime } from "luxon";
+import { laborShare } from "./economy";
 import { daysInPeriod, datesInPeriod, monthPeriod, weekPeriod } from "./report-period";
 import { STOCKHOLM_TZ, addDaysToDateString } from "./time";
 
@@ -27,7 +28,11 @@ export type Season = { startMonth: number; startDay: number; endMonth: number; e
 /** Förval tills Admin ställt in något annat: 1 april till 31 oktober. */
 export const DEFAULT_SEASON: Season = { startMonth: 4, startDay: 1, endMonth: 10, endDay: 31 };
 
-export type StatsRange = { kind: StatsPeriodKind; from: string; to: string; label: string };
+/** `problem` finns när ett eget intervall var ogiltigt: sidan visar då meddelandet och ett förval i stället för att gå sönder. */
+export type StatsRange = { kind: StatsPeriodKind; from: string; to: string; label: string; problem?: string };
+
+/** Tidigaste datum ett eget intervall får börja på (skydd mot orimliga år i adressen). */
+export const MIN_STATS_DATE = "2000-01-01";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const isRealDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && DateTime.fromISO(d, { zone: STOCKHOLM_TZ }).isValid;
@@ -73,9 +78,17 @@ export function resolveStatsRange(input: { p?: string | null; fran?: string | nu
   }
   if (kind === "eget") {
     const { fran, till } = input;
-    if (fran && till && isRealDate(fran) && isRealDate(till) && fran <= till && daysInPeriod({ from: fran, to: till }) <= MAX_STATS_DAYS) {
-      return { kind, from: fran, to: till, label: `${svDate(fran)} – ${svDate(till)}` };
-    }
+    // Förval när inga datum valts än: förra hela månaden. Fliken ska alltid visa Från/Till.
+    const prev = monthPeriod({ year: Number(addDaysToDateString(`${today.slice(0, 7)}-01`, -1).slice(0, 4)), month: Number(addDaysToDateString(`${today.slice(0, 7)}-01`, -1).slice(5, 7)) });
+    const fallback = (problem?: string): StatsRange => ({ kind, from: prev.from, to: prev.to, label: `${svDate(prev.from)} – ${svDate(prev.to)}`, ...(problem ? { problem } : {}) });
+    if (!fran && !till) return fallback();
+    if (!fran || !till) return fallback("Fyll i både Från och Till.");
+    if (!isRealDate(fran) || !isRealDate(till)) return fallback("Datumet är inte giltigt. Välj datum i kalendern.");
+    if (fran < MIN_STATS_DATE || till < MIN_STATS_DATE) return fallback("Datumet ligger för långt bak i tiden.");
+    if (till > today) return fallback("Till-datumet kan inte ligga i framtiden. Välj ett datum till och med idag.");
+    if (fran > till) return fallback("Från-datumet måste vara samma dag som Till eller tidigare.");
+    if (daysInPeriod({ from: fran, to: till }) > MAX_STATS_DAYS) return fallback(`Intervallet är för långt. Välj högst ${MAX_STATS_DAYS} dagar.`);
+    return { kind, from: fran, to: till, label: `${svDate(fran)} – ${svDate(till)}` };
   }
   const m = monthPeriod({ year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) });
   return { kind: "manad", from: m.from, to: m.to, label: m.label };
@@ -254,6 +267,12 @@ export function summarize(days: readonly StatsDay[], costs: readonly StatsCostRo
     shop: { revenueOre: splitComplete ? shopGrossOre : null, laborOre: laborShop, costOre: costShop, profit: profitOf(shopNet, laborShop, costShop, [...splitReason, ...costReasons("GOLFSHOP")]) },
     range: { revenueOre: splitComplete ? rangeGrossOre : null, laborOre: laborRange, costOre: costRange, profit: profitOf(rangeNet, laborRange, costRange, [...splitReason, ...costReasons("BOLLPLOCKARE")]) },
   };
+}
+
+/** Lönekostnad som andel av omsättningen i procent (en decimal). Null när lön eller omsättning saknas, så kortet kan döljas. */
+export function laborPctOfRevenue(laborOre: number, revenueOre: number): number | null {
+  if (laborOre <= 0 || revenueOre <= 0) return null;
+  return laborShare(laborOre, revenueOre);
 }
 
 /** Procentuell förändring (heltal). Null när jämförelsen saknar mening (inget eller negativt värde att jämföra med). */

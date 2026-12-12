@@ -1,3 +1,4 @@
+import { formatDayShort } from "@/domain/date-format";
 import { createHash, randomUUID } from "node:crypto";
 import { monthParam, shiftMonth } from "@/domain/calendar";
 import {
@@ -118,7 +119,7 @@ export async function submitDailyClosing(
       await notify(tx, {
         userIds: await closingRecipientIds(tx),
         type: "DAILY_CLOSING_SUBMITTED",
-        title: `Dagsavslut ${input.workDate} från ${fullName(employee)}`,
+        title: `Dagsavslut ${formatDayShort(input.workDate)} från ${fullName(employee)}`,
         body: `Dagens summa: ${formatSek(input.dayTotalOre)}${isBlurry(input.sharpnessScore) ? " · Bilden kan vara suddig, kontrollera den." : ""}`,
         linkPath: `/admin/dagsavslut?datum=${input.workDate}`,
         entityType: "DailyClosing",
@@ -284,7 +285,13 @@ export async function readClosingImage(
   const allowed = c && (can(actor.role, "dailyclosing:read:all") || c.uploadedBy.userId === actor.id);
   if (!c || !allowed) throw new NotFoundError("Bilden finns inte."); // samma svar oavsett: avslöjar inte att den finns
   const ext = c.mimeType === "image/png" ? "png" : c.mimeType === "image/webp" ? "webp" : "jpg";
-  return { bytes: await storage.get(c.storageKey), mimeType: c.mimeType, filename: `dagsavslut-${dbDateToString(c.workDate)}.${ext}` };
+  // Filen kan saknas på disken (t.ex. återställd backup utan filerna). Det är ett 404 med begripligt meddelande, inte ett serverfel.
+  // Andra fel (t.ex. fel APP_SECRET vid dekryptering) maskeras inte.
+  const bytes = await storage.get(c.storageKey).catch((e: unknown) => {
+    if ((e as { code?: string } | null)?.code === "ENOENT") throw new NotFoundError("Bilden finns inte längre i lagringen. Be den som driftar systemet kontrollera backupen av filerna.");
+    throw e;
+  });
+  return { bytes, mimeType: c.mimeType, filename: `dagsavslut-${dbDateToString(c.workDate)}.${ext}` };
 }
 
 /** Administratören markerar ett avslut som granskat. Idempotent. */

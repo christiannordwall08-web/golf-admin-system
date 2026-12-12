@@ -12,6 +12,7 @@ import { NavLinks } from "./nav-links";
 export function MobileNav({ items, extra, hideButton = false }: { items: NavItem[]; extra?: ReactNode; hideButton?: boolean }) {
   const [open, setOpen] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   // Knappen "Mer" i den nedre navigeringen öppnar samma meny.
   useEffect(() => {
@@ -22,10 +23,32 @@ export function MobileNav({ items, extra, hideButton = false }: { items: NavItem
 
   useEffect(() => {
     if (!open) return;
+    const opener = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        return;
+      }
+      // Fokusfälla: Tab stannar inom menyn så att tangentbord och skärmläsare inte hamnar bakom den.
+      if (e.key !== "Tab") return;
+      const nodes = panelRef.current?.querySelectorAll<HTMLElement>("a[href], button:not([disabled])");
+      if (!nodes || nodes.length === 0) return;
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      opener?.focus?.();
+    };
   }, [open]);
 
   return (
@@ -46,7 +69,10 @@ export function MobileNav({ items, extra, hideButton = false }: { items: NavItem
                 className="absolute inset-0 bg-brand-950/40"
                 onClick={() => setOpen(false)}
               />
-              <div className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col gap-6 bg-white p-4 shadow-pop">
+              <div
+                ref={panelRef}
+                className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col gap-6 overflow-y-auto overscroll-contain bg-white p-4 shadow-pop"
+              >
                 <div className="flex items-center justify-between">
                   <Brand />
                   <Button ref={closeRef} variant="ghost" size="sm" aria-label="Stäng meny" onClick={() => setOpen(false)}>

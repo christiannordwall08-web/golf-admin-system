@@ -18,7 +18,7 @@ export type TwoFactorState = { error?: string; ok?: string; recoveryCodes?: stri
 const text = (f: FormData, k: string) => (typeof f.get(k) === "string" ? (f.get(k) as string).slice(0, 200) : "");
 
 async function run(fn: (userId: string) => Promise<TwoFactorState>): Promise<TwoFactorState> {
-  const session = await requireAdminArea();
+  const session = await requireAdminArea({ allowWithoutTwoFactor: true }); // åtgärderna som slår på tvåfaktor får inte kräva den
   try {
     const r = await fn(session.user.id);
     revalidatePath("/admin/konto");
@@ -29,9 +29,9 @@ async function run(fn: (userId: string) => Promise<TwoFactorState>): Promise<Two
   }
 }
 
-export async function startTwoFactorAction(): Promise<TwoFactorState> {
+export async function startTwoFactorAction(_prev: TwoFactorState, formData: FormData): Promise<TwoFactorState> {
   return run(async (id) => {
-    await startTwoFactorSetup(getDb(), id);
+    await startTwoFactorSetup(getDb(), id, text(formData, "password"));
     return {};
   });
 }

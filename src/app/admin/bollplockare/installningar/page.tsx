@@ -15,13 +15,15 @@ import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = { title: "Rangens inställningar" };
 
-export default async function Page() {
+export default async function Page({ searchParams }: { searchParams: Promise<{ fel?: string }> }) {
   await requireAdminArea();
+  const { fel } = await searchParams;
   const today = stockholmDateOf(new Date());
   const [settings, overrides] = await Promise.all([getSettings(getDb()), listOverrides(getDb(), addDaysToDateString(today, -90), addDaysToDateString(today, 365))]);
   return (
     <>
       <PageHeader title="Rangens inställningar" description="Skylten med QR-koden, foto vid utcheckning, och när rangen stänger." />
+      {fel ? <Notice tone="danger" className="mb-4">{fel.slice(0, 300)}</Notice> : null}
       <Card className="mb-6">
         <CardHeader><CardTitle>Skylt med QR-kod</CardTitle><CardDescription>Bollplockarna scannar koden på skylten när de checkar in och ut. Det bevisar att de är på plats, utan att någon position används.</CardDescription></CardHeader>
         <CardContent className="flex flex-wrap items-center gap-3">

@@ -1,4 +1,5 @@
 # Golf Admin System: app + PostgreSQL för en egen server. Se docs/DRIFT.md. Provkörd? Nej, Docker saknades när den skrevs.
+# Alla miljövariabler som koden läser släpps igenom här (annars når de aldrig appen i containern).
 #
 #   cp .env.example .env.drift   (sätt POSTGRES_PASSWORD, APP_URL, SWEEP_SECRET, APP_SECRET nedan)
 #   docker compose --env-file .env.drift up -d --build
@@ -31,6 +32,21 @@ services:
       APP_URL: ${APP_URL:?Sätt APP_URL, t.ex. https://golf.example.se}
       SWEEP_SECRET: ${SWEEP_SECRET:?Sätt SWEEP_SECRET (minst 24 slumpade tecken)}
       APP_SECRET: ${APP_SECRET:?Sätt APP_SECRET (minst 32 slumpade tecken, byt aldrig efteråt)}
+      # Allt nedan är valfritt och har säkra standardvärden (av/tomt). Sätt dem i .env.drift. Se .env.example och docs/DRIFT.md avsnitt 2.
+      REQUIRE_ADMIN_2FA: ${REQUIRE_ADMIN_2FA:-false} # true: alla administratörer måste ha tvåfaktor (slå på när alla satt upp den)
+      TRUST_PROXY: ${TRUST_PROXY:-false} # true BARA bakom en omvänd proxy som sätter X-Forwarded-For
+      TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-1} # antal proxyar framför appen (Caddy/nginx = 1, Cloudflare + nginx = 2)
+      EMAIL_NOTIFICATIONS_ENABLED: ${EMAIL_NOTIFICATIONS_ENABLED:-false}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      WEB_PUSH_PUBLIC_KEY: ${WEB_PUSH_PUBLIC_KEY:-}
+      WEB_PUSH_PRIVATE_KEY: ${WEB_PUSH_PRIVATE_KEY:-}
+      WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-}
+      # STORAGE_DIR sätts i Dockerfile (/data/storage) och monteras som volymen app-storage nedan.
     ports:
       - "127.0.0.1:3000:3000" # nås utifrån bara via den omvända proxyn
     volumes:

@@ -22,6 +22,7 @@ import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { type MyMonth, getMyMonth } from "@/server/queries/self";
 import { getTeamMonth } from "@/server/queries/team";
+import { maybeRegisterScheduledTime } from "@/server/services/payroll";
 
 type SP = Promise<{ m?: string }>;
 
@@ -29,6 +30,8 @@ async function load(category: WorkCategory, searchParams: SP) {
   // Sidan kontrollerar själv inloggningstyp och anställning (en layout körs inte vid varje klientnavigering).
   const { session, employee } = await requireEmployeeArea(category);
   const now = new Date();
+  // Golfshopens tid läggs in automatiskt när passet är slut (högst en gång per minut).
+  if (category === "GOLFSHOP") await maybeRegisterScheduledTime(getDb(), now);
   const ym = parseMonthParam((await searchParams).m, now);
   const my = await getMyMonth(getDb(), toActor(session), { userId: session.user.id, employeeId: employee.id, ...ym, now });
   return { my, ym, now };
@@ -125,8 +128,8 @@ export async function EmployeeHome({ category, searchParams }: { category: WorkC
 
       <div className="mt-6 flex flex-wrap gap-2">
         <Link href={`${home}/schema`} className={buttonVariants({ variant: "primary" })}>Mitt schema</Link>
-        <Link href={`${home}/byten`} className={buttonVariants({ variant: "secondary" })}>Be någon ta mitt pass</Link>
-        <Link href={`${home}/ledighet`} className={buttonVariants({ variant: "secondary" })}>Jag kan inte jobba</Link>
+        <Link href={`${home}/byten/ny`} className={buttonVariants({ variant: "secondary" })}>Jag kan inte jobba mitt pass</Link>
+        <Link href={`${home}/ledighet`} className={buttonVariants({ variant: "secondary" })}>Ansök om ledighet</Link>
         <Link href={`${home}/timmar`} className={buttonVariants({ variant: "secondary" })}>Mina timmar</Link>
       </div>
     </>
@@ -247,7 +250,6 @@ export async function TeamSchedule({ category, searchParams }: { category: WorkC
           category,
           employeeName: s.employeeName,
           phase: s.phase,
-          approvalStatus: "APPROVED" as const,
           openEnded: s.openEnded,
           note: s.note,
           mine: s.mine,

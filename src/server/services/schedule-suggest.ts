@@ -12,7 +12,8 @@ import type { Actor } from "./pay-rates";
 import { createShift } from "./shifts";
 
 /**
- * Schemaförslag för golfshopens juniorer och för bollplockarna (de Admin valt: `Employee.inScheduleSuggestions`), en grupp i taget.
+ * Schemaförslag för golfshopen och för bollplockarna, en grupp i taget, och bara för de personer Admin väljer: antingen de som kryssats i
+ * för just det här förslaget (`personIds`), eller, när inget val skickas med, de som Admin markerat i profilen (`Employee.inScheduleSuggestions`).
  * Samlar in det som behövs, kör uträkningen i src/domain/schedule-suggest.ts och kan lägga in resultatet som UTKAST. Inget publiceras,
  * fastställs eller skickas till personalen härifrån: Admin granskar, ändrar och publicerar själv.
  * Bollplockarnas pass har ingen fast sluttid: passtiden är rangens öppettider den dagen, och dagar då rangen är stängd föreslås inte.
@@ -30,6 +31,11 @@ export type SuggestParams = {
   to: string;
   /** Röda dagar bemannas också, vilken veckodag de än infaller. */
   includeHolidays: boolean;
+  /**
+   * Vilka ur gruppen som ska ingå, valda av Admin för just det här förslaget (alla eller några). Saknas värdet används de som är
+   * markerade under Personal (`inScheduleSuggestions`). En tom lista är ett fel: någon måste väljas.
+   */
+  personIds?: string[];
 };
 
 export const HISTORY_MONTHS = 3;
@@ -52,6 +58,7 @@ function validate(p: SuggestParams): void {
   if (!HHMM.test(p.from) || !HHMM.test(p.to) || p.to <= p.from) throw new ValidationError("Sluttiden måste vara efter starttiden.");
   if (!Number.isInteger(p.perDay) || p.perDay < 1 || p.perDay > 6) throw new ValidationError("Antal personer per dag ska vara mellan 1 och 6.");
   if (p.weekdays.length === 0 || p.weekdays.some((d) => !Number.isInteger(d) || d < 1 || d > 7)) throw new ValidationError("Välj minst en veckodag.");
+  if (p.personIds !== undefined && p.personIds.length === 0) throw new ValidationError("Välj minst en person som ska ingå i förslaget.");
 }
 
 const isoWeekday = (date: string) => ((new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
@@ -80,7 +87,7 @@ async function collect(db: DbClient, p: SuggestParams, now: Date) {
   const wanted = candidates.filter((d) => slot.has(d));
 
   const employees = await db.employee.findMany({
-    where: { category, status: "ACTIVE", inScheduleSuggestions: true },
+    where: p.personIds ? { category, status: "ACTIVE", id: { in: p.personIds } } : { category, status: "ACTIVE", inScheduleSuggestions: true },
     select: { id: true, userId: true, firstName: true, lastName: true, availabilitySubmissions: { where: { year: p.year, month: p.month } } },
     orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
   });
@@ -141,6 +148,19 @@ async function collect(db: DbClient, p: SuggestParams, now: Date) {
   return { people, days, meta, holidays };
 }
 
+export type SuggestionCandidate = { id: string; name: string; /** Markerad under Personal (förval i listan). */ included: boolean; hasAccount: boolean };
+
+/** Alla aktiva i gruppen, så att Admin kan kryssa i vilka som ska ingå i förslaget. Skriver ingenting. */
+export async function listSuggestionCandidates(db: DbClient, actor: Actor, category: WorkCategory): Promise<SuggestionCandidate[]> {
+  assertCan(actor, "schedule:write");
+  const rows = await db.employee.findMany({
+    where: { category, status: "ACTIVE" },
+    select: { id: true, userId: true, firstName: true, lastName: true, inScheduleSuggestions: true },
+    orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+  });
+  return rows.map((e) => ({ id: e.id, name: fullName(e), included: e.inScheduleSuggestions, hasAccount: !!e.userId }));
+}
+
 /** Räknar ut ett förslag. Skriver ingenting. */
 export async function getScheduleSuggestion(db: DbClient, actor: Actor, params: SuggestParams, now: Date = new Date()): Promise<SuggestionView> {
   assertCan(actor, "schedule:write");
@@ -176,7 +196,7 @@ export async function applyScheduleSuggestion(db: PrismaClient, actor: Actor, pa
     actorId: actor.id,
     action: "SCHEDULE_SUGGESTION_APPLIED",
     entityType: "Schedule",
-    metadata: { category: params.category ?? "GOLFSHOP", year: params.year, month: params.month, created, skipped: skipped.length, unfilled: view.suggestion.unfilled.length },
+    metadata: { category: params.category ?? "GOLFSHOP", year: params.year, month: params.month, people: view.people.length, created, skipped: skipped.length, unfilled: view.suggestion.unfilled.length },
   });
   return { created, skipped };
 }

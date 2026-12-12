@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type WorkCategory, can } from "@/domain/roles";
-import { dateStringToDbDate, stockholmDateOf } from "@/domain/time";
+import { addDaysToDateString, dateStringToDbDate, stockholmDateOf } from "@/domain/time";
 import { writeAudit } from "@/server/audit";
 import { revokeAllUserSessions } from "@/server/auth/session-store";
 import type { PrismaClient } from "@/server/db-client";
@@ -8,6 +8,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors"
 import { resolveRateForDate } from "@/domain/pay-rates";
 import { toRatePeriods } from "@/server/queries/mappers";
 import type { PayMode } from "./accounts";
+import { releaseShiftsForTimeOff } from "./open-shifts";
 import { type Actor, changeHourlyRate } from "./pay-rates";
 
 /**
@@ -96,6 +97,14 @@ export async function setPayType(db: PrismaClient, actor: Actor, employeeId: str
   const e = await db.employee.findUnique({ where: { id: employeeId }, select: { id: true, hourlyPaid: true, fixedSalary: true } });
   if (!e) throw new NotFoundError("Personen finns inte.");
   if (payOf(e) === parsed.data) return;
+  // Lönetypen gäller hela historiken, så den kan inte ändras för någon som har godkänd tid i en låst månad (det skulle ändra lönen i efterhand).
+  const lockedMonths = await db.monthlyPayrollReport.findMany({ where: { status: "LOCKED" }, select: { year: true, month: true } });
+  for (const m of lockedMonths) {
+    const from = `${m.year}-${String(m.month).padStart(2, "0")}-01`;
+    const next = m.month === 12 ? `${m.year + 1}-01-01` : `${m.year}-${String(m.month + 1).padStart(2, "0")}-01`;
+    const approved = await db.workTimeEntry.count({ where: { employeeId: e.id, status: { in: ["APPROVED", "CORRECTED"] }, workDate: { gte: dateStringToDbDate(from), lt: dateStringToDbDate(next) } } });
+    if (approved > 0) throw new ValidationError(`Lönetypen kan inte ändras: ${from.slice(0, 7)} är låst och har godkänd tid för personen. Det skulle ändra lönen för den månaden i efterhand.`);
+  }
   await db.$transaction(async (tx) => {
     await tx.employee.update({ where: { id: e.id }, data: { hourlyPaid: parsed.data === "HOURLY", fixedSalary: parsed.data === "FIXED" } });
     await writeAudit(tx, { actorId: actor.id, action: "PAY_TYPE_CHANGED", entityType: "Employee", entityId: e.id, before: { pay: payOf(e) }, after: { pay: parsed.data } });
@@ -106,10 +115,23 @@ export async function setPayType(db: PrismaClient, actor: Actor, employeeId: str
 // Anställningsstatus
 // ---------------------------------------------------------------------------------------------------------------------
 
+/** Spärrar kontot (om personen inte är administratör och inte har annat aktivt arbete) och avslutar inloggningarna. */
+async function blockAccountIfNoOtherWork(tx: PrismaClient | Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0], e: { id: string; userId: string | null; user: { role: string } | null }): Promise<void> {
+  if (!e.userId || e.user?.role === "ADMIN") return;
+  const stillActive = await tx.employee.count({ where: { userId: e.userId, status: "ACTIVE", NOT: { id: e.id } } });
+  if (stillActive === 0) {
+    await tx.user.update({ where: { id: e.userId }, data: { isActive: false } });
+    await revokeAllUserSessions(tx as never, e.userId);
+  }
+}
+
 /**
- * Avslutar eller återaktiverar en anställning. Inget raderas: personen och all historik finns kvar, men en avslutad anställning kan
- * inte logga in. Har personen inget annat aktivt arbete och inte är administratör spärras kontot och alla inloggningar avslutas.
- * Returnerar antalet kommande pass som ligger kvar och behöver flyttas i schemat.
+ * Avslutar eller återaktiverar en anställning. Inget raderas: personen och all historik finns kvar.
+ *  - Slutdatum är sista arbetsdagen. Ligger det idag eller bakåt spärras kontot direkt. Ligger det framåt får personen arbeta
+ *    till och med slutdatum och spärras först efter det (se `applyDueEmploymentEnds`).
+ *  - Kommande pass EFTER slutdatum släpps som lediga pass (samma logik som vid godkänd ledighet): publicerade läggs ut, utkast ställs in.
+ *  - Returnerar `released` (lediga pass som lades ut), `cancelled` (pass som ställdes in, inklusive utkast) och `futureShifts`
+ *    (kommande pass som ligger kvar fram till slutdatum).
  */
 export async function setEmploymentStatus(
   db: PrismaClient,
@@ -117,7 +139,7 @@ export async function setEmploymentStatus(
   employeeId: string,
   input: { status: "ACTIVE" | "INACTIVE"; endDate?: string | null },
   now: Date = new Date(),
-): Promise<{ futureShifts: number }> {
+): Promise<{ futureShifts: number; released: number; cancelled: number; blockedNow: boolean }> {
   requireAdmin(actor);
   if (input.status !== "ACTIVE" && input.status !== "INACTIVE") throw new ValidationError("Ogiltig status.");
   const e = await db.employee.findUnique({ where: { id: employeeId }, select: { id: true, userId: true, status: true, user: { select: { role: true } } } });
@@ -125,23 +147,23 @@ export async function setEmploymentStatus(
   const today = stockholmDateOf(now);
   const endDate = input.endDate?.trim() || today;
   if (input.status === "INACTIVE" && !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) throw new ValidationError("Ange slutdatum som ÅÅÅÅ-MM-DD.");
+  if (input.status === "INACTIVE" && Number.isNaN(Date.parse(`${endDate}T12:00:00Z`))) throw new ValidationError("Slutdatumet finns inte i kalendern.");
   if (input.status === "INACTIVE" && e.userId === actor.id) throw new ValidationError("Du kan inte avsluta din egen anställning.");
+  const blockedNow = input.status === "INACTIVE" && endDate <= today;
 
+  let released = 0;
+  let cancelled = 0;
   await db.$transaction(async (tx) => {
     await tx.employee.update({
       where: { id: e.id },
-      data: input.status === "INACTIVE" ? { status: "INACTIVE", employmentEndDate: dateStringToDbDate(endDate) } : { status: "ACTIVE", employmentEndDate: null },
+      data: input.status === "ACTIVE" ? { status: "ACTIVE", employmentEndDate: null } : { status: blockedNow ? "INACTIVE" : "ACTIVE", employmentEndDate: dateStringToDbDate(endDate) },
     });
-    if (e.userId) {
-      if (input.status === "ACTIVE") {
-        await tx.user.update({ where: { id: e.userId }, data: { isActive: true } });
-      } else if (e.user?.role !== "ADMIN") {
-        const stillActive = await tx.employee.count({ where: { userId: e.userId, status: "ACTIVE", NOT: { id: e.id } } });
-        if (stillActive === 0) {
-          await tx.user.update({ where: { id: e.userId }, data: { isActive: false } });
-          await revokeAllUserSessions(tx, e.userId);
-        }
-      }
+    if (e.userId && input.status === "ACTIVE") await tx.user.update({ where: { id: e.userId }, data: { isActive: true } });
+    if (blockedNow) await blockAccountIfNoOtherWork(tx, e);
+    if (input.status === "INACTIVE") {
+      const r = await releaseShiftsForTimeOff(tx, { employeeId: e.id, startDate: addDaysToDateString(endDate, 1), endDate: "2999-12-31", actorUserId: actor.id, now });
+      released = r.released;
+      cancelled = r.cancelled;
     }
     await writeAudit(tx, {
       actorId: actor.id,
@@ -149,11 +171,28 @@ export async function setEmploymentStatus(
       entityType: "Employee",
       entityId: e.id,
       before: { status: e.status },
-      after: { status: input.status, ...(input.status === "INACTIVE" ? { endDate } : {}) },
+      after: { status: input.status, ...(input.status === "INACTIVE" ? { endDate, blockedNow, releasedShifts: released, cancelledShifts: cancelled } : {}) },
     });
   });
-  const futureShifts = input.status === "INACTIVE" ? await db.shift.count({ where: { assignedEmployeeId: e.id, startsAt: { gt: now }, cancelledAt: null } }) : 0;
-  return { futureShifts };
+  const futureShifts = input.status === "INACTIVE" ? await db.shift.count({ where: { assignedEmployeeId: e.id, startsAt: { gt: now }, cancelledAt: null, workStatus: { not: "CANCELLED" } } }) : 0;
+  return { futureShifts, released, cancelled, blockedNow };
+}
+
+/**
+ * Spärrar konton för anställningar vars slutdatum har passerat (dagen efter sista arbetsdagen). Idempotent och billig.
+ * Körs när Admin eller personal öppnar tid- och översiktssidorna och bör även köras av den schemalagda kontrollen.
+ */
+export async function applyDueEmploymentEnds(db: PrismaClient, now: Date = new Date()): Promise<number> {
+  const today = stockholmDateOf(now);
+  const due = await db.employee.findMany({ where: { status: "ACTIVE", employmentEndDate: { lt: dateStringToDbDate(today) } }, select: { id: true, userId: true, user: { select: { role: true } } } });
+  for (const e of due) {
+    await db.$transaction(async (tx) => {
+      await tx.employee.update({ where: { id: e.id }, data: { status: "INACTIVE" } });
+      await blockAccountIfNoOtherWork(tx, e);
+      await writeAudit(tx, { actorId: null, action: "EMPLOYMENT_ENDED", entityType: "Employee", entityId: e.id, before: { status: "ACTIVE" }, after: { status: "INACTIVE" }, metadata: { reason: "Slutdatum passerat" } });
+    });
+  }
+  return due.length;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

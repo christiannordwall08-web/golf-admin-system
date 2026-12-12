@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
-import { deleteMessage, getChannelView, listChannels, listDirectTargets, openDirect, sendMessage, setPinned } from "@/server/services/chat";
+import { countUnreadChat, deleteMessage, getChannelView, listChannels, listDirectTargets, openDirect, sendMessage, setPinned } from "@/server/services/chat";
 import { listMyNotifications } from "@/server/services/notifications";
 import { makeAdmin, makeEmployee, resetDb, testDb } from "./helpers";
 
@@ -29,6 +29,24 @@ describe("chatt", () => {
     expect((await listChannels(db, w.ada)).map((c) => c.title)).toEqual(["Alla", "Golfshop"]);
     await expect(getChannelView(db, w.ada, "chat-bollplockare")).rejects.toBeInstanceOf(NotFoundError);
     await expect(sendMessage(db, w.bo, "chat-admin", "hej")).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("omläsning skriver inte (polling), olästa räknas rätt och nya meddelanden markeras vid nästa visning", async () => {
+    const w = await world();
+    await sendMessage(db, w.admin, "chat-alla", "Hej", T(0));
+    expect(await countUnreadChat(db, w.ada)).toBe(1);
+    expect(await countUnreadChat(db, w.admin)).toBe(0);
+    await getChannelView(db, w.ada, "chat-alla", T(1));
+    const read = () => db.chatReadState.findUniqueOrThrow({ where: { channelId_userId: { channelId: "chat-alla", userId: w.ada.userId } } });
+    const first = await read();
+    await getChannelView(db, w.ada, "chat-alla", T(5)); // oförändrat: ingen skrivning
+    expect((await read()).lastReadAt).toEqual(first.lastReadAt);
+    expect(await countUnreadChat(db, w.ada)).toBe(0);
+    await sendMessage(db, w.admin, "chat-alla", "Igen", T(6));
+    expect(await countUnreadChat(db, w.ada)).toBe(1);
+    await getChannelView(db, w.ada, "chat-alla", T(7));
+    expect((await read()).lastReadAt).toEqual(T(7));
+    expect(await countUnreadChat(db, w.ada)).toBe(0);
   });
 
   it("gruppmeddelanden ger olästa men ingen notis; fästa meddelanden ger notis till alla i gruppen", async () => {

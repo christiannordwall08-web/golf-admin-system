@@ -44,32 +44,67 @@ async function readStates(db: DbClient, userId: string, ids: string[]) {
   return new Map(rows.map((r) => [r.channelId, r.lastReadAt]));
 }
 
-export async function listChannels(db: DbClient, viewer: ChatViewer): Promise<ChannelListItem[]> {
-  await ensureDefaultChannels(db);
-  const all = await db.chatChannel.findMany({
-    where: { OR: [{ kind: "GROUP" }, { userAId: viewer.userId }, { userBId: viewer.userId }] },
-    select: { id: true, kind: true, name: true, audience: true, userAId: true, userBId: true, lastMessageAt: true, userA: { select: userSelect }, userB: { select: userSelect } },
+/** Olästa per kanal i EN fråga (andras, ej borttagna meddelanden efter senaste läsning). Kanaler utan olästa saknas i svaret. */
+async function unreadByChannel(db: DbClient, viewer: ChatViewer, channelIds: string[]): Promise<Map<string, number>> {
+  if (channelIds.length === 0) return new Map();
+  const reads = await readStates(db, viewer.userId, channelIds);
+  const groups = await db.chatMessage.groupBy({
+    by: ["channelId"],
+    where: {
+      deletedAt: null,
+      authorId: { not: viewer.userId },
+      OR: channelIds.map((id) => {
+        const since = reads.get(id);
+        return since ? { channelId: id, createdAt: { gt: since } } : { channelId: id };
+      }),
+    },
+    _count: { _all: true },
   });
+  return new Map(groups.map((g) => [g.channelId, g._count._all]));
+}
+
+const channelWhere = (viewer: ChatViewer) => ({ OR: [{ kind: "GROUP" as const }, { userAId: viewer.userId }, { userBId: viewer.userId }] });
+
+export async function listChannels(db: DbClient, viewer: ChatViewer): Promise<ChannelListItem[]> {
+  const select = { id: true, kind: true, name: true, audience: true, userAId: true, userBId: true, lastMessageAt: true, userA: { select: userSelect }, userB: { select: userSelect } } as const;
+  let all = await db.chatChannel.findMany({ where: channelWhere(viewer), select });
+  // Grupperna skapas av migrationen: skriv bara (och läs om) om någon saknas, aldrig vid vanlig visning.
+  if (DEFAULT_GROUPS.some((g) => !all.some((c) => c.id === g.id))) {
+    await ensureDefaultChannels(db);
+    all = await db.chatChannel.findMany({ where: channelWhere(viewer), select });
+  }
   const visible = all.filter((c) => (c.kind === "GROUP" ? canSeeGroup(viewer, c.audience!) : true));
-  const reads = await readStates(db, viewer.userId, visible.map((c) => c.id));
-  const items: ChannelListItem[] = [];
-  for (const c of visible) {
-    const since = reads.get(c.id);
-    const [unread, last] = await Promise.all([
-      db.chatMessage.count({ where: { channelId: c.id, deletedAt: null, authorId: { not: viewer.userId }, ...(since ? { createdAt: { gt: since } } : {}) } }),
-      db.chatMessage.findFirst({ where: { channelId: c.id, deletedAt: null }, orderBy: { createdAt: "desc" }, select: { body: true } }),
-    ]);
+  const ids = visible.map((c) => c.id);
+  const unread = await unreadByChannel(db, viewer, ids);
+  // Senaste meddelandet: i regel det som kanalens lastMessageAt pekar på (en fråga för alla). Är det borttaget slår vi upp föregående för just den kanalen.
+  const withMessages = visible.filter((c) => c.lastMessageAt);
+  const latest = withMessages.length
+    ? await db.chatMessage.findMany({
+        where: { deletedAt: null, OR: withMessages.map((c) => ({ channelId: c.id, createdAt: c.lastMessageAt! })) },
+        orderBy: { createdAt: "desc" },
+        select: { channelId: true, body: true },
+      })
+    : [];
+  const lastBody = new Map<string, string>();
+  for (const m of latest) if (!lastBody.has(m.channelId)) lastBody.set(m.channelId, m.body);
+  for (const c of withMessages) {
+    if (lastBody.has(c.id)) continue;
+    const last = await db.chatMessage.findFirst({ where: { channelId: c.id, deletedAt: null }, orderBy: { createdAt: "desc" }, select: { body: true } });
+    if (last) lastBody.set(c.id, last.body);
+  }
+  const items: ChannelListItem[] = visible.map((c) => {
     const other = c.kind === "DIRECT" ? (c.userAId === viewer.userId ? c.userB : c.userA) : null;
-    items.push({
+    const body = lastBody.get(c.id);
+    return {
       id: c.id,
       kind: c.kind,
       title: other ? nameOf(other) : c.name!,
       avatarUrl: other ? avatarUrl(other) : null,
       lastMessageAt: c.lastMessageAt,
-      lastPreview: last ? preview(last.body) : null,
-      unread,
-    });
-  }
+      lastPreview: body !== undefined ? preview(body) : null,
+      unread: unread.get(c.id) ?? 0,
+    };
+  });
   // Grupperna först i fast ordning, sedan direktchattar med senaste överst.
   const order = (id: string) => DEFAULT_GROUPS.findIndex((g) => g.id === id);
   return items.sort((a, b) =>
@@ -77,14 +112,23 @@ export async function listChannels(db: DbClient, viewer: ChatViewer): Promise<Ch
   );
 }
 
+/** Antal olästa i alla synliga chattar: två frågor, utan namn, avatarer eller skrivning. */
 export async function countUnreadChat(db: DbClient, viewer: ChatViewer): Promise<number> {
-  return (await listChannels(db, viewer)).reduce((n, c) => n + c.unread, 0);
+  const channels = await db.chatChannel.findMany({ where: channelWhere(viewer), select: { id: true, kind: true, audience: true } });
+  const ids = channels.filter((c) => (c.kind === "GROUP" ? canSeeGroup(viewer, c.audience!) : true)).map((c) => c.id);
+  let total = 0;
+  for (const n of (await unreadByChannel(db, viewer, ids)).values()) total += n;
+  return total;
 }
 
 async function loadChannel(db: DbClient, viewer: ChatViewer, channelId: string) {
   // Grupperna skapas av migrationen, men återskapas här om de saknas (t.ex. i en tömd testdatabas).
-  if (DEFAULT_GROUPS.some((g) => g.id === channelId)) await ensureDefaultChannels(db);
-  const c = await db.chatChannel.findUnique({ where: { id: channelId }, select: { id: true, kind: true, name: true, audience: true, userAId: true, userBId: true } });
+  const select = { id: true, kind: true, name: true, audience: true, userAId: true, userBId: true } as const;
+  let c = await db.chatChannel.findUnique({ where: { id: channelId }, select });
+  if (!c && DEFAULT_GROUPS.some((g) => g.id === channelId)) {
+    await ensureDefaultChannels(db); // skriver bara när gruppen faktiskt saknas
+    c = await db.chatChannel.findUnique({ where: { id: channelId }, select });
+  }
   const access = c && (c.kind === "GROUP" ? { kind: "GROUP" as const, audience: c.audience! } : { kind: "DIRECT" as const, userAId: c.userAId!, userBId: c.userBId! });
   if (!c || !access || !canSeeChannel(viewer, access)) throw new NotFoundError("Chatten finns inte.");
   return c;
@@ -130,7 +174,12 @@ export async function getChannelView(db: DbClient, viewer: ChatViewer, channelId
     mine: m.authorId === viewer.userId,
     canDelete: !m.deletedAt && canDeleteMessage(viewer, m.authorId),
   });
-  await db.chatReadState.upsert({ where: { channelId_userId: { channelId, userId: viewer.userId } }, create: { channelId, userId: viewer.userId, lastReadAt: now }, update: { lastReadAt: now } });
+  // Markera som läst bara när något nytt har kommit sedan förra gången (sidan hämtas om regelbundet och ska då inte skriva).
+  const readState = await db.chatReadState.findUnique({ where: { channelId_userId: { channelId, userId: viewer.userId } }, select: { lastReadAt: true } });
+  const newest = rows[0]?.createdAt;
+  if (!readState || (newest && readState.lastReadAt < newest)) {
+    await db.chatReadState.upsert({ where: { channelId_userId: { channelId, userId: viewer.userId } }, create: { channelId, userId: viewer.userId, lastReadAt: now }, update: { lastReadAt: now } });
+  }
   let title = c.name ?? "";
   if (c.kind === "DIRECT") {
     const otherId = c.userAId === viewer.userId ? c.userBId! : c.userAId!;

@@ -17,6 +17,7 @@ import { maybeRunSweeps } from "@/modules/bollplockare/server/sweeps";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { PresenceCard } from "@/components/presence/presence-card";
+import { reviewHref } from "@/domain/review-back";
 import { StateBadge } from "./_components/status";
 
 export const metadata: Metadata = { title: "Bollplockare" };
@@ -45,7 +46,7 @@ export default async function Page() {
           <>
             <Link href="/admin/bollplockare/planering" className={buttonVariants({ variant: "secondary" })}>Planera dagar</Link>
             <Link href="/admin/bollplockare/skylt" className={buttonVariants({ variant: "secondary" })}>Skylt med QR-kod</Link>
-            <Link href="/admin/rapporter?kat=bollplockare" className={buttonVariants({ variant: "primary" })}>Godkänn tid & lön</Link>
+            <Link href="/admin/rapporter?kat=bollplockare" className={buttonVariants({ variant: "primary" })}>Godkänn tid och lön</Link>
           </>
         }
       />
@@ -81,7 +82,7 @@ export default async function Page() {
                       <Td className="tabular-nums">{x.startedAt ? formatTime(x.startedAt) : "–"}{x.endedAt ? `–${formatTime(x.endedAt)}` : ""}</Td>
                       <Td align="right" className="tabular-nums">{x.workedSeconds !== null ? formatHms(x.workedSeconds) : x.registeredMinutes !== null ? formatDuration(x.registeredMinutes) : "–"}</Td>
                       <Td>{x.witnessStatus === "OK" ? <Badge tone="success">Bekräftad</Badge> : x.witnessStatus === "MISSING" ? <Badge tone="danger">Ifrågasatt</Badge> : x.hasPhoto ? <Badge tone="neutral">Foto</Badge> : "–"}</Td>
-                      <Td>{x.entryId ? <Link href={`/admin/bollplockare/pass/${x.entryId}`} className="text-brand-700 hover:underline">Öppna</Link> : null}</Td>
+                      <Td>{x.entryId ? <Link href={reviewHref(x.entryId, "/admin/bollplockare")} className="text-brand-700 hover:underline">Öppna</Link> : null}</Td>
                     </tr>
                   ))}
                 </tbody>
@@ -99,7 +100,7 @@ export default async function Page() {
               <ul className="divide-y divide-line">
                 {review.map((x) => (
                   <li key={x.shiftId} className="px-5 py-3 text-sm">
-                    <Link href={`/admin/bollplockare/pass/${x.entryId}`} className="font-medium text-brand-800 hover:underline">{x.name}</Link>
+                    <Link href={x.entryId ? reviewHref(x.entryId, "/admin/bollplockare") : "/admin/bollplockare"} className="font-medium text-brand-800 hover:underline">{x.name}</Link>
                     <span className="text-ink-muted"> · {x.startedAt ? formatTime(x.startedAt) : "–"}–{x.endedAt ? formatTime(x.endedAt) : "–"}</span>
                     {x.reviewReasons.length > 0 ? <p className="mt-0.5 text-xs text-ink-muted">{x.reviewReasons.join(" · ")}</p> : null}
                   </li>

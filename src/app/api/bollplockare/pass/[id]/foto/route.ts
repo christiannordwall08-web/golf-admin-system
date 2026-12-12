@@ -1,4 +1,4 @@
-import { getSessionUser, toActor } from "@/server/auth/current-user";
+import { getSessionUser, mustSetUpTwoFactor, toActor, twoFactorRequiredResponse } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { NotFoundError } from "@/server/errors";
 import { readWorkPhoto } from "@/modules/bollplockare/server/photo";
@@ -11,6 +11,7 @@ import { getStorage } from "@/server/storage/file-storage";
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSessionUser();
   if (!session) return new Response("Unauthorized", { status: 401 });
+  if (mustSetUpTwoFactor(session)) return twoFactorRequiredResponse();
   try {
     const photo = await readWorkPhoto(getDb(), getStorage(), toActor(session), (await params).id);
     return new Response(Buffer.from(photo.bytes), {

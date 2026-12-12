@@ -19,9 +19,11 @@ import { getPublishDue } from "@/server/services/schedule-flow";
 import { ArrowRight, MessagesSquare } from "lucide-react";
 import { BarChart } from "@/components/charts/bar-chart";
 import { addDaysToDateString } from "@/domain/time";
+import { formatDayShort } from "@/domain/date-format";
 import { chatViewer } from "@/server/chat-viewer";
 import { countUnreadChat } from "@/server/services/chat";
 import { getClosingsForPeriod } from "@/server/services/closing-export";
+import { countShiftsWithoutTime, getMonthsToClose, maybeRegisterScheduledTime } from "@/server/services/payroll";
 
 export const metadata: Metadata = { title: "Översikt" };
 
@@ -29,6 +31,7 @@ export default async function AdminHome() {
   // Samma kontroll som layouten: en sida ska aldrig förlita sig på att en layout körts.
   const session = await requireAdminArea();
   const now = new Date();
+  await maybeRegisterScheduledTime(getDb(), now);
   const [d, closingToday] = await Promise.all([
     getAdminDashboard(getDb(), toActor(session), now),
     getClosingForDate(getDb(), toActor(session), stockholmDateOf(now)),
@@ -39,6 +42,11 @@ export default async function AdminHome() {
   const [chatUnread, recent] = await Promise.all([
     countUnreadChat(db, chatViewer(session)),
     getClosingsForPeriod(db, toActor(session), { kind: "custom", from: addDaysToDateString(today, -13), to: today, label: "", key: "" }, now),
+  ]);
+  const [monthsToClose, unreviewedClosings, shiftsWithoutTime] = await Promise.all([
+    getMonthsToClose(db, now),
+    db.dailyClosing.count({ where: { status: "SUBMITTED" } }),
+    countShiftsWithoutTime(db, { from: addDaysToDateString(today, -90), to: today }, now),
   ]);
   const [publishDue, overtimePending, timeOffPending, needsReview] = await Promise.all([
     getPublishDue(db, now),
@@ -52,6 +60,17 @@ export default async function AdminHome() {
     { n: timeOffPending, text: (n: number) => `${n} ${n === 1 ? "ledighetsansökan väntar" : "ledighetsansökningar väntar"} på ditt svar`, href: "/admin/ledighet", cta: "Svara" },
     { n: overtimePending, text: (n: number) => `${n} ${n === 1 ? "rapport om extra tid väntar" : "rapporter om extra tid väntar"} på ditt svar`, href: "/admin/rapporter?extra=1#extra-tid", cta: "Svara" },
     { n: needsReview, text: (n: number) => `${n} ${n === 1 ? "bollplockarpass" : "bollplockarpass"} behöver kontrolleras`, href: "/admin/rapporter?kat=bollplockare&status=NEEDS_REVIEW", cta: "Kontrollera" },
+    ...monthsToClose.map((m) => {
+      const waiting = m.toApprove + m.missingTime;
+      return {
+        n: 1,
+        text: () => `${formatMonthYear(m.year, m.month)} är inte låst${waiting > 0 ? ` (${[m.toApprove > 0 ? `${m.toApprove} ${m.toApprove === 1 ? "tid" : "tider"} att godkänna` : "", m.missingTime > 0 ? `${m.missingTime} ${m.missingTime === 1 ? "pass" : "pass"} utan tid` : ""].filter(Boolean).join(", ")})` : ""}`,
+        href: `/admin/rapporter?m=${m.year}-${String(m.month).padStart(2, "0")}`,
+        cta: waiting > 0 ? "Godkänn tid" : "Lås månaden",
+      };
+    }),
+    { n: shiftsWithoutTime, text: (n: number) => `${n} ${n === 1 ? "pass har" : "pass har"} passerat utan registrerad tid`, href: "/admin/rapporter", cta: "Godkänn tid" },
+    { n: unreviewedClosings, text: (n: number) => `${n} ${n === 1 ? "dagsavslut är" : "dagsavslut är"} inte granskade`, href: "/admin/dagsavslut", cta: "Granska" },
     { n: d.actions.draftShifts, text: (n: number) => `${n} ${n === 1 ? "pass är" : "pass är"} inlagda men inte publicerade (personalen ser dem inte än)`, href: "/admin/schema", cta: "Öppna schemat" },
     { n: chatUnread, text: (n: number) => `${n} ${n === 1 ? "oläst meddelande" : "olästa meddelanden"} i chatten`, href: "/admin/chatt", cta: "Läs" },
   ].filter((t) => t.n > 0);
@@ -68,7 +87,7 @@ export default async function AdminHome() {
         actions={
           <>
             <Link href="/admin/personal" className={buttonVariants({ variant: "secondary" })}>Personal</Link>
-            <Link href="/admin/schema" className={buttonVariants({ variant: "primary" })}>Se scheman</Link>
+            <Link href="/admin/schema" className={buttonVariants({ variant: "secondary" })}>Se scheman</Link>
           </>
         }
       />
@@ -78,10 +97,10 @@ export default async function AdminHome() {
         {todo.length > 0 ? (
           <CardContent className="p-0">
             <ul className="divide-y divide-line">
-              {todo.map((t) => (
+              {todo.map((t, i) => (
                 <li key={t.href} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
                   <span className="font-medium">{t.text(t.n)}</span>
-                  <Link href={t.href} className={buttonVariants({ variant: "primary", size: "sm" })}>{t.cta} <ArrowRight className="size-4" aria-hidden /></Link>
+                  <Link href={t.href} className={buttonVariants({ variant: i === 0 ? "primary" : "secondary", size: "sm" })}>{t.cta} <ArrowRight className="size-4" aria-hidden /></Link>
                 </li>
               ))}
             </ul>
@@ -104,9 +123,9 @@ export default async function AdminHome() {
         <CardContent>
           <BarChart
             title="Omsättning per dag, senaste två veckorna"
-            data={recent.days.map((x) => ({ key: x.date, label: `${Number(x.date.slice(8))}/${Number(x.date.slice(5, 7))}`, value: x.totalOre, detail: x.missing ? "avslut saknas" : undefined }))}
+            data={recent.days.map((x) => ({ key: x.date, label: formatDayShort(x.date, today).replace(/^\S+ /, ""), value: x.totalOre, detail: x.missing ? "avslut saknas" : undefined }))}
             formatValue={formatSek}
-            formatAxis={(v) => (v >= 1_000_00 ? `${Math.round(v / 1_000_00)} tkr` : `${Math.round(v / 100)} kr`)}
+            formatAxis={(v) => (v >= 1_000_00 ? `${Math.round(v / 1_000_00)} tusen kr` : `${Math.round(v / 100)} kr`)}
             labelEvery={2}
             emptyText="Inga dagsavslut de senaste två veckorna."
           />
@@ -121,7 +140,7 @@ export default async function AdminHome() {
         <StatCard label="Pågår just nu (enligt schema)" value={ongoing} icon={AlarmClock} hint="Schemabaserat, inte verifierad incheckning" />
         <StatCard label="Genomfört i månaden" value={formatDuration(d.monthTotals.completedMinutes)} icon={Clock} hint="Timanställda · enligt schema, ej godkänd" />
         <StatCard label="Kommande i månaden" value={formatDuration(d.monthTotals.remainingMinutes)} icon={Hourglass} hint="Timanställda · schemalagt, inte genomfört" />
-        <StatCard label="Godkända timmar" value={formatDuration(d.approvedMinutes)} icon={UserCheck} hint="Godkänn under Godkänn tid & lön" />
+        <StatCard label="Godkända timmar" value={formatDuration(d.approvedMinutes)} icon={UserCheck} hint="Godkänn under Godkänn tid och lön" />
         <StatCard label="Preliminär lönekostnad" value={formatSek(d.monthTotals.estimatedCompensationOre)} icon={CircleDollarSign} hint={d.monthTotals.shiftsMissingRate > 0 ? `${d.monthTotals.shiftsMissingRate} genomförda pass saknar timlön och ingår inte` : "Genomförda pass × timlön, ej godkänd"} />
         <StatCard label="Väntar på bekräftelse" value={d.actions.pendingApprovals} icon={ShieldCheck} hint="Pass som personalen inte bekräftat än" />
         <StatCard label="Bytesförfrågningar" value={d.actions.openSwapRequests} icon={Repeat} hint="Öppna ärenden" />
@@ -198,7 +217,7 @@ export default async function AdminHome() {
       </Card>
 
       <Notice tone="info" title="Timmar och lön just nu" className="mt-6">
-        Siffrorna bygger på schemat. Godkänd arbetstid, korrigeringar, månadslåsning och löneunderlag finns under Godkänn tid & lön.
+        Siffrorna bygger på schemat. Godkänd arbetstid, korrigeringar, månadslåsning och löneunderlag finns under Godkänn tid och lön.
         Framtida pass räknas aldrig som genomförda.
       </Notice>
     </>

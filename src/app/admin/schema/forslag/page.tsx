@@ -16,14 +16,15 @@ import { formatDateLong, formatMonthYear, localToInstant, stockholmYearMonth } f
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError } from "@/server/errors";
-import { type SuggestParams, type SuggestionView, getScheduleSuggestion } from "@/server/services/schedule-suggest";
+import { type SuggestParams, type SuggestionView, getScheduleSuggestion, listSuggestionCandidates } from "@/server/services/schedule-suggest";
 import { applySuggestionAction } from "./actions";
+import { PersonPicker } from "./person-picker";
 
 export const metadata: Metadata = { title: "Schemaförslag" };
 
 const ym = (year: number, month: number) => `${year}-${String(month).padStart(2, "0")}`;
 
-type SP = { kat?: string; m?: string; dagar?: string | string[]; antal?: string; fran?: string; till?: string; roda?: string; go?: string; fel?: string };
+type SP = { kat?: string; m?: string; dagar?: string | string[]; antal?: string; fran?: string; till?: string; roda?: string; go?: string; fel?: string; pers?: string | string[]; perssatt?: string };
 
 function parse(sp: SP, now: Date): SuggestParams {
   const cur = stockholmYearMonth(now);
@@ -40,6 +41,8 @@ function parse(sp: SP, now: Date): SuggestParams {
     from: /^\d{2}:\d{2}$/.test(sp.fran ?? "") ? (sp.fran as string) : "11:00",
     to: /^\d{2}:\d{2}$/.test(sp.till ?? "") ? (sp.till as string) : "15:00",
     includeHolidays: sp.roda === "1",
+    // Admin kryssar i vilka som ska ingå. Utan val (t.ex. en äldre länk) används de som är markerade under Personal.
+    personIds: sp.perssatt === "1" ? (Array.isArray(sp.pers) ? sp.pers : sp.pers ? [sp.pers] : []).filter((x) => /^[a-z0-9]{10,40}$/i.test(x)) : undefined,
   };
 }
 
@@ -53,6 +56,11 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
     const t = cur.year * 12 + (cur.month - 1) + i;
     return { year: Math.floor(t / 12), month: (t % 12) + 1 };
   });
+
+  const candidates = await listSuggestionCandidates(getDb(), toActor(session), p.category ?? "GOLFSHOP");
+  // Förvalt: de Admin valt tidigare, eller alla om ingen är vald än.
+  const flagged = candidates.filter((c) => c.included).map((c) => c.id);
+  const selected = p.personIds ?? (flagged.length > 0 ? flagged : candidates.map((c) => c.id));
 
   let view: SuggestionView | null = null;
   let error = sp.fel;
@@ -86,7 +94,7 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
 
       <Notice tone="info" title="Så fungerar det" className="mb-6">
         <ul className="mt-1 list-disc pl-5">
-          <li>Förslaget gäller bara de {group} du valt (under <Link href="/admin/personal" className="underline">Personal</Link>, personens profil, Schemaförslag).</li>
+          <li>Förslaget gäller bara de {group} du kryssar i här under, alla eller några. Förvalda är de du markerat under <Link href="/admin/personal" className="underline">Personal</Link>, personens profil, Schemaförslag.</li>
           {ball ? <li>Bollplockarnas pass följer rangens öppettider. Dagar då rangen är stängd föreslås inte.</li> : null}
           <li>Det tar hänsyn till deras önskemål, ledighet, pass som redan ligger inne och hur många pass och helger de haft de senaste månaderna.</li>
           <li>Inget skickas, publiceras eller fastställs. Du lägger in förslaget som <b>utkast</b> och kan ändra allt innan du publicerar.</li>
@@ -96,7 +104,7 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
       {error ? <Notice tone="danger" className="mb-4">{error.slice(0, 300)}</Notice> : null}
 
       <Card className="mb-6">
-        <CardHeader><CardTitle>1. Vad ska bemannas?</CardTitle><CardDescription>Välj månad och vilka dagar som behöver {group}.</CardDescription></CardHeader>
+        <CardHeader><CardTitle>1. Vad ska bemannas?</CardTitle><CardDescription>Välj vilka {group} som ska ingå, månad och vilka dagar som behöver bemannas.</CardDescription></CardHeader>
         <CardContent>
           <form method="get" className="flex flex-col gap-4">
             <input type="hidden" name="go" value="1" />
@@ -127,6 +135,7 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
                 </>
               )}
             </div>
+            <PersonPicker people={candidates} selected={selected} groupLabel={group} />
             <fieldset>
               <legend className="mb-1 text-sm font-medium">Dagar som ska bemannas</legend>
               <div className="flex flex-wrap gap-2">
@@ -146,7 +155,7 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
 
       {view ? (
         view.people.length === 0 ? (
-          <Notice tone="warning" title="Ingen ingår i schemaförslag än">Välj vilka {group} som ska ingå under Personal, personens profil, Schemaförslag. De måste ha ett konto.</Notice>
+          <Notice tone="warning" title="Ingen är vald än">Kryssa i vilka {group} som ska ingå i listan ovan och gör förslaget igen.</Notice>
         ) : (
           <>
             <Card className="mb-6">
@@ -211,6 +220,8 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
                   <p className="flex items-start gap-2 text-sm"><Info className="mt-0.5 size-4 shrink-0 text-brand-700" aria-hidden /> När du lägger in förslaget blir det <b>utkast</b>. Personalen ser ingenting och får ingen notis förrän du själv publicerar schemat.</p>
                   <form action={applySuggestionAction} className="flex flex-wrap items-center gap-3">
                     {Object.entries(hidden).map(([k, v]) => <input key={k} type="hidden" name={k} value={String(v)} />)}
+                    {p.personIds ? <input type="hidden" name="perssatt" value="1" /> : null}
+                    {(p.personIds ?? []).map((id) => <input key={id} type="hidden" name="pers" value={id} />)}
                     <ConfirmSubmitButton confirmText={`Lägga in ${view.suggestion.assignments.length} pass som utkast i schemat för ${formatMonthYear(p.year, p.month)}? Inget publiceras.`} pendingText="Lägger in…">
                       Lägg in som utkast
                     </ConfirmSubmitButton>

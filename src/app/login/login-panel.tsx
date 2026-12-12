@@ -11,7 +11,7 @@ import { PreviewScanLoginForm } from "./preview-scan-login-form";
 
 const COPY = {
   ADMIN: {
-    title: "Admin-inloggning",
+    title: "Inloggning för Admin",
     text: "För dig som administrerar personal, scheman, arbetstid och löner.",
     otherHref: "/login/anstalld",
     otherText: "Är du anställd? Logga in här",
@@ -19,7 +19,7 @@ const COPY = {
     backText: "Välj inloggning",
   },
   EMPLOYEE: {
-    title: "Anställd-inloggning",
+    title: "Inloggning för anställda",
     text: "Du ser ditt eget schema och dina timmar.",
     backHref: "/login",
     backText: "Välj inloggning",

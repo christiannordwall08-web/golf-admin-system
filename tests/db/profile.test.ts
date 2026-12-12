@@ -27,8 +27,12 @@ describe("egen profil", () => {
     await updateMyContact(db, ada.user!.id, { phone: "070-123 45 67", emergencyContactName: "Mamma Anna", emergencyContactPhone: "070-765 43 21" });
     expect(await getMyProfile(db, ada.user!.id)).toMatchObject({ hasEmployee: true, phone: "070-123 45 67", emergencyContactName: "Mamma Anna", avatarUrl: null });
     const audit = await db.auditLog.findFirstOrThrow({ where: { action: "OWN_CONTACT_UPDATED" } });
-    expect(JSON.stringify(audit)).not.toContain("070");
+    // Kontrollera specifika fält (inte substring i hela JSON: slumpade id:n kan av en slump innehålla "070").
     expect(audit.metadata).toEqual({ changed: ["phone", "emergencyContactName", "emergencyContactPhone"] });
+    const values = [audit.action, audit.entityType, audit.metadata].map((v) => JSON.stringify(v));
+    for (const forbidden of ["070-123 45 67", "070-765 43 21", "Mamma Anna", "0701234567", "0707654321"]) {
+      expect(values.join("|")).not.toContain(forbidden);
+    }
     const p = await getEmployeeProfile(db, { id: adminUser.id, role: "ADMIN" }, ada.employee.id, { year: 2026, month: 12 });
     expect(p.emergencyContact).toEqual({ name: "Mamma Anna", phone: "070-765 43 21" });
     await expect(updateMyContact(db, ada.user!.id, { phone: "<b>", emergencyContactName: "", emergencyContactPhone: "" })).rejects.toBeInstanceOf(ValidationError);

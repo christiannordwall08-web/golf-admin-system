@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { pillClass } from "@/components/ui/pill";
 import { cn } from "@/lib/utils";
 
 export type SectionTab = { href: string; label: string; /** Visas efter namnet, till exempel antal som väntar. */ badge?: number };
@@ -17,10 +18,7 @@ export function SectionTabs({ tabs, active, className }: { tabs: SectionTab[]; a
             key={t.href}
             href={t.href}
             aria-current={on ? "page" : undefined}
-            className={cn(
-              "inline-flex min-h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium",
-              on ? "border-brand-700 bg-brand-700 text-white" : "border-line bg-white text-ink-muted hover:bg-brand-50",
-            )}
+            className={pillClass(on)}
           >
             {t.label}
             {t.badge ? <span className={cn("rounded-full px-1.5 text-xs", on ? "bg-white/20" : "bg-brand-100 text-brand-800")}>{t.badge}</span> : null}

@@ -30,7 +30,7 @@ function RecoveryCodes({ codes }: { codes: string[] }) {
 }
 
 export function TwoFactorPanel({ enabled, enabledAt, recoveryCodesLeft, pending, accountEmail }: Props) {
-  const [start, startAction] = useActionState<TwoFactorState, FormData>(async () => startTwoFactorAction(), {});
+  const [start, startAction] = useActionState<TwoFactorState, FormData>(startTwoFactorAction, {});
   const [confirm, confirmAction] = useActionState<TwoFactorState, FormData>(confirmTwoFactorAction, {});
   const [disable, disableAction] = useActionState<TwoFactorState, FormData>(disableTwoFactorAction, {});
   const [regen, regenAction] = useActionState<TwoFactorState, FormData>(regenerateCodesAction, {});
@@ -56,7 +56,10 @@ export function TwoFactorPanel({ enabled, enabledAt, recoveryCodesLeft, pending,
         </p>
         {start.error ? <Notice tone="danger">{start.error}</Notice> : null}
         {!pending ? (
-          <form action={startAction}><SubmitButton pendingText="Förbereder…">Slå på tvåfaktor</SubmitButton></form>
+          <form action={startAction} className="flex flex-wrap items-end gap-3">
+            <div><Label htmlFor="tf-pw">Ditt lösenord</Label><Input id="tf-pw" name="password" type="password" autoComplete="current-password" required /></div>
+            <SubmitButton pendingText="Förbereder…">Slå på tvåfaktor</SubmitButton>
+          </form>
         ) : (
           <div className="flex flex-col gap-4 rounded-lg border border-line p-4">
             <ol className="list-decimal space-y-2 pl-5 text-sm">

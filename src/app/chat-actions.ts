@@ -4,10 +4,11 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isChatBasePath } from "@/domain/chat";
 import { isPathAllowedForContext } from "@/domain/roles";
-import { requireUser } from "@/server/auth/current-user";
+import { mustSetUpTwoFactor, requireUser } from "@/server/auth/current-user";
+import { TWO_FACTOR_REQUIRED_MESSAGE } from "@/server/auth/two-factor-policy";
 import { chatViewer } from "@/server/chat-viewer";
 import { getDb } from "@/server/db";
-import { AppError, ValidationError } from "@/server/errors";
+import { AppError, ForbiddenError, ValidationError } from "@/server/errors";
 import { deleteMessage, openDirect, sendMessage, setPinned } from "@/server/services/chat";
 
 export type ChatState = { error?: string; sentAt?: number };
@@ -17,6 +18,7 @@ const text = (f: FormData, k: string) => (typeof f.get(k) === "string" ? (f.get(
 /** Chattens sida i den inloggades panel (aldrig en adress från klienten som inte hör till sessionen). */
 async function context(formData: FormData) {
   const session = await requireUser();
+  if (mustSetUpTwoFactor(session)) throw new ForbiddenError(TWO_FACTOR_REQUIRED_MESSAGE);
   const base = text(formData, "base");
   if (!isChatBasePath(base) || !isPathAllowedForContext(session.context, base)) throw new ValidationError("Ogiltig sida.");
   return { session, viewer: chatViewer(session), base };

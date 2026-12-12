@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { SCAN_LOGGED_IN_PARAM, isScanPath } from "@/domain/scan";
 import { SESSION_COOKIE_NAME } from "@/server/auth/constants";
+import { expiredSessionCookie } from "@/server/auth/cookie-options";
 
 /**
  * OPTIMISTISK förkontroll: skickar anrop utan sessionscookie till inloggningen.
@@ -15,7 +16,8 @@ export function proxy(request: NextRequest) {
     const login = new URL("/login/anstalld/bollplockare", request.url);
     login.searchParams.set("next", request.nextUrl.pathname);
     const response = NextResponse.redirect(login);
-    response.cookies.delete(SESSION_COOKIE_NAME);
+    const { value, ...attributes } = expiredSessionCookie(); // __Host--cookien kräver Secure även vid radering
+    response.cookies.set(SESSION_COOKIE_NAME, value, attributes);
     return response;
   }
   if (request.cookies.has(SESSION_COOKIE_NAME)) {

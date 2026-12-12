@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { dateStringToDbDate } from "@/domain/time";
 import { ForbiddenError, ValidationError } from "@/server/errors";
-import { copyShifts } from "@/server/services/schedule-copy";
+import { copyShifts, weekAlignedOffset } from "@/server/services/schedule-copy";
 import { makeAdmin, makeEmployee, makeShift, resetDb, testDb } from "./helpers";
 
 const db = testDb();
@@ -40,6 +40,19 @@ describe("copyShifts", () => {
     ]);
     const copied = await db.shift.findFirstOrThrow({ where: { localDate: dateStringToDbDate("2026-12-16") } });
     expect([copied.startsAt.toISOString(), copied.endsAt.toISOString()]).toEqual(["2026-12-16T11:00:00.000Z", "2026-12-16T15:30:00.000Z"]); // 12.00–16.30 svensk vintertid
+  });
+
+  it("flyttar alltid hela veckor så att veckodagen behålls, även när valt startdatum ligger på en annan veckodag", async () => {
+    const w = await world();
+    await w.shift(w.gun.employee.id, "2026-12-07", "11:00", "15:00"); // måndag
+    await w.shift(w.gun.employee.id, "2026-12-09", "11:00", "15:00"); // onsdag
+    // Start valt på en torsdag (17 dec): närmaste hela vecka framåt är 14 dec.
+    const r = await copyShifts(db, w.admin, { category: "GOLFSHOP", from: "2026-12-07", to: "2026-12-13", targetStart: "2026-12-17" }, NOW);
+    expect(r.created).toBe(2);
+    const copies = await db.shift.findMany({ where: { localDate: { gte: dateStringToDbDate("2026-12-14") } }, orderBy: { localDate: "asc" } });
+    expect(copies.map((c) => c.localDate.toISOString().slice(0, 10))).toEqual(["2026-12-14", "2026-12-16"]);
+    expect(weekAlignedOffset("2026-11-01", "2026-11-30", "2026-12-01")).toBe(35); // en månad framåt: hela veckor, ingen överlappning
+    expect(weekAlignedOffset("2026-12-14", "2026-12-14", "2026-11-01")).toBe(-42);
   });
 
   it("kan publicera direkt, och hoppar över inställda pass och personer som slutat", async () => {
@@ -87,7 +100,8 @@ describe("copyShifts", () => {
     const w = await world();
     const base = { category: "GOLFSHOP" as const, from: "2026-12-07", to: "2026-12-13", targetStart: "2026-12-14" };
     await expect(copyShifts(db, w.admin, { ...base, targetStart: "2026-12-07" }, NOW)).rejects.toThrow(/samma period/);
-    await expect(copyShifts(db, w.admin, { ...base, targetStart: "2026-12-10" }, NOW)).rejects.toThrow(/överlappar/);
+    // Ett startdatum som skulle överlappa källan flyttas till nästa hela vecka i stället för att ge fel.
+    await expect(copyShifts(db, w.admin, { ...base, targetStart: "2026-12-10" }, NOW)).resolves.toEqual({ created: 0, skipped: [] });
     await expect(copyShifts(db, w.admin, { ...base, to: "2026-12-01" }, NOW)).rejects.toThrow(/Slutdatum/);
     await expect(copyShifts(db, w.admin, { ...base, to: "2027-03-01", targetStart: "2027-04-01" }, NOW)).rejects.toThrow(/högst 62/);
     await expect(copyShifts(db, w.admin, { ...base, from: "7 december" }, NOW)).rejects.toBeInstanceOf(ValidationError);

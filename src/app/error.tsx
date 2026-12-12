@@ -1,7 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
@@ -16,9 +17,12 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
         Vi kunde inte slutföra det du försökte göra. Försök igen. Om felet kvarstår, kontakta administratören.
       </p>
       {error.digest ? <p className="text-xs text-ink-muted">Felreferens: {error.digest}</p> : null}
-      <Button className="mt-2" onClick={reset}>
-        Försök igen
-      </Button>
+      <div className="mt-2 flex flex-wrap justify-center gap-2">
+        <Button onClick={reset}>Försök igen</Button>
+        <Link href="/" className={buttonVariants({ variant: "secondary" })}>
+          Till startsidan
+        </Link>
+      </div>
     </main>
   );
 }

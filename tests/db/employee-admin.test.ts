@@ -4,7 +4,7 @@ import { authenticate } from "@/server/auth/login";
 import { createSession } from "@/server/auth/session-store";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { createPersonAccount } from "@/server/services/accounts";
-import { addWorkplace, setAdminAccess, setEmploymentStatus, setPayType, updateEmployeeDetails } from "@/server/services/employee-admin";
+import { addWorkplace, applyDueEmploymentEnds, setAdminAccess, setEmploymentStatus, setPayType, updateEmployeeDetails } from "@/server/services/employee-admin";
 import { changeOwnPassword } from "@/server/services/own-account";
 import { makeAdmin, makeEmployee, makeShift, resetDb, testDb } from "./helpers";
 
@@ -101,10 +101,10 @@ describe("setEmploymentStatus", () => {
     const p = await person(w.adam);
     await createSession(db, p.userId, "EMPLOYEE");
     const shift = await makeShift(db, { employeeId: p.employeeId, createdById: w.adam.id, date: "2026-12-02", from: "11:00", to: "15:00" });
-    const r = await setEmploymentStatus(db, w.berit, p.employeeId, { status: "INACTIVE", endDate: "2026-11-30" }, NOW);
-    expect(r.futureShifts).toBe(1);
+    const r = await setEmploymentStatus(db, w.berit, p.employeeId, { status: "INACTIVE", endDate: "2026-11-24" }, NOW); // idag: spärras direkt
+    expect(r).toMatchObject({ blockedNow: true, futureShifts: 0, cancelled: 1 }); // passet efter slutdatum släpps (utkast ställs in)
     const e = await db.employee.findUniqueOrThrow({ where: { id: p.employeeId } });
-    expect([e.status, e.employmentEndDate?.toISOString().slice(0, 10)]).toEqual(["INACTIVE", "2026-11-30"]);
+    expect([e.status, e.employmentEndDate?.toISOString().slice(0, 10)]).toEqual(["INACTIVE", "2026-11-24"]);
     expect((await db.user.findUniqueOrThrow({ where: { id: p.userId } })).isActive).toBe(false);
     expect(await db.session.count({ where: { userId: p.userId } })).toBe(0);
     expect(await authenticate(db, { email: p.email, password: p.code, audience: "EMPLOYEE" }, NOW)).toMatchObject({ ok: false });
@@ -122,7 +122,30 @@ describe("setEmploymentStatus", () => {
     await makeShift(db, { employeeId: p.employeeId, createdById: w.adam.id, date: "2026-12-03", from: "11:00", to: "15:00" });
     const cancelled = await makeShift(db, { employeeId: p.employeeId, createdById: w.adam.id, date: "2026-12-04", from: "11:00", to: "15:00" });
     await db.shift.update({ where: { id: cancelled.id }, data: { cancelledAt: NOW, workStatus: "CANCELLED" } });
-    expect((await setEmploymentStatus(db, w.adam, p.employeeId, { status: "INACTIVE" }, NOW)).futureShifts).toBe(1);
+    expect((await setEmploymentStatus(db, w.adam, p.employeeId, { status: "INACTIVE", endDate: "2026-12-31" }, NOW)).futureShifts).toBe(1);
+  });
+
+  it("ett slutdatum framåt spärrar först efter sista dagen, och pass efter slutdatum släpps som lediga", async () => {
+    const w = await world();
+    const p = await person(w.adam);
+    const keep = await makeShift(db, { employeeId: p.employeeId, createdById: w.adam.id, date: "2026-12-01", from: "11:00", to: "15:00", publicationStatus: "PUBLISHED" });
+    const after = await makeShift(db, { employeeId: p.employeeId, createdById: w.adam.id, date: "2026-12-10", from: "11:00", to: "15:00", publicationStatus: "PUBLISHED" });
+    const draft = await makeShift(db, { employeeId: p.employeeId, createdById: w.adam.id, date: "2026-12-11", from: "11:00", to: "15:00" });
+    const r = await setEmploymentStatus(db, w.adam, p.employeeId, { status: "INACTIVE", endDate: "2026-12-05" }, NOW);
+    expect(r).toEqual({ blockedNow: false, futureShifts: 1, released: 1, cancelled: 2 });
+    const e = await db.employee.findUniqueOrThrow({ where: { id: p.employeeId } });
+    expect([e.status, e.employmentEndDate?.toISOString().slice(0, 10)]).toEqual(["ACTIVE", "2026-12-05"]);
+    expect((await db.user.findUniqueOrThrow({ where: { id: p.userId } })).isActive).toBe(true); // kan arbeta till slutdatum
+    expect((await db.shift.findUniqueOrThrow({ where: { id: keep.id } })).workStatus).not.toBe("CANCELLED");
+    expect((await db.shift.findUniqueOrThrow({ where: { id: after.id } })).workStatus).toBe("CANCELLED");
+    expect((await db.shift.findUniqueOrThrow({ where: { id: draft.id } })).workStatus).toBe("CANCELLED");
+    expect(await db.openShift.count()).toBe(1);
+
+    expect(await applyDueEmploymentEnds(db, new Date("2026-12-05T20:00:00Z"))).toBe(0); // sista dagen: fortfarande aktiv
+    expect(await applyDueEmploymentEnds(db, new Date("2026-12-06T08:00:00Z"))).toBe(1); // dagen efter: spärrad
+    expect((await db.user.findUniqueOrThrow({ where: { id: p.userId } })).isActive).toBe(false);
+    expect((await db.employee.findUniqueOrThrow({ where: { id: p.employeeId } })).status).toBe("INACTIVE");
+    expect(await applyDueEmploymentEnds(db, new Date("2026-12-07T08:00:00Z"))).toBe(0); // idempotent
   });
 
   it("har personen en annan aktiv anställning, eller är administratör, spärras inte kontot", async () => {

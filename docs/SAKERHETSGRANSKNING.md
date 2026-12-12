@@ -20,5 +20,5 @@
 3. Backup av databasen **och** bilddisken är testad: läs tillbaka den en gång.
 4. `main` är skyddad på GitHub (bara PR med grönt CI). Gamla grenar är städade.
 5. Ingen testdata i drift (`isTestData`) och `DEV_PREVIEW` är inte satt.
-6. Personalen informeras om vad som sparas: schema, tid, dagsavslut, chatt och, för bollplockare, GPS vid in- och utcheckning. Skriv en kort integritetstext, eftersom personal under 18 år kan finnas med.
+6. Personalen informeras om vad som sparas: schema, tid, dagsavslut, chatt och, för bollplockare, tid, ett foto på rangen och ett självskrivet namn vid in- och utcheckning med QR-kod (ingen plats sparas). Skriv en kort integritetstext, eftersom personal under 18 år kan finnas med.
 7. Övervakningen av `/api/health` larmar till minst två personer.

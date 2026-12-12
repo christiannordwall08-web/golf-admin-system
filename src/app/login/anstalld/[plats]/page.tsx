@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { workplaceFromSegment } from "@/domain/roles";
 import { LoginPanel } from "../../login-panel";
 
-export const metadata: Metadata = { title: "Anställd-inloggning" };
+export const metadata: Metadata = { title: "Inloggning för anställda" };
 
 export default async function EmployeeLoginPage({
   params,

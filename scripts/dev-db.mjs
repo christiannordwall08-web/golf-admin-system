@@ -17,7 +17,7 @@ const pg = new EmbeddedPostgres({
   port: PORT,
   persistent: true,
   initdbFlags: ["--encoding=UTF8"],
-  postgresFlags: ["-c", "timezone=UTC"],
+  postgresFlags: ["-c", "timezone=UTC", "-c", "listen_addresses=localhost"],
   onLog: () => {},
   onError: (e) => console.error(String(e)),
 });

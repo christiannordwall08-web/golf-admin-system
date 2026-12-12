@@ -80,11 +80,20 @@ export async function checkSecondFactor(db: PrismaClient, userId: string, input:
 
 export type TwoFactorSetup = { secret: string; secretGrouped: string; uri: string };
 
-/** Skapar en ny hemlighet (inte aktiv än). Den som redan har tvåfaktor måste stänga av den först. */
-export async function startTwoFactorSetup(db: PrismaClient, userId: string): Promise<TwoFactorSetup> {
-  const user = await db.user.findUnique({ where: { id: userId }, select: { id: true, email: true, role: true, totpEnabledAt: true } });
+/**
+ * Skapar en ny hemlighet (inte aktiv än). Kräver kontots lösenord: en kapad inloggning (eller en olåst dator) ska inte kunna
+ * slå på tvåfaktor med angriparens telefon och därmed låsa ute ägaren. Fel lösenord räknas som felaktigt inloggningsförsök.
+ * Den som redan har tvåfaktor måste stänga av den först.
+ */
+export async function startTwoFactorSetup(db: PrismaClient, userId: string, password: string, now: Date = new Date()): Promise<TwoFactorSetup> {
+  const user = await db.user.findUnique({ where: { id: userId }, select: { id: true, email: true, role: true, totpEnabledAt: true, passwordHash: true, lockedUntil: true } });
   if (!user) throw new NotFoundError("Kontot finns inte.");
   if (user.role !== "ADMIN") throw new ForbiddenError("Tvåfaktor är till för administratörer.");
+  if (user.lockedUntil && user.lockedUntil > now) throw new ValidationError("För många felaktiga försök. Vänta en stund och försök igen.");
+  if (!password || !(await verifyPassword(user.passwordHash, password))) {
+    await registerFailedSecondFactor(db, userId, now);
+    throw new ValidationError("Lösenordet stämmer inte. Skriv ditt lösenord för att slå på tvåfaktor.");
+  }
   if (user.totpEnabledAt) throw new ValidationError("Tvåfaktor är redan på. Stäng av den först om du vill byta telefon.");
   const secret = generateTotpSecret();
   await db.user.update({ where: { id: userId }, data: { totpPendingEnc: encryptSecret(secret) } }); // kastar om APP_SECRET saknas i drift

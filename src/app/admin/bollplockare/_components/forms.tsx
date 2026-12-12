@@ -87,7 +87,7 @@ export function OverrideForm() {
         <div><Label htmlFor="odate">Datum</Label><Input id="odate" name="date" type="date" required /></div>
         <div>
           <Label htmlFor="okind">Typ</Label>
-          <select id="okind" name="kind" defaultValue="time" className="h-10 w-full rounded-lg border border-line bg-white px-3 text-sm">
+          <select id="okind" name="kind" defaultValue="time" className="h-10 w-full rounded-lg border border-field bg-white px-3 text-sm">
             <option value="time">Avvikande stängningstid</option>
             <option value="closed">Stängd dag</option>
           </select>
@@ -167,12 +167,12 @@ export function ResetCodeButton({ employeeId, name }: { employeeId: string; name
 }
 
 export function CorrectionForm({
-  entryId, version, startedAt, endedAt, pausedMinutes, pauses,
-}: { entryId: string; version: number; startedAt: string; endedAt: string; pausedMinutes: number; pauses: { id: string; label: string; voided: boolean }[] }) {
+  entryId, version, startedAt, endedAt, pausedMinutes, pauses, back,
+}: { entryId: string; version: number; startedAt: string; endedAt: string; pausedMinutes: number; pauses: { id: string; label: string; voided: boolean }[]; /** Listan man kom ifrån: efter korrigeringen går man tillbaka dit. */ back?: string }) {
   const [state, action] = useActionState<FormState, FormData>(correctEntryAction, {});
   return (
     <form action={action} className="flex flex-col gap-4">
-      <input type="hidden" name="id" value={entryId} /><input type="hidden" name="version" value={version} />
+      <input type="hidden" name="id" value={entryId} /><input type="hidden" name="version" value={version} />{back ? <input type="hidden" name="back" value={back} /> : null}
       <Result state={state} />
       <div className="grid gap-4 sm:grid-cols-3">
         <div><Label htmlFor="startedAt">Incheckning</Label><Input id="startedAt" name="startedAt" type="datetime-local" defaultValue={startedAt} required /></div>
@@ -189,7 +189,7 @@ export function CorrectionForm({
       ) : null}
       <div>
         <Label htmlFor="reason">Anledning (krävs, sparas i ändringshistoriken)</Label>
-        <textarea id="reason" name="reason" required minLength={5} maxLength={500} rows={2} className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm" placeholder="t.ex. Glömde klocka ut, var klar 21.05 enligt kollega" />
+        <textarea id="reason" name="reason" required minLength={5} maxLength={500} rows={2} className="w-full rounded-lg border border-field bg-white px-3 py-2 text-sm" placeholder="t.ex. Glömde checka ut, var klar 21.05 enligt kollega" />
       </div>
       <div><SubmitButton pendingText="Sparar…">Korrigera och godkänn</SubmitButton></div>
     </form>

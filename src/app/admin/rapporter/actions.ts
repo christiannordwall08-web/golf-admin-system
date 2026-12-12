@@ -8,7 +8,7 @@ import { AppError, UnauthenticatedError, ValidationError } from "@/server/errors
 import { decideOvertimeRequest } from "@/server/services/overtime";
 import { addPayrollAdjustment } from "@/server/services/payroll-adjustments";
 import { updateTimeRules } from "@/server/services/time-rules";
-import { approveAllCleanEntries, lockPayrollMonth, payrollMonthRange, registerScheduledTime, reopenPayrollMonth } from "@/server/services/payroll";
+import { approveAllCleanEntries, lockPayrollMonth, payrollMonthRange, reopenPayrollMonth, resolveShiftWithoutTime } from "@/server/services/payroll";
 
 /** Server Actions för månadens arbetstid: hämta Golfshops tid från schemat, massgodkänna, låsa och öppna igen. */
 export type MonthState = { ok?: string; error?: string };
@@ -36,30 +36,32 @@ async function run(permission: "worktime:approve" | "payroll:approve" | "overtim
   }
 }
 
-export async function registerScheduledAction(_prev: MonthState, formData: FormData): Promise<MonthState> {
-  return run("worktime:approve", async (actor) => {
-    const { year, month } = parseMonth(formData);
-    const { first, last } = payrollMonthRange(year, month);
-    const r = await registerScheduledTime(getDb(), actor, { from: first, to: last });
-    if (r.skippedLocked > 0) return `Månaden är låst, ${r.skippedLocked} pass hoppades över.`;
-    return r.created > 0 ? `${r.created} Golfshop-pass fick en registrering att godkänna.` : "Inga nya avslutade Golfshop-pass att hämta.";
-  });
-}
-
 export async function approveCleanAction(_prev: MonthState, formData: FormData): Promise<MonthState> {
   return run("worktime:approve", async (actor) => {
     const { year, month } = parseMonth(formData);
     const { first, last } = payrollMonthRange(year, month);
     const r = await approveAllCleanEntries(getDb(), actor, { from: first, to: last });
-    if (r.approved === 0 && r.leftForReview === 0) return "Inget att godkänna.";
-    return `${r.approved} registreringar godkändes.${r.leftForReview > 0 ? ` ${r.leftForReview} kräver granskning och lämnades kvar.` : ""}`;
+    if (r.approved === 0 && r.leftForReview === 0) return "Det finns inget att godkänna just nu.";
+    const parts = [];
+    if (r.approved > 0) parts.push(`${r.approved} ${r.approved === 1 ? "tid godkändes" : "tider godkändes"}.`);
+    if (r.leftForReview > 0) parts.push(`${r.leftForReview} ${r.leftForReview === 1 ? "tid behöver" : "tider behöver"} du granska själv.`);
+    return parts.join(" ");
+  });
+}
+
+/** Ett pass utan tid: Admin lägger till start och slut, eller säger att personen inte jobbade. Tiden som läggs in måste sedan godkännas som annan tid. */
+export async function addMissingTimeAction(_prev: MonthState, formData: FormData): Promise<MonthState> {
+  return run("worktime:approve", async (actor) => {
+    const didNotWork = field(formData, "didNotWork") === "on";
+    const r = await resolveShiftWithoutTime(getDb(), actor, { shiftId: field(formData, "shiftId"), didNotWork, startTime: field(formData, "startTime"), endTime: field(formData, "endTime") });
+    return r.result === "NOT_WORKED" ? "Klart. Passet är markerat som att personen inte jobbade, och ger ingen tid." : `Godkänt: ${Math.floor(r.minutes / 60)} h ${r.minutes % 60} min är inlagda och godkända.`;
   });
 }
 
 export async function lockMonthAction(_prev: MonthState, formData: FormData): Promise<MonthState> {
   return run("payroll:approve", async (actor) => {
     const r = await lockPayrollMonth(getDb(), actor, parseMonth(formData));
-    return `Månaden är låst: ${r.lines} rader i löneunderlaget. Inga ändringar går att göra utan att öppna månaden igen.`;
+    return `Månaden är låst. Löneunderlaget (${r.lines} rader) är klart att ladda ner.`;
   });
 }
 

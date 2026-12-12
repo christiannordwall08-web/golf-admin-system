@@ -172,7 +172,7 @@ const ALL_PERMISSIONS = [
   "worktime:correct",
   "payroll:read:all",
   "payroll:approve",
-  // Bollplockare: klocka in/ut (egen registrering) och driving range/GPS-inställningar (Admin)
+  // Bollplockare: klocka in/ut (egen registrering) och driving range-inställningar (Admin)
   "worktime:clock",
   "range:configure",
   // Dagsavslut

@@ -16,6 +16,7 @@ import {
 import { isScanPath, scanLoggedInPath } from "@/domain/scan";
 import { SCAN_SESSION_MS } from "@/server/auth/constants";
 import { authenticate, completeSecondFactor } from "@/server/auth/login";
+import { clientIpFromHeaders } from "@/server/auth/client-ip";
 import { limiterKey, loginLimiter } from "@/server/auth/rate-limit";
 import { clearSessionCookie, readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
 import { createSession, revokeSession } from "@/server/auth/session-store";
@@ -42,12 +43,6 @@ const loginSchema = z.object({
 const GENERIC_ERROR =
   "Felaktig e-postadress eller lösenord. Efter flera felaktiga försök spärras kontot tillfälligt.";
 
-/** Klientens IP enligt proxyn framför appen. Pålitlig endast bakom en betrodd proxy (se docs/ARCHITECTURE.md). */
-function clientIp(h: Headers): string | null {
-  const forwarded = h.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwarded || h.get("x-real-ip") || null;
-}
-
 const TWO_FACTOR_UNAVAILABLE =
   "Tvåfaktor är påslagen för kontot men servern saknar sin hemliga nyckel (APP_SECRET). Kontakta den som driftsätter systemet.";
 
@@ -67,7 +62,7 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
 
   const db = getDb();
   const h = await headers();
-  const ipAddress = clientIp(h);
+  const ipAddress = clientIpFromHeaders(h); // null utan TRUST_PROXY=true (rubrikerna går då inte att lita på)
   const { audience } = parsed.data;
   const workplace: Workplace | null = audience === "EMPLOYEE" ? workplaceFromSegment(parsed.data.workplace) : null;
 

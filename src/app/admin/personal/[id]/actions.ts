@@ -49,7 +49,7 @@ export async function changeRateAction(_prev: ManageState, formData: FormData): 
     const from = field(formData, "effectiveFrom");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) throw new ValidationError("Ange från vilket datum den nya timlönen gäller.");
     await changeHourlyRate(getDb(), actor, { employeeId: id, hourlyRateOre: ore, effectiveFrom: from, reason: field(formData, "reason").trim().slice(0, 200) || undefined });
-    return "Timlönen är ändrad. Redan arbetade pass behåller sin gamla timlön.";
+    return "Timlönen är ändrad. Tid som redan är godkänd behåller den timlön som gällde när den godkändes. Tid som inte är godkänd än räknas med den nya timlönen från datumet.";
   });
 }
 
@@ -87,9 +87,13 @@ export async function setStatusAction(_prev: ManageState, formData: FormData): P
   const id = field(formData, "employeeId");
   const status = field(formData, "status") === "INACTIVE" ? "INACTIVE" : "ACTIVE";
   return run("employees:write", id, async (actor) => {
-    const { futureShifts } = await setEmploymentStatus(getDb(), actor, id, { status, endDate: field(formData, "endDate") });
-    if (status === "ACTIVE") return "Anställningen är aktiv igen.";
-    return `Anställningen är avslutad och kontot spärrat. All historik finns kvar.${futureShifts > 0 ? ` ${futureShifts} kommande pass ligger kvar i schemat och behöver flyttas eller ställas in.` : ""}`;
+    const r = await setEmploymentStatus(getDb(), actor, id, { status, endDate: field(formData, "endDate") });
+    if (status === "ACTIVE") return "Anställningen är aktiv igen. Pass som redan lagts ut som lediga kommer inte tillbaka av sig själva.";
+    const parts = [r.blockedNow ? "Anställningen är avslutad och kontot spärrat." : `Sista arbetsdag är ${field(formData, "endDate")}. Kontot fungerar till och med den dagen och spärras sedan.`, "All historik finns kvar."];
+    const n = r.released + r.cancelled;
+    if (n > 0) parts.push(`${n} kommande ${n === 1 ? "pass efter slutdatum släpptes" : "pass efter slutdatum släpptes"}: ${r.released} ${r.released === 1 ? "lades" : "lades"} ut som lediga pass, ${r.cancelled - r.released} ${r.cancelled - r.released === 1 ? "utkast ställdes" : "utkast ställdes"} in.`);
+    if (r.futureShifts > 0) parts.push(`${r.futureShifts} kommande pass fram till slutdatum ligger kvar och behöver flyttas eller ställas in.`);
+    return parts.join(" ");
   });
 }
 

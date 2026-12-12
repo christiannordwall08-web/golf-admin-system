@@ -69,7 +69,7 @@ describe("skicka in dagsavslut", () => {
     for (const admin of [s.adam, s.berit]) {
       const n = await listMyNotifications(db, admin.id);
       expect(n).toHaveLength(1);
-      expect(n[0]).toMatchObject({ type: "DAILY_CLOSING_SUBMITTED", title: "Dagsavslut 2026-11-24 från Ada Andersson", linkPath: "/admin/dagsavslut?datum=2026-11-24" });
+      expect(n[0]).toMatchObject({ type: "DAILY_CLOSING_SUBMITTED", title: "Dagsavslut tis 24 nov från Ada Andersson", linkPath: "/admin/dagsavslut?datum=2026-11-24" });
       expect(n[0].body).toContain("12");
     }
     expect(await listMyNotifications(db, s.cesar.id)).toHaveLength(0); // inte vald som mottagare
@@ -207,6 +207,16 @@ describe("bilden", () => {
     await expect(readClosingImage(db, storage, s.as(s.bo.user!, "GOLFSHOP"), id)).rejects.toBeInstanceOf(NotFoundError);
     await expect(readClosingImage(db, storage, s.as(s.ball.user!, "BOLLPLOCKARE"), id)).rejects.toBeInstanceOf(NotFoundError);
     await expect(readClosingImage(db, storage, s.as(s.berit, "ADMIN"), "finns-inte")).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("saknas filen på disken blir det ett begripligt NotFoundError (404), inte ett serverfel", async () => {
+    const s = await setup();
+    const { id } = await submit(s);
+    const row = await db.dailyClosing.findUniqueOrThrow({ where: { id }, select: { storageKey: true } });
+    await storage.delete(row.storageKey);
+    const err = await readClosingImage(db, storage, s.as(s.berit, "ADMIN"), id).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NotFoundError);
+    expect((err as Error).message).toMatch(/finns inte längre/);
   });
 });
 

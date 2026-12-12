@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, CircleDollarSign, Minus, Percent, TrendingUp, Wallet } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, CircleDollarSign, Minus, Percent, TrendingUp, Wallet } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AutoRefresh } from "@/components/auto-refresh";
@@ -10,20 +10,15 @@ import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { SubmitButton } from "@/components/ui/submit-button";
-import { formatSek } from "@/domain/money";
-import { type Profit, STATS_PERIOD_KINDS, STATS_PERIOD_LABEL, type Summary, marginPct, pctChange } from "@/domain/statistics";
+import { MIN_STATS_DATE, type Profit, STATS_PERIOD_KINDS, STATS_PERIOD_LABEL, type Summary, laborPctOfRevenue, marginPct, pctChange } from "@/domain/statistics";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { type StatisticsView, getStatistics } from "@/server/services/statistics";
 import { cn } from "@/lib/utils";
-import { CostForm, SeasonForm } from "./cost-forms";
-import { voidCostAction } from "./actions";
 
 export const metadata: Metadata = { title: "Statistik" };
 
 const kr = (ore: number) => `${Math.round(ore / 100).toLocaleString("sv-SE")} kr`;
-const MONTH_NAMES = ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december"];
-const monthLabel = (ym: string) => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 const dateFmt = (d: string, opts: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("sv-SE", { timeZone: "UTC", ...opts }).format(new Date(`${d}T12:00:00Z`)).replace(/\./g, "");
 const pointTitle = (from: string, to: string) =>
   from === to ? dateFmt(from, { weekday: "short", day: "numeric", month: "short", year: "numeric" }) : `${dateFmt(from, { day: "numeric", month: "short" })} – ${dateFmt(to, { day: "numeric", month: "short", year: "numeric" })}`;
@@ -35,7 +30,7 @@ function Delta({ pct, inverse = false, unit = "%", label }: { pct: number | null
   const good = pct === 0 ? null : inverse ? !up : up;
   const Icon = pct === 0 ? Minus : up ? ArrowUpRight : ArrowDownRight;
   return (
-    <span className={cn("inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums", good === null ? "bg-slate-100 text-slate-600" : good ? "bg-brand-100 text-brand-800" : "bg-danger-50 text-danger-700")}>
+    <span className={cn("inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums", good === null ? "bg-slate-100 text-slate-600" : good ? "bg-brand-100 text-brand-800" : "bg-stone-100 text-stone-700")}>
       <Icon className="size-3.5" aria-hidden />
       {pct > 0 ? "+" : pct < 0 ? "−" : ""}
       {Math.abs(pct)} {unit}
@@ -82,6 +77,10 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
   const margin = profitOk && net && c.netOre ? marginPct((c.profit as { ore: number }).ore, c.netOre) : null;
   const prevMargin = prevProfitOk && pv?.netOre ? marginPct((pv.profit as { ore: number }).ore, pv.netOre) : null;
   const cmpLabel = v.comparison ? v.comparison.label.toLowerCase() : null;
+  const noClosings = c.closingDays === 0;
+  const laborPct = laborPctOfRevenue(c.laborOre, curRev);
+  const prevLaborPct = pv && pv.closingDays > 0 ? laborPctOfRevenue(pv.laborOre, rev(pv, basis)) : null;
+  const costNote = c.monthsMissingCosts.length > 0 ? " Kostnader för inköp och övrigt finns inte i systemet än, så vinst visas först när de finns." : "";
 
   // ---- diagramdata ----
   const toPoints = (): StockPoint[] =>
@@ -99,7 +98,6 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
 
   const periodHref = (k: string) => `/admin/statistik?p=${k}`;
   const today = v.today;
-  const months = [...new Set([...v.dayRows.map((d) => d.date.slice(0, 7)), today.slice(0, 7)])].sort().reverse().map((m) => ({ value: m, label: monthLabel(m) }));
   const missingList = c.missingDays;
 
   return (
@@ -121,12 +119,14 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
       {v.range.kind === "eget" ? (
         <form method="get" className="mb-6 flex flex-wrap items-end gap-3 print:hidden">
           <input type="hidden" name="p" value="eget" />
-          <div><Label htmlFor="fran">Från</Label><Input id="fran" name="fran" type="date" defaultValue={v.range.from} max={today} required /></div>
-          <div><Label htmlFor="till">Till</Label><Input id="till" name="till" type="date" defaultValue={v.range.to} required /></div>
+          <div><Label htmlFor="fran">Från</Label><Input id="fran" name="fran" type="date" defaultValue={v.range.from} min={MIN_STATS_DATE} max={today} required /></div>
+          <div><Label htmlFor="till">Till</Label><Input id="till" name="till" type="date" defaultValue={v.range.to} min={MIN_STATS_DATE} max={today} required /></div>
           <SubmitButton pendingText="Visar…">Visa</SubmitButton>
           <p className="text-xs text-ink-muted">Högst 366 dagar.</p>
         </form>
       ) : null}
+
+      {v.range.problem ? <Notice tone="danger" className="mb-6">{v.range.problem} Visar i stället {v.range.label}.</Notice> : null}
 
       {/* Det som saknas */}
       {v.elapsedTo === null ? (
@@ -146,45 +146,62 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
       )}
 
       {/* Nyckeltal */}
-      <section aria-label="Nyckeltal" className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-5">
+      <section aria-label="Nyckeltal" className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <Kpi
           label="Total omsättning"
           icon={Wallet}
-          value={kr(curRev)}
-          delta={<Delta pct={prevRev === null ? null : pctChange(curRev, prevRev)} />}
-          hint={cmpLabel ? `${vatLabel} · mot ${cmpLabel}` : vatLabel}
+          value={noClosings ? "Inga avslut" : kr(curRev)}
+          unknown={noClosings}
+          delta={noClosings ? null : <Delta pct={prevRev === null ? null : pctChange(curRev, prevRev)} />}
+          hint={noClosings ? "Inga dagsavslut i perioden" : cmpLabel ? `${vatLabel} · mot ${cmpLabel}` : vatLabel}
         />
-        <Kpi
-          label="Total vinst"
-          icon={TrendingUp}
-          value={profitText(c.profit)}
-          unknown={!profitOk}
-          delta={profitOk ? <Delta pct={prevProfitOk && c.profit.state === "ok" && pv?.profit.state === "ok" ? pctChange(c.profit.ore, pv.profit.ore) : null} /> : null}
-          hint={profitOk ? `Omsättning utan moms minus kostnader · mot ${cmpLabel ?? "perioden före"}` : reasons(c.profit)}
-        />
-        <Kpi
-          label="Totala kostnader"
-          icon={CircleDollarSign}
-          value={costsKnown ? kr(totalCost) : "Kan inte beräknas"}
-          unknown={!costsKnown}
-          delta={costsKnown && prevCostKnown && pv ? <Delta pct={pctChange(totalCost, pv.laborOre + pv.costOre)} inverse /> : null}
-          hint={costsKnown ? `Lön ${kr(c.laborOre)} + övriga ${kr(c.costOre)}` : `Lön ${kr(c.laborOre)}. Kostnader saknas för ${[...new Set(c.monthsMissingCosts.map((m) => monthLabel(m.month)))].join(", ")}.`}
-        />
-        <Kpi
-          label="Vinstmarginal"
-          icon={Percent}
-          value={margin === null ? (profitOk ? "–" : "Kan inte beräknas") : `${String(margin).replace(".", ",")} %`}
-          unknown={!profitOk}
-          delta={margin !== null && prevMargin !== null ? <Delta pct={Math.round(margin - prevMargin)} unit="pp" /> : null}
-          hint={margin !== null && prevMargin !== null ? "Förändring i procentenheter" : "Vinst delat med omsättning utan moms"}
-        />
-        <Kpi
-          label="Snitt omsättning per dag"
-          icon={Wallet}
-          value={avg === null ? "–" : kr(avg)}
-          delta={<Delta pct={avg !== null && prevAvg !== null ? pctChange(avg, prevAvg) : null} />}
-          hint={`${c.closingDays} ${c.closingDays === 1 ? "dag" : "dagar"} med dagsavslut · ${vatLabel}`}
-        />
+        {profitOk ? (
+          <Kpi
+            label="Total vinst"
+            icon={TrendingUp}
+            value={profitText(c.profit)}
+            delta={<Delta pct={prevProfitOk && c.profit.state === "ok" && pv?.profit.state === "ok" ? pctChange(c.profit.ore, pv.profit.ore) : null} />}
+            hint={`Omsättning utan moms minus kostnader · mot ${cmpLabel ?? "perioden före"}`}
+          />
+        ) : (
+          <Kpi label="Vinst" icon={TrendingUp} value="Visas inte än" unknown hint={`${reasons(c.profit) ?? ""}${costNote}`.trim()} />
+        )}
+        {costsKnown ? (
+          <Kpi
+            label="Totala kostnader"
+            icon={CircleDollarSign}
+            value={kr(totalCost)}
+            delta={prevCostKnown && pv ? <Delta pct={pctChange(totalCost, pv.laborOre + pv.costOre)} inverse /> : null}
+            hint={`Lön ${kr(c.laborOre)} + övriga ${kr(c.costOre)}`}
+          />
+        ) : null}
+        {margin !== null ? (
+          <Kpi
+            label="Vinstmarginal"
+            icon={Percent}
+            value={`${String(margin).replace(".", ",")} %`}
+            delta={prevMargin !== null ? <Delta pct={Math.round(margin - prevMargin)} unit="pp" /> : null}
+            hint={prevMargin !== null ? "Förändring i procentenheter" : "Vinst delat med omsättning utan moms"}
+          />
+        ) : null}
+        {laborPct !== null ? (
+          <Kpi
+            label="Lön i % av omsättning"
+            icon={Percent}
+            value={`${String(laborPct).replace(".", ",")} %`}
+            delta={prevLaborPct !== null ? <Delta pct={Math.round(laborPct - prevLaborPct)} unit="pp" inverse /> : null}
+            hint={`Timlön för arbetad tid delat med omsättning ${vatLabel}${prevLaborPct !== null ? " · förändring i procentenheter" : ""}`}
+          />
+        ) : null}
+        {avg !== null ? (
+          <Kpi
+            label="Snitt omsättning per dag"
+            icon={Wallet}
+            value={kr(avg)}
+            delta={<Delta pct={prevAvg !== null ? pctChange(avg, prevAvg) : null} />}
+            hint={`${c.closingDays} ${c.closingDays === 1 ? "dag" : "dagar"} med dagsavslut · ${vatLabel}`}
+          />
+        ) : null}
       </section>
 
       {/* Tre diagram */}
@@ -200,8 +217,8 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
               points={points}
               emptyText="Inga dagsavslut med uppdelning mellan golfshop och range i perioden."
               views={[
-                { id: "rev", label: "Omsättning", lines: [{ key: "shop", label: "Golfshoppen" }] },
-                { id: "profit", label: "Vinst", lines: [{ key: "profitShop", label: "Vinst golfshoppen" }], unavailable: reasons(c.shop.profit) },
+                { id: "rev", label: "Omsättning", lines: [{ key: "shop", label: "Golfshoppen", tone: "golfshop" }] },
+                { id: "profit", label: "Vinst", lines: [{ key: "profitShop", label: "Vinst golfshoppen", tone: "golfshop" }], unavailable: reasons(c.shop.profit) },
               ]}
             />
           </CardContent>
@@ -218,8 +235,8 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
               points={points}
               emptyText="Inga dagsavslut med uppdelning mellan golfshop och range i perioden."
               views={[
-                { id: "rev", label: "Omsättning", lines: [{ key: "range", label: "Rangen" }] },
-                { id: "profit", label: "Vinst", lines: [{ key: "profitRange", label: "Vinst rangen" }], unavailable: reasons(c.range.profit) },
+                { id: "rev", label: "Omsättning", lines: [{ key: "range", label: "Rangen", tone: "range" }] },
+                { id: "profit", label: "Vinst", lines: [{ key: "profitRange", label: "Vinst rangen", tone: "range" }], unavailable: reasons(c.range.profit) },
               ]}
             />
           </CardContent>
@@ -246,13 +263,13 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
               ) : (
                 <>
                   <div className="mt-3 flex h-3 overflow-hidden rounded-full bg-slate-100" role="img" aria-label={`Golfshoppen ${shopShare} procent, rangen ${100 - shopShare} procent`}>
-                    <div className="bg-slate-500 transition-[width] duration-700" style={{ width: `${shopShare}%` }} />
-                    <div className="bg-amber-500 transition-[width] duration-700" style={{ width: `${100 - shopShare}%` }} />
+                    <div className="bg-brand-600 transition-[width] duration-700" style={{ width: `${shopShare}%` }} />
+                    <div className="bg-info-700 transition-[width] duration-700" style={{ width: `${100 - shopShare}%` }} />
                   </div>
                   <dl className="mt-4 grid gap-4 sm:grid-cols-2">
                     {[
-                      { name: "Golfshoppen", pct: shopShare, gross: c.shopGrossOre, dot: "bg-slate-500", profit: c.shop.profit, prev: pv?.shopGrossOre },
-                      { name: "Rangen", pct: 100 - shopShare, gross: c.rangeGrossOre, dot: "bg-amber-500", profit: c.range.profit, prev: pv?.rangeGrossOre },
+                      { name: "Golfshoppen", pct: shopShare, gross: c.shopGrossOre, dot: "bg-brand-600", profit: c.shop.profit, prev: pv?.shopGrossOre },
+                      { name: "Rangen", pct: 100 - shopShare, gross: c.rangeGrossOre, dot: "bg-info-700", profit: c.range.profit, prev: pv?.rangeGrossOre },
                     ].map((d) => (
                       <div key={d.name} className="rounded-xl border border-line p-4">
                         <dt className="flex items-center gap-2 text-sm text-ink-muted"><span className={cn("inline-block size-2.5 rounded-full", d.dot)} aria-hidden />{d.name}</dt>
@@ -328,48 +345,6 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
             </div>
           )}
         </CardContent>
-      </Card>
-
-      {/* Kostnader */}
-      <Card className="mt-6">
-        <CardHeader>
-          <CardTitle>Kostnader</CardTitle>
-          <CardDescription>Vinsten räknas på omsättning utan moms minus lönekostnaden (från arbetstiden) minus kostnaderna du registrerar här, per månad och verksamhet, utan moms. Skriv 0 om en månad saknar kostnader. Fast lön och arbetsgivaravgifter ingår inte i lönekostnaden: lägg in dem som övriga kostnader om de ska med.</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-6">
-          <CostForm months={months} defaultMonth={today.slice(0, 7)} />
-          {c.monthsMissingCosts.length > 0 ? (
-            <Notice tone="warning" title="Kostnader saknas">
-              <span className="flex items-start gap-2"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /><span>Vinsten visas inte förrän kostnader finns för: {c.monthsMissingCosts.map((m) => `${monthLabel(m.month)} (${m.category === "GOLFSHOP" ? "golfshoppen" : "rangen"})`).join(", ")}.</span></span>
-            </Notice>
-          ) : null}
-          {v.costs.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[34rem] text-sm">
-                <thead className="text-left text-xs uppercase tracking-wide text-ink-muted"><tr><th className="py-2 font-medium">Månad</th><th className="py-2 font-medium">Verksamhet</th><th className="py-2 font-medium">Typ</th><th className="py-2 text-right font-medium">Belopp</th><th className="py-2 pl-4 font-medium">Anteckning</th><th /></tr></thead>
-                <tbody className="divide-y divide-line tabular-nums">
-                  {v.costs.map((k) => (
-                    <tr key={k.id}>
-                      <td className="py-2 capitalize">{monthLabel(k.month)}</td>
-                      <td className="py-2">{k.category === "GOLFSHOP" ? "Golfshoppen" : "Rangen"}</td>
-                      <td className="py-2">{k.kind === "PURCHASES" ? "Varuinköp" : "Övrigt"}</td>
-                      <td className="py-2 text-right">{formatSek(k.amountOre)}</td>
-                      <td className="py-2 pl-4 text-ink-muted">{k.note ?? ""}</td>
-                      <td className="py-2 text-right">
-                        <form action={voidCostAction}><input type="hidden" name="id" value={k.id} /><button type="submit" className="text-sm text-danger-700 underline-offset-2 hover:underline">Stryk</button></form>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
-        </CardContent>
-      </Card>
-
-      <Card className="mt-6">
-        <CardHeader><CardTitle>Säsong</CardTitle><CardDescription>{v.seasonIsCustom ? "Säsongens datum är inställda av Admin." : "Förvald säsong: 1 april till 31 oktober. Ändra om golfcentret har en annan säsong."} Gäller varje år.</CardDescription></CardHeader>
-        <CardContent><SeasonForm season={v.season} /></CardContent>
       </Card>
 
       <Notice tone="info" title="Vad siffrorna bygger på" className="mt-6">

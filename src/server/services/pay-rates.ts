@@ -55,6 +55,16 @@ export async function changeHourlyRate(
     const employee = await tx.employee.findUnique({ where: { id: input.employeeId }, select: { id: true } });
     if (!employee) throw new NotFoundError("Den anställde finns inte.");
 
+    // Godkänd tid i en låst månad får inte ändra lön i efterhand: en ny lön får inte börja i eller före en låst månad med godkänd tid.
+    const lockedMonths = await tx.monthlyPayrollReport.findMany({ where: { status: "LOCKED" }, select: { year: true, month: true } });
+    for (const m of lockedMonths) {
+      const first = `${m.year}-${String(m.month).padStart(2, "0")}-01`;
+      const next = m.month === 12 ? `${m.year + 1}-01-01` : `${m.year}-${String(m.month + 1).padStart(2, "0")}-01`;
+      if (next <= input.effectiveFrom) continue; // månaden ligger helt före den nya lönen
+      const from = first > input.effectiveFrom ? first : input.effectiveFrom;
+      const affected = await tx.workTimeEntry.count({ where: { employeeId: employee.id, status: { in: ["APPROVED", "CORRECTED"] }, workDate: { gte: dateStringToDbDate(from), lt: dateStringToDbDate(next) } } });
+      if (affected > 0) throw new ValidationError(`Lönen kan inte ändras från ${input.effectiveFrom}: ${first.slice(0, 7)} är låst och har godkänd tid från den dagen. Välj ett datum efter den låsta månaden. Behöver en låst månad rättas gör du en justering under Godkänn tid och lön.`);
+    }
     const periods = (await tx.payRate.findMany({ where: { employeeId: employee.id } })).map(toPeriod);
     let plan;
     try {

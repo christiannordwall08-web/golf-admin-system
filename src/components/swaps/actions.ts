@@ -50,36 +50,48 @@ export async function createSwapAction(_prev: SwapFormState, formData: FormData)
   redirect(`/${area(d.category)}/byten/${id}`);
 }
 
+/** Kör ett byte-anrop. Ett förväntat fel (AppError) ger ett begripligt meddelande som visas på bytets sida i stället för att sväljas. */
+async function attempt(run: () => Promise<unknown>): Promise<string> {
+  try {
+    await run();
+    return "";
+  } catch (e) {
+    if (e instanceof UnauthenticatedError) redirect("/login");
+    if (e instanceof AppError) return e.message;
+    throw e;
+  }
+}
+
+/** Adress till bytets sida, med felmeddelandet om något gick fel. */
+function swapPathWithError(path: string, message: string): string {
+  return message ? `${path}?fel=${encodeURIComponent(message)}` : path;
+}
+
 export async function respondSwapAction(formData: FormData): Promise<void> {
   const s = await requirePermission("swap:request");
   const id = text(formData, "id");
   const category = text(formData, "category") as WorkCategory;
-  await respondToSwap(getDb(), toActor(s), id, { accept: text(formData, "decision") === "accept", comment: text(formData, "comment") || null }).catch((e) => {
-    if (!(e instanceof AppError)) throw e;
-  });
+  const message = await attempt(() => respondToSwap(getDb(), toActor(s), id, { accept: text(formData, "decision") === "accept", comment: text(formData, "comment") || null }));
   revalidatePath(`/${area(category)}/byten`);
-  redirect(`/${area(category)}/byten/${id}`);
+  redirect(swapPathWithError(`/${area(category)}/byten/${id}`, message));
 }
 
 export async function cancelSwapAction(formData: FormData): Promise<void> {
   const s = await requirePermission("swap:request");
   const id = text(formData, "id");
   const category = text(formData, "category") as WorkCategory;
-  await cancelSwapRequest(getDb(), toActor(s), id).catch((e) => {
-    if (!(e instanceof AppError)) throw e;
-  });
-  redirect(`/${area(category)}/byten`);
+  const message = await attempt(() => cancelSwapRequest(getDb(), toActor(s), id));
+  revalidatePath(`/${area(category)}/byten`);
+  redirect(message ? swapPathWithError(`/${area(category)}/byten/${id}`, message) : `/${area(category)}/byten`);
 }
 
 export async function messageSwapAction(formData: FormData): Promise<void> {
   const s = await requirePermission("notifications:read:own");
   const id = text(formData, "id");
   const back = text(formData, "back");
-  await postSwapMessage(getDb(), toActor(s), id, text(formData, "body")).catch((e) => {
-    if (!(e instanceof AppError)) throw e;
-  });
+  const message = await attempt(() => postSwapMessage(getDb(), toActor(s), id, text(formData, "body")));
   revalidatePath(back);
-  redirect(back);
+  redirect(swapPathWithError(back, message));
 }
 
 export async function decideSwapAction(formData: FormData): Promise<void> {

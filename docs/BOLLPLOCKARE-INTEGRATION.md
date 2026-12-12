@@ -15,7 +15,7 @@
 > `src/modules/bollplockare/server/reports.ts` (rapporterna läser även registreringar med källa `SCHEDULE`, alltså Golfshop), `server/simulation.ts` (`ensureTestWorkArea`, bara i förhandsvisning),
 > `src/modules/bollplockare/domain/area-input.ts` (inklistrade koordinater) och `src/components/map/area-editor.tsx` (knappen *Klistra in koordinater*).
 
-Bollplockarnas GPS-baserade in-/utcheckning och tidsregistrering byggs av Bollplockare-utvecklaren. Admin hanterar redan nu
+Bollplockarnas in-/utcheckning (med QR-kod; GPS används inte) och tidsregistrering byggdes av Bollplockare-utvecklaren. Admin hanterar redan nu
 bollplockarna i samma system. Det här dokumentet är **förslaget till gränssnitt** mellan de två delarna; justera det tillsammans innan något byggs.
 
 ## Vad som redan finns och kan användas direkt
@@ -33,7 +33,7 @@ bollplockarna i samma system. Det här dokumentet är **förslaget till gränssn
 
 ## Era filer
 
-- `prisma/schema/bollplockare.prisma`: modeller för GPS-händelser, positioner, avvikelser. Prefix `Gps*`/`Bollplockare*`. Referera till `Employee`/`Shift` med `id` och `onDelete: Restrict`.
+- `prisma/schema/bollplockare.prisma`: modeller för passhändelser (`GpsEvent` heter så av historiska skäl; ingen position sparas). Prefix `Gps*`/`Bollplockare*`. Referera till `Employee`/`Shift` med `id` och `onDelete: Restrict`.
 - `src/modules/bollplockare/**`: er logik. `src/app/bollplockare/**`: era sidor. `nav-config.ts` → `NAV_BY_ROLE.BOLLPLOCKARE`: er meny.
 
 ## Hur tid når Admin och lönen
@@ -50,13 +50,13 @@ All lönegrundande tid går genom **`WorkTimeEntry`**, så att Admin, månadsrap
 5. Passbyte: den som står som `Shift.assignedEmployeeId` vid incheckning är den som arbetar. Efter ett godkänt byte är det den nya personen.
 
 **Förslag:** i Etapp 4 skriver Admin-sidan tjänsterna `registerClockIn(db, actor, shiftId, at)` och `registerClockOut(db, actor, shiftId, at)` i
-`src/server/services/worktime.ts`, så att reglerna ovan finns på ett enda ställe. Ni anropar dem från er GPS-kod. Tills dess kan ni lagra
-råa händelser i era egna tabeller (`GpsClockEvent`) utan att röra `WorkTimeEntry`.
+`src/server/services/worktime.ts`, så att reglerna ovan finns på ett enda ställe. Ni anropar dem från er incheckningskod (QR). Tills dess kan ni lagra
+råa händelser i era egna tabeller (`GpsClockEvent`, ett historiskt namn: tabellen innehåller QR-händelser) utan att röra `WorkTimeEntry`.
 
 ## Vad Admin vill kunna se från er (kontrakt att komma överens om)
 
-Admin ska visa: vilka bollplockare som är incheckade, när de checkade in, hur länge de arbetat, aktuell status, position under ett aktivt pass
-enligt godkända integritetsregler, GPS-avvikelser samt in-/utcheckningshistorik. Förslag: ni exporterar från `src/modules/bollplockare/api.ts`
+Admin ska visa: vilka bollplockare som är incheckade, när de checkade in, hur länge de arbetat, aktuell status, in-/utcheckningshistorik
+(ingen position: den sparas aldrig). Förslag: ni exporterar från `src/modules/bollplockare/api.ts`
 
 ```ts
 getClockStatus(db, actor, { date }): Promise<Array<{
@@ -68,17 +68,16 @@ getClockStatus(db, actor, { date }): Promise<Array<{
 ```
 
 Funktionen kontrollerar behörighet själv (`can(actor.role, ...)`; lägg till en ny behörighet i `src/domain/roles.ts` via pull request). Tills den finns visar Admin
-ett tydligt tomt tillstånd ("GPS-incheckning är inte aktiverad ännu"); Admin-sidan hittar aldrig på incheckningsstatus.
+ett tydligt tomt tillstånd ("Ingen har checkat in ännu"); Admin-sidan hittar aldrig på incheckningsstatus.
 
-## Integritet (GPS)
+## Integritet
 
-Positionsdata är känsliga personuppgifter. Innan något byggs behöver verksamheten besluta: syfte, att positioner **bara samlas in under ett aktivt arbetspass**,
-vem som får se dem (föreslaget: Admin, och bara under aktivt pass), gallringstid, och information till personalen. `Permissions-Policy` tillåter redan
-`geolocation=(self)` i `next.config.ts`.
+GPS och platsspårning är medvetet borttaget (många bollplockare är minderåriga). Ingen position läses eller sparas; beviset är QR-koden på skylten.
+Se BOLLPLOCKARE-INCHECKNING.md för vad som sparas och hur länge.
 
 ## Arbetsordning för att undvika konflikter
 
 1. Läs `docs/COLLABORATION.md`. Merga `main` in i `Bollplockare` när grundstrukturen är mergad.
-2. Lägg era modeller i `prisma/schema/bollplockare.prisma` och skapa migration med `npm run db:migrate -- --name gps_...`.
+2. Lägg era modeller i `prisma/schema/bollplockare.prisma` och skapa migration med `npm run db:migrate -- --name <beskrivande_namn>`.
 3. Behöver ni ett nytt fält i en gemensam modell eller en ny behörighet: egen liten pull request mot `main`.
 4. Skriv tester i `tests/db/` för era regler (till exempel att en utcheckning inte kan ske före incheckning).

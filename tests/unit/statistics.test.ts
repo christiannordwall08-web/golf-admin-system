@@ -11,6 +11,7 @@ import {
   dailyCost,
   elapsedTo,
   isValidSeason,
+  laborPctOfRevenue,
   marginPct,
   pctChange,
   resolveStatsRange,
@@ -46,10 +47,31 @@ describe("perioder", () => {
     expect(resolveStatsRange({}, today)).toMatchObject({ kind: "manad" });
     expect(resolveStatsRange({ p: "något-annat" }, today)).toMatchObject({ kind: "manad" });
     expect(resolveStatsRange({ p: "eget", fran: "2026-11-03", till: "2026-11-10" }, today)).toMatchObject({ kind: "eget", from: "2026-11-03", to: "2026-11-10" });
-    // Ogiltigt eget intervall: omvänd ordning, falskt datum, för långt.
-    for (const bad of [{ fran: "2026-11-10", till: "2026-11-03" }, { fran: "2026-02-30", till: "2026-03-05" }, { fran: "2025-01-01", till: "2026-11-01" }, { fran: "x", till: "y" }]) {
-      expect(resolveStatsRange({ p: "eget", ...bad }, today).kind).toBe("manad");
+    // Eget intervall utan datum: fliken finns kvar med förval (förra månaden) och inget fel.
+    const blank = resolveStatsRange({ p: "eget" }, today);
+    expect(blank).toMatchObject({ kind: "eget", from: "2026-10-01", to: "2026-10-31" });
+    expect(blank.problem).toBeUndefined();
+  });
+
+  it("eget intervall med orimliga datum ger ett begripligt meddelande och ett förval, aldrig ett fel", () => {
+    const bad = [
+      { fran: "2026-11-10", till: "2026-11-03" }, // omvänd ordning
+      { fran: "2026-02-30", till: "2026-03-05" }, // falskt datum
+      { fran: "2025-01-01", till: "2026-11-01" }, // över 366 dagar
+      { fran: "x", till: "y" },
+      { fran: "2026-11-10", till: "2026-12-31" }, // framtiden
+      { fran: "2027-01-01", till: "2027-01-05" }, // helt i framtiden
+      { fran: "0001-01-01", till: "0001-01-31" }, // orimligt år
+      { fran: "2026-11-10" }, // bara ett datum
+    ];
+    for (const b of bad) {
+      const r = resolveStatsRange({ p: "eget", ...b }, today);
+      expect(r.kind).toBe("eget");
+      expect(r.problem).toBeTruthy();
+      expect(r.from).toBe("2026-10-01"); // förval: förra månaden
     }
+    // Till = idag är tillåtet.
+    expect(resolveStatsRange({ p: "eget", fran: "2026-11-01", till: today }, today).problem).toBeUndefined();
   });
 
   it("säsongen: pågående, senast avslutade utanför säsong, och över årsskifte", () => {
@@ -186,5 +208,14 @@ describe("bästa och sämsta dagar", () => {
     expect(few.best).toHaveLength(1);
     expect(few.worst).toHaveLength(1);
     expect(bestAndWorstDays([noDay("2026-11-01")], "GROSS").best).toEqual([]);
+  });
+});
+
+describe("lön i procent av omsättning", () => {
+  it("visas bara när både lön och omsättning finns", () => {
+    expect(laborPctOfRevenue(2_500_00, 10_000_00)).toBe(25);
+    expect(laborPctOfRevenue(1_234_00, 10_000_00)).toBe(12.3);
+    expect(laborPctOfRevenue(0, 10_000_00)).toBeNull();
+    expect(laborPctOfRevenue(500_00, 0)).toBeNull();
   });
 });

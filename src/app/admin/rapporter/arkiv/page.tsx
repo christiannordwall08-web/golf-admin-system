@@ -13,22 +13,22 @@ import { listReportArchive } from "@/server/services/monthly-report";
 
 export const metadata: Metadata = { title: "Rapportarkiv" };
 
-/** Alla stängda månader, senaste först. Därifrån öppnas månadens rapport, med varje persons rapport, som PDF eller Excel. */
+/** Alla låsta månader, senaste först. Därifrån öppnas månadens rapport, med varje persons rapport, som PDF eller Excel. */
 export default async function ArchivePage() {
   const session = await requireAdminArea();
   const rows = await listReportArchive(getDb(), toActor(session));
   return (
     <>
-      <Link href="/admin/rapporter" className="mb-3 inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink"><ArrowLeft className="size-4" aria-hidden /> Godkänn tid & lön</Link>
-      <PageHeader title="Rapportarkiv" description="Alla månader som är stängda för lön. Det som är stängt kan inte ändras." />
+      <Link href="/admin/rapporter" className="mb-3 inline-flex items-center gap-1 text-sm text-ink-muted hover:text-ink"><ArrowLeft className="size-4" aria-hidden /> Godkänn tid och lön</Link>
+      <PageHeader title="Rapportarkiv" description="Alla månader som är låsta. Det som är låst kan inte ändras." />
       <Card>
         <CardContent className="p-0">
           {rows.length === 0 ? (
-            <EmptyState icon={Archive} title="Ingen månad är stängd än">När du stänger en månad för lön hamnar den här.</EmptyState>
+            <EmptyState icon={Archive} title="Ingen månad är låst än">När du låser en månad för lön hamnar den här.</EmptyState>
           ) : (
             <TableWrap className="rounded-none border-0 shadow-none">
               <Table>
-                <thead><tr><Th>Månad</Th><Th>Stängd</Th><Th align="right">Godkänd tid</Th><Th align="right">Lönekostnad före skatt</Th><Th align="right">Justeringar</Th><Th>Ladda ner</Th></tr></thead>
+                <thead><tr><Th>Månad</Th><Th>Låst</Th><Th align="right">Godkänd tid</Th><Th align="right">Lönekostnad före skatt</Th><Th align="right">Justeringar</Th><Th>Ladda ner</Th></tr></thead>
                 <tbody>
                   {rows.map((r) => {
                     const m = `${r.year}-${String(r.month).padStart(2, "0")}`;

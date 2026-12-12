@@ -13,7 +13,7 @@ export const SCHEDULE_FLOW_LABEL: Record<ScheduleFlowStatus, string> = {
   WAITING: "Väntar på svar",
   CHANGE_REQUESTED: "Ändring begärd",
   APPROVED: "Godkänt",
-  FINAL: "Slutgiltigt schema",
+  FINAL: "Fastställt schema",
 };
 
 /** En mening om vad som händer nu och vad Admin kan göra. */

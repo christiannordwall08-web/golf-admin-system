@@ -35,10 +35,16 @@ export async function requireUser(): Promise<SessionUser> {
   return session;
 }
 
-/** Adminpanelen: kräver en ADMIN-session. Anställdsession studsas till sin egen startsida. */
-export async function requireAdminArea(): Promise<SessionUser> {
+/**
+ * Adminpanelen: kräver en ADMIN-session. Anställdsession studsas till sin egen startsida.
+ * När `REQUIRE_ADMIN_2FA=true` och administratören saknar tvåfaktor skickas hen till Mitt konto på VARJE adminsida (inte bara i layouten).
+ * Bara sidan där tvåfaktor ställs in (och dess åtgärder) anger `allowWithoutTwoFactor`: annars blev det en omdirigeringsslinga och
+ * ingen kunde slå på tvåfaktor.
+ */
+export async function requireAdminArea(options: { allowWithoutTwoFactor?: boolean } = {}): Promise<SessionUser> {
   const session = await requireUser();
   if (session.context !== "ADMIN") redirect(homeOf(session));
+  if (!options.allowWithoutTwoFactor && mustSetUpTwoFactor(session)) redirect(TWO_FACTOR_SETUP_PATH);
   return session;
 }
 
@@ -65,6 +71,14 @@ export async function requireCombinedEmployeeArea(): Promise<SessionUser> {
   if (session.context !== "EMPLOYEE") redirect(homeOf(session));
   if (session.user.employments.length < 2) redirect(homeOf(session));
   return session;
+}
+
+/** Sidan där administratören ställer in tvåfaktor. Den får aldrig kräva tvåfaktor. */
+export const TWO_FACTOR_SETUP_PATH = "/admin/konto";
+
+/** Svar för Route Handlers (API-vägar och exporter) när administratören måste slå på tvåfaktor först. */
+export function twoFactorRequiredResponse(): Response {
+  return new Response(TWO_FACTOR_REQUIRED_MESSAGE, { status: 403, headers: { "Content-Type": "text/plain; charset=utf-8" } });
 }
 
 /** Måste den här sessionen först slå på tvåfaktor? (Bara admininloggning, och bara när `REQUIRE_ADMIN_2FA=true`.) */

@@ -1,3 +1,4 @@
+import { formatDayShort } from "@/domain/date-format";
 import { can } from "@/domain/roles";
 import type { WorkCategory } from "@/domain/roles";
 import {
@@ -34,7 +35,7 @@ async function openEndedInterval(db: DbClient, date: string): Promise<{ ok: true
  *  - Endast Admin (`schedule:write`, publicering `schedule:publish`). Behörighet kontrolleras FÖRST.
  *  - Varje pass har en ansvarig anställd i rätt arbetskategori. Ingen dubbelbokning (kontroll här + exclusion constraint i databasen).
  *  - Pass raderas aldrig: de ställs in ("Inställt"). Historiken är oföränderlig.
- *  - Pass med tidsregistrering kan inte ändras här (korrigering av arbetstid görs under Godkänn tid & lön).
+ *  - Pass med tidsregistrering kan inte ändras här (korrigering av arbetstid görs under Godkänn tid och lön).
  *  - Ändras ett redan godkänt pass väsentligt (person/tid) krävs nytt godkännande (approvalStatus -> PENDING), efter bekräftelse.
  *  - Ändring av ansvarig loggas i ShiftAssignmentHistory; `originalEmployeeId` ändras aldrig.
  *  - Samtidiga ändringar: `version` (optimistisk låsning) -> ConflictError.
@@ -122,7 +123,7 @@ async function timeOffIssue(db: DbClient, employeeId: string, date: string): Pro
 const MONTH_LOCKED_RESULT: Extract<ShiftWriteResult, { ok: false }> = {
   ok: false,
   needsConfirm: false,
-  issues: [{ code: "MONTH_LOCKED", severity: "error", message: "Månaden är låst för löneunderlag. Öppna månaden igen under Godkänn tid & lön om något måste ändras." }],
+  issues: [{ code: "MONTH_LOCKED", severity: "error", message: "Månaden är låst för löneunderlag. Öppna månaden igen under Godkänn tid och lön om något måste ändras." }],
 };
 
 export async function createShift(
@@ -222,7 +223,7 @@ export async function updateShift(
     blockers.push({
       code: "HAS_TIME_ENTRY",
       severity: "error",
-      message: "Passet har en tidsregistrering och kan inte ändras här. Arbetstid korrigeras under Godkänn tid & lön.",
+      message: "Passet har en tidsregistrering och kan inte ändras här. Arbetstid korrigeras under Godkänn tid och lön.",
     });
   }
   if (blockers.length) return { ok: false, issues: blockers, needsConfirm: false };
@@ -298,7 +299,7 @@ export async function updateShift(
       }
       if (existing.publicationStatus === "PUBLISHED" && material) {
         const users = await tx.employee.findMany({ where: { id: { in: [existing.assignedEmployeeId, employee.id] } }, select: { userId: true } });
-        const label = `${input.date}${existing.openEnded ? "" : ` ${input.from.replace(":", ".")}–${input.to.replace(":", ".")}`}`;
+        const label = `${formatDayShort(input.date)}${existing.openEnded ? "" : ` ${input.from.replace(":", ".")}–${input.to.replace(":", ".")}`}`;
         await notify(tx, {
           userIds: users.flatMap((u) => (u.userId ? [u.userId] : [])),
           type: "SHIFT_CHANGED",
@@ -382,7 +383,7 @@ export async function cancelShift(
         await notify(tx, {
           userIds: [person.userId],
           type: "SHIFT_CHANGED",
-          title: `Passet ${date} är inställt`,
+          title: `Passet ${formatDayShort(date)} är inställt`,
           body: input.reason?.trim() ? `Anledning: ${input.reason.trim().slice(0, 200)}` : "Du behöver inte jobba det passet. Se ditt schema.",
           linkPath: existing.category === "BOLLPLOCKARE" ? "/bollplockare/schema" : "/golfshop/schema",
           entityType: "Shift",

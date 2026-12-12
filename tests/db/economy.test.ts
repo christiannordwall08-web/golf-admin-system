@@ -41,6 +41,10 @@ describe("ekonomiöversikt", () => {
     const o = await getEconomyOverview(db, admin, weekPeriod("2026-11-27"), NOW);
     expect(o.current).toMatchObject({ revenueOre: 8_000_00, approvedLaborOre: 600_00, preliminaryLaborOre: 600_00, closingDays: 1, missingClosings: 1 });
     expect(o.prev.laborOre).toBe(600_00); // onsdag 18/11, inte godkänd
+    // Jämförelsen har lika många förflutna dagar (mån–fre) som den pågående veckan, som i Statistik.
+    expect(o.previous).toMatchObject({ from: "2026-11-16", to: "2026-11-20" });
+    expect(o.previousPartial).toBe(true);
+    expect(o.basis).toBe("GROSS"); // momsen saknas på avslutet, så omsättningen är inklusive moms
     expect(o.trend).toHaveLength(12);
     expect(o.trend.at(-1)).toMatchObject({ key: "2026-11", revenueOre: 8_000_00, laborOre: 1_800_00 });
     expect(o.observations.some((x) => x.text.includes("saknar dagsavslut"))).toBe(true);

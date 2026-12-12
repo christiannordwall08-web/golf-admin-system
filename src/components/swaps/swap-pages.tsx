@@ -28,7 +28,9 @@ const STATUS: Record<SwapRow["status"], { tone: "warning" | "info" | "success" |
 const KIND: Record<SwapRow["kind"], string> = { DIRECT: "Be kollega ta passet", OPEN: "Öppen förfrågan", EXCHANGE: "Byta pass med kollega", CHANGE: "Ändringsbegäran" };
 const day = (d: string) => formatDateLong(localToInstant(d, "12:00"));
 
-export function SwapStatusBadge({ status }: { status: SwapRow["status"] }) {
+export function SwapStatusBadge({ status, kind }: { status: SwapRow["status"]; kind?: SwapRow["kind"] }) {
+  // En ändringsbegäran ändrar inget av sig själv: "Godkänt" vore missvisande.
+  if (kind === "CHANGE" && status === "APPROVED") return <Badge tone="info">Läst av Admin</Badge>;
   return <Badge tone={STATUS[status].tone}>{STATUS[status].text}</Badge>;
 }
 
@@ -40,7 +42,7 @@ function statusExplanation(r: SwapRow, canRespond: boolean): string {
     case "AWAITING_ADMIN":
       return r.kind === "CHANGE" ? "Väntar på att Admin avgör." : `${r.colleague ?? "En kollega"} har tackat ja. Nu väntar det på att Admin godkänner. Passen ändras först då.`;
     case "APPROVED":
-      return r.kind === "CHANGE" ? "Admin har godkänt ändringsbegäran." : "Godkänt av admin. Schemat är uppdaterat.";
+      return r.kind === "CHANGE" ? "Admin har läst din begäran. Passet är kvar som det är tills Admin ändrar det." : "Godkänt av admin. Schemat är uppdaterat.";
     case "DECLINED_BY_COLLEAGUE":
       return `${r.colleague ?? "Kollegan"} kunde inte. Passet är kvar hos ${r.requester}.`;
     case "DENIED":
@@ -65,7 +67,7 @@ export async function SwapListPage({ actor, category, base }: { actor: Actor; ca
           {r.mine ? `${KIND[r.kind]}${r.colleague ? (r.kind === "OPEN" ? ` · ${r.colleague} tog passet` : ` · ${r.colleague}`) : ""}` : `${r.requester} · ${KIND[r.kind]}`}
           {r.counterDate ? ` · mot ${day(r.counterDate)}` : ""}
         </span>
-        <span className="ml-auto"><SwapStatusBadge status={r.status} /></span>
+        <span className="ml-auto"><SwapStatusBadge status={r.status} kind={r.kind} /></span>
       </Link>
     </li>
   );
@@ -134,7 +136,7 @@ export async function SwapDetailPage({ actor, id, category, backHref, admin = fa
   return (
     <div className="mx-auto w-full max-w-2xl">
       <Link href={backHref} className="text-sm text-brand-700 hover:underline">← Alla passbyten</Link>
-      <PageHeader title={admin ? `${r.requester} ${r.kind === "EXCHANGE" ? "vill byta pass" : r.kind === "CHANGE" ? "vill ändra ett pass" : "vill lämna ett pass"}` : KIND[r.kind]} description={`${r.requester} · ${day(r.shiftDate)}${r.counterDate ? ` ↔ ${day(r.counterDate)}` : ""}`} actions={<SwapStatusBadge status={r.status} />} />
+      <PageHeader title={admin ? `${r.requester} ${r.kind === "EXCHANGE" ? "vill byta pass" : r.kind === "CHANGE" ? "vill ändra ett pass" : "vill lämna ett pass"}` : KIND[r.kind]} description={`${r.requester} · ${day(r.shiftDate)}${r.counterDate ? ` ↔ ${day(r.counterDate)}` : ""}`} actions={<SwapStatusBadge status={r.status} kind={r.kind} />} />
       {notice ? <Notice tone={notice.tone} className="mb-4">{notice.text}</Notice> : null}
       <Notice tone={r.status === "APPROVED" ? "success" : r.status === "DENIED" || r.status === "DECLINED_BY_COLLEAGUE" ? "danger" : "info"} className="mb-4">{statusExplanation(r, d.canRespond)}</Notice>
       <Card className="mb-4">
@@ -170,7 +172,7 @@ export async function SwapDetailPage({ actor, id, category, backHref, admin = fa
           </p>
           <form action={respondSwapAction} className="flex flex-col gap-3">
             <input type="hidden" name="id" value={id} /><input type="hidden" name="category" value={cat} />
-            <input name="comment" maxLength={500} placeholder="Valfri kommentar" className="h-10 rounded-lg border border-line bg-white px-3 text-sm" />
+            <input name="comment" maxLength={500} placeholder="Valfri kommentar" className="h-10 rounded-lg border border-field bg-white px-3 text-sm" />
             <p className="text-xs text-ink-muted">Passen ändras först när Admin har godkänt.</p>
             <div className="grid grid-cols-2 gap-3">
               <Button type="submit" name="decision" value="accept" size="lg">{r.kind === "EXCHANGE" ? "Ja, vi byter" : "Ja, jag tar det"}</Button>
@@ -185,7 +187,7 @@ export async function SwapDetailPage({ actor, id, category, backHref, admin = fa
           <p className="mb-3 text-sm font-semibold">Beslut</p>
           <form action={decideSwapAction} className="flex flex-col gap-3">
             <input type="hidden" name="id" value={id} />
-            <input name="comment" maxLength={500} placeholder="Kommentar (krävs om du nekar)" className="h-10 rounded-lg border border-line bg-white px-3 text-sm" />
+            <input name="comment" maxLength={500} placeholder="Kommentar (krävs om du nekar)" className="h-10 rounded-lg border border-field bg-white px-3 text-sm" />
             <div className="flex gap-3">
               <Button type="submit" name="decision" value="approve">Godkänn</Button>
               <Button type="submit" name="decision" value="deny" variant="danger">Neka</Button>
@@ -209,7 +211,7 @@ export async function SwapDetailPage({ actor, id, category, backHref, admin = fa
         {["AWAITING_COLLEAGUE", "AWAITING_ADMIN"].includes(r.status) ? (
           <form action={messageSwapAction} className="flex gap-2 border-t border-line p-3">
             <input type="hidden" name="id" value={id} /><input type="hidden" name="back" value={admin ? `/admin/passbyten/${id}` : `${backHref}/${id}`} />
-            <input name="body" required maxLength={500} placeholder="Skriv ett meddelande" aria-label="Meddelande" className="h-10 flex-1 rounded-lg border border-line bg-white px-3 text-sm" />
+            <input name="body" required maxLength={500} placeholder="Skriv ett meddelande" aria-label="Meddelande" className="h-10 flex-1 rounded-lg border border-field bg-white px-3 text-sm" />
             <Button type="submit" variant="secondary">Skicka</Button>
           </form>
         ) : null}
