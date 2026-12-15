@@ -5,6 +5,7 @@ import {
   nextShift,
   shiftPhase,
   summarizeShifts,
+  summarizeWorked,
 } from "@/domain/hours";
 import type { RatePeriod } from "@/domain/pay-rates";
 import { localToInstant, stockholmDateOf } from "@/domain/time";
@@ -97,5 +98,51 @@ describe("nextShift", () => {
     expect(nextShift(shifts, NOW)?.id).toBe("soon");
     expect(nextShift([shift("now", "2026-11-24", "10:00", "14:00"), ...shifts], NOW)?.id).toBe("now");
     expect(nextShift([shifts[0]], NOW)).toBeNull();
+  });
+});
+
+describe("summarizeWorked (Mina timmar: tidsregistreringen går före schemat)", () => {
+  const rates: RatePeriod[] = [{ id: "r1", hourlyRateOre: 14000, validFrom: "2026-01-01", validTo: null }];
+
+  it("räknar registrerad tid efter rast och godkänd tid med extra tid, inte schemats tid", () => {
+    const r = summarizeWorked(
+      [
+        { ...shift("a", "2026-11-10", "09:00", "17:00"), entry: { minutes: 450, approved: false } }, // 8 h minus 30 min rast
+        { ...shift("b", "2026-11-11", "09:00", "13:00"), entry: { minutes: 270, approved: true, frozenHourlyRateOre: 12000 } }, // 4 h + 30 min extra tid
+      ],
+      rates,
+      NOW,
+    );
+    expect(r.workedMinutes).toBe(720);
+    expect(r.workedCount).toBe(2);
+    // 7,5 h × 140 kr + 4,5 h × 120 kr (timlönen från godkännandet)
+    expect(r.compensationOre).toBe(105000 + 54000);
+  });
+
+  it("schemat bara när registrering saknas: genomförda pass räknas, framtida och inställda aldrig", () => {
+    const r = summarizeWorked(
+      [
+        shift("a", "2026-11-20", "10:00", "14:00"), // genomfört, ingen registrering än: 4 h enligt schemat
+        shift("b", "2026-11-24", "10:00", "14:00"), // pågår: räknas inte
+        shift("c", "2026-11-28", "10:00", "14:00"), // framtida
+        shift("d", "2026-11-18", "10:00", "14:00", "CANCELLED"),
+        { ...shift("e", "2026-11-19", "10:00", "14:00", "ABSENT"), entry: { minutes: 240, approved: false } },
+        { ...shift("f", "2026-11-17", "10:00", "14:00"), entry: { minutes: 0, approved: false, voided: true } }, // annullerad registrering
+      ],
+      rates,
+      NOW,
+    );
+    expect(r).toEqual({ workedMinutes: 240, workedCount: 1, compensationOre: 56000, shiftsMissingRate: 0 });
+  });
+
+  it("ett pass utan fast sluttid ger 0 tills det finns en registrering, sedan den registrerade tiden", () => {
+    const open = { ...shift("a", "2026-11-20", "18:00", "23:59"), openEnded: true };
+    expect(summarizeWorked([open], rates, NOW).workedMinutes).toBe(0);
+    expect(summarizeWorked([{ ...open, entry: { minutes: 95, approved: false } }], rates, NOW).workedMinutes).toBe(95);
+  });
+
+  it("pass utan timlön räknas som jobbade men ger 0 kr och flaggas", () => {
+    const r = summarizeWorked([{ ...shift("a", "2026-11-20", "10:00", "14:00"), entry: { minutes: 240, approved: false } }], [], NOW);
+    expect(r).toEqual({ workedMinutes: 240, workedCount: 1, compensationOre: 0, shiftsMissingRate: 1 });
   });
 });

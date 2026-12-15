@@ -304,6 +304,34 @@ describe("Anställd: bara mina egna pass och timmar", () => {
     expect((await getMyMonth(db, actor, input)).estimatedCompensationOre).toBe(56_000);
   });
 
+  it("Mina timmar: 'Jobbat hittills' och överslaget bygger på tidsregistreringen (rast avdragen, extra tid med), schemat bara utan registrering", async () => {
+    const { adminUser, erik, shift } = await world();
+    await db.employee.update({ where: { id: erik.employee.id }, data: { showEarningsToEmployee: true } });
+    const long = await shift(erik, "2026-11-03", "09:00", "17:00"); // 8 h i schemat, 30 min rast
+    const extra = await shift(erik, "2026-11-04", "11:00", "15:00"); // 4 h + 30 min godkänd extra tid
+    await shift(erik, "2026-11-05", "11:00", "15:00"); // genomfört, ingen registrering än: schemats 4 h
+    await shift(erik, "2026-11-27", "11:00", "15:00"); // framtida: kvar att jobba
+    const entry = (s: typeof long, date: string, data: { registeredMinutes: number; unpaidBreakMinutes?: number; overtimeMinutes?: number; approvedMinutes?: number }) =>
+      db.workTimeEntry.create({
+        data: {
+          shiftId: s.id, employeeId: erik.employee.id, workDate: dateStringToDbDate(date), category: "GOLFSHOP", source: "SCHEDULE",
+          status: data.approvedMinutes === undefined ? "PRELIMINARY" : "APPROVED", scheduledStartsAt: s.startsAt, scheduledEndsAt: s.endsAt,
+          scheduledMinutes: Math.round((s.endsAt.getTime() - s.startsAt.getTime()) / 60_000), registeredStartsAt: s.startsAt, registeredEndsAt: s.endsAt,
+          registeredMinutes: data.registeredMinutes, unpaidBreakMinutes: data.unpaidBreakMinutes ?? 0, overtimeMinutes: data.overtimeMinutes ?? 0,
+          approvedMinutes: data.approvedMinutes ?? null, ...(data.approvedMinutes === undefined ? {} : { approvedAt: NOW, approvedById: adminUser.id }),
+        },
+      });
+    await entry(long, "2026-11-03", { registeredMinutes: 450, unpaidBreakMinutes: 30 });
+    await entry(extra, "2026-11-04", { registeredMinutes: 270, overtimeMinutes: 30, approvedMinutes: 270 });
+
+    const my = await getMyMonth(db, { id: erik.user!.id, role: "GOLFSHOP" }, { userId: erik.user!.id, employeeId: erik.employee.id, ...ym, now: NOW });
+    expect(my.worked).toEqual({ minutes: 450 + 270 + 240, count: 3 });
+    expect(my.summary.remainingMinutes).toBe(240); // framtiden är fortfarande schemat
+    expect(my.approvedMinutes).toBe(270);
+    // 16 h × 140 kr (timlönen 140 kr gäller hela året)
+    expect(my.estimatedCompensationOre).toBe(16 * 14_000);
+  });
+
   it("en admin som också jobbar ser sin anställning i anställdvyn, men inget om andra", async () => {
     const { adminUser, lisa } = await world();
     const mine = await db.employee.create({ data: { userId: adminUser.id, firstName: "Anna", lastName: "Admin", category: "GOLFSHOP", isTestData: true } });

@@ -1,4 +1,4 @@
-import { type HourShift, type HoursSummary, estimateCompensation, shiftMinutes, shiftPhase, summarizeShifts, type ShiftPhase } from "@/domain/hours";
+import { type HourShift, type HoursSummary, shiftMinutes, shiftPhase, summarizeShifts, summarizeWorked, type ShiftPhase } from "@/domain/hours";
 import { can, type WorkCategory } from "@/domain/roles";
 import { dateStringToDbDate, dbDateToString, monthBounds } from "@/domain/time";
 import type { DbClient } from "@/server/db-client";
@@ -21,7 +21,10 @@ export type MyMonth = {
   employeeId: string;
   firstName: string;
   category: WorkCategory;
+  /** Schemats timmar (kommande och kvar att jobba). */
   summary: HoursSummary;
+  /** "Jobbat hittills": tidsregistreringen (godkänd, annars registrerad, efter rast och extra tid) när den finns, annars schemat för genomförda pass. */
+  worked: { minutes: number; count: number };
   shifts: MyShift[];
   next: MyShift | null;
   /** Publicerade framtida pass som väntar på att jag bekräftar dem (alla månader). */
@@ -30,7 +33,7 @@ export type MyMonth = {
   pendingShifts: MyShift[];
   /** Admins godkända tid i den visade månaden (bara mina egna registreringar). */
   approvedMinutes: number;
-  /** Bara om Admin slagit på visning av ersättning för den anställde, annars null. */
+  /** Överslag på ersättningen för det jobbade (samma grund som `worked`). Bara om Admin slagit på visning för den anställde, annars null. */
   estimatedCompensationOre: number | null;
 };
 
@@ -60,7 +63,8 @@ export async function getMyMonth(
   const [rows, upcoming, pendingRows, approvedAgg] = await Promise.all([
     db.shift.findMany({
       where: { assignedEmployeeId: employee.id, startsAt: { gte: start, lt: end }, ...published },
-      select,
+      // Tidsregistreringen hör till samma anställning (WorkTimeEntry.employeeId följer den som fick timmarna).
+      select: { ...select, workTimeEntry: { select: { employeeId: true, status: true, registeredMinutes: true, approvedMinutes: true, payRate: { select: { hourlyRateOre: true } } } } },
       orderBy: { startsAt: "asc" },
     }),
     db.shift.findMany({
@@ -77,7 +81,7 @@ export async function getMyMonth(
     }),
   ]);
 
-  const toMy = (row: (typeof rows)[number]): MyShift => {
+  const toMy = (row: (typeof upcoming)[number]): MyShift => {
     const h = toHourShift(row);
     return {
       id: row.id,
@@ -92,17 +96,29 @@ export async function getMyMonth(
     };
   };
   const hourShifts = rows.map(toHourShift);
+  const worked = summarizeWorked(
+    rows.map((r) => {
+      const e = r.workTimeEntry && r.workTimeEntry.employeeId === employee.id ? r.workTimeEntry : null;
+      const approved = e !== null && e.approvedMinutes !== null && (e.status === "APPROVED" || e.status === "CORRECTED");
+      return {
+        ...toHourShift(r),
+        entry: e
+          ? { minutes: approved ? e.approvedMinutes! : e.registeredMinutes, approved, frozenHourlyRateOre: approved ? (e.payRate?.hourlyRateOre ?? null) : null, voided: e.status === "VOID" || e.status === "ABSENT" }
+          : null,
+      };
+    }),
+    toRatePeriods(employee.payRates),
+    now,
+  );
   // Personalen ser bara sin EGEN ersättning, och bara om Admin slagit på det.
-  const earnings =
-    employee.showEarningsToEmployee && can(actor.role, "worktime:read:own")
-      ? estimateCompensation(hourShifts, toRatePeriods(employee.payRates), now).compensationOre
-      : null;
+  const earnings = employee.showEarningsToEmployee && can(actor.role, "worktime:read:own") ? worked.compensationOre : null;
 
   return {
     employeeId: employee.id,
     firstName: employee.firstName,
     category: employee.category,
     summary: summarizeShifts(hourShifts, now),
+    worked: { minutes: worked.workedMinutes, count: worked.workedCount },
     shifts: rows.map(toMy),
     next: upcoming[0] ? toMy(upcoming[0]) : null,
     pendingApprovals: pendingRows.length,
