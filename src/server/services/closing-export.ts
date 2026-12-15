@@ -12,7 +12,7 @@ import { wrapText, pdfSafe } from "@/server/pdf/text";
 import { fullName } from "@/server/queries/mappers";
 import type { FileStorage } from "@/server/storage/file-storage";
 import { buildXlsx } from "@/server/xlsx";
-import type { Actor } from "./daily-closing";
+import { type Actor, isCorrectionNote } from "./daily-closing";
 
 /**
  * Redovisningsunderlag för dagsavslut: en PDF per avslut, och ett paket per vecka eller månad (PDF med alla bilder +
@@ -229,32 +229,34 @@ export async function buildPeriodPdf(data: ClosingsPeriodData, storage: FileStor
 /** Periodens Excel: ett blad per dag (summa) och ett med varje inskickat avslut. */
 export function buildPeriodWorkbook(data: ClosingsPeriodData): Uint8Array {
   const kr = (ore: number | null) => (ore === null ? null : ore / 100);
+  /** Summan av dagar som har ett värde; null om ingen dag har något (så en tom uppdelning inte ser ut som 0 kr). */
+  const sum = (xs: (number | null)[]) => (xs.some((x) => x !== null) ? xs.reduce<number>((n, x) => n + (x ?? 0), 0) : null);
   return buildXlsx([
     {
       name: "Summa per dag",
       rows: [
-        ["Datum", "Dagens summa (kr)", "Antal inskickade", "Saknas", "Kan vara suddig", "Granskat"],
+        ["Datum", "Dagens summa (kr)", "Varav golfshopen (kr)", "Varav rangen (kr)", "Moms (kr)", "Antal inskickade", "Saknas", "Kan vara suddig", "Granskat", "Rättat av Admin"],
         ...data.days
           .filter((d) => d.totalOre !== null || d.missing)
           .map((d) => {
             const latest = data.closings.find((c) => c.workDate === d.date && !c.superseded);
-            return [d.date, kr(d.totalOre), d.closings, d.missing ? "Ja" : "", latest?.blurry ? "Ja" : "", latest ? (latest.reviewed ? "Ja" : "Nej") : ""];
+            return [d.date, kr(d.totalOre), kr(d.shopOre), kr(d.rangeOre), kr(d.vatOre), d.closings, d.missing ? "Ja" : "", latest?.blurry ? "Ja" : "", latest ? (latest.reviewed ? "Ja" : "Nej") : "", latest && isCorrectionNote(latest.note) ? "Ja" : ""];
           }),
         [],
-        ["Summa", kr(data.totalOre)],
+        ["Summa", kr(data.totalOre), kr(sum(data.days.map((d) => d.shopOre))), kr(sum(data.days.map((d) => d.rangeOre))), kr(sum(data.days.map((d) => d.vatOre)))],
       ],
-      widths: [14, 20, 18, 10, 18, 12],
+      widths: [14, 20, 22, 20, 14, 18, 10, 18, 12, 16],
     },
     {
       name: "Alla avslut",
       rows: [
-        ["Datum", "Inskickat", "Av", "Summa (kr)", "Räknas i summan", "Kommentar", "Granskat av", "Kan vara suddig", "Kontrollsumma"],
+        ["Datum", "Inskickat", "Av", "Summa (kr)", "Golfshopen (kr)", "Rangen (kr)", "Moms (kr)", "Räknas i summan", "Kommentar", "Granskat av", "Kan vara suddig", "Kontrollsumma"],
         ...data.closings.map((c) => [
-          c.workDate, `${stockholmDateOf(c.uploadedAt)} ${formatTime(c.uploadedAt)}`, c.employeeName, kr(c.dayTotalOre), c.superseded ? "Nej (ersatt)" : "Ja",
+          c.workDate, `${stockholmDateOf(c.uploadedAt)} ${formatTime(c.uploadedAt)}`, c.employeeName, kr(c.dayTotalOre), kr(c.shopSalesOre), kr(c.rangeSalesOre), kr(c.vatOre), c.superseded ? "Nej (ersatt)" : "Ja",
           c.note ?? "", c.reviewedByName ?? "", c.blurry ? "Ja" : "", c.sha256.slice(0, 16),
         ]),
       ],
-      widths: [12, 18, 22, 14, 16, 40, 20, 16, 20],
+      widths: [12, 18, 22, 14, 16, 14, 12, 16, 40, 20, 16, 20],
     },
   ]);
 }

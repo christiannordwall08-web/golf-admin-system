@@ -6,15 +6,36 @@ import { useActionState, useEffect, useRef } from "react";
 import { type ChatState, sendChatAction } from "@/app/chat-actions";
 import { Notice } from "@/components/ui/notice";
 
-/** Hämtar nya meddelanden var åttonde sekund när fliken syns (ingen öppen anslutning behövs). */
-export function ChatAutoRefresh({ seconds = 8 }: { seconds?: number }) {
+/** Frågar var åttonde sekund (när fliken syns) om något ändrats och laddar bara då om sidan. Själva kontrollen är ett litet svar, inte hela sidan. */
+export function ChatAutoRefresh({ seconds = 8, channelId }: { seconds?: number; channelId?: string }) {
   const router = useRouter();
   useEffect(() => {
-    const t = setInterval(() => {
-      if (document.visibilityState === "visible") router.refresh();
-    }, seconds * 1000);
-    return () => clearInterval(t);
-  }, [router, seconds]);
+    let last: string | null = null;
+    let busy = false;
+    const url = `/api/chat/poll${channelId ? `?k=${encodeURIComponent(channelId)}` : ""}`;
+    const check = async () => {
+      if (busy || document.visibilityState !== "visible") return;
+      busy = true;
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) return;
+        const { sig } = (await res.json()) as { sig: string };
+        if (last !== null && sig !== last) router.refresh();
+        last = sig;
+      } catch {
+        // Inget nät just nu: försök igen nästa gång.
+      } finally {
+        busy = false;
+      }
+    };
+    void check();
+    const t = setInterval(check, seconds * 1000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [router, seconds, channelId]);
   return null;
 }
 

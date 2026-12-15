@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowUpRight, CircleDollarSign, Minus, Percent, TrendingUp, Wallet } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Minus, Percent, TrendingUp, Wallet } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AutoRefresh } from "@/components/auto-refresh";
@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { SubmitButton } from "@/components/ui/submit-button";
-import { MIN_STATS_DATE, type Profit, STATS_PERIOD_KINDS, STATS_PERIOD_LABEL, type Summary, laborPctOfRevenue, marginPct, pctChange } from "@/domain/statistics";
+import { MIN_STATS_DATE, type Profit, STATS_PERIOD_KINDS, STATS_PERIOD_LABEL, type Summary, laborPctOfRevenue, pctChange } from "@/domain/statistics";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { type StatisticsView, getStatistics } from "@/server/services/statistics";
@@ -61,21 +61,13 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
   const sp = await searchParams;
   const v = await getStatistics(getDb(), toActor(session), sp, new Date());
   const { current: c, previous: pv, basis } = v;
-  const net = basis === "NET";
-  const vatLabel = net ? "utan moms" : "inklusive moms";
+  const vatLabel = basis === "NET" ? "utan moms" : "inklusive moms";
 
   // ---- nyckeltal ----
   const curRev = rev(c, basis);
   const prevRev = pv ? rev(pv, basis) : null;
-  const avg = c.closingDays > 0 ? Math.round(curRev / c.closingDays) : null;
-  const prevAvg = pv && pv.closingDays > 0 ? Math.round(rev(pv, basis) / pv.closingDays) : null;
-  const costsKnown = c.monthsMissingCosts.length === 0;
-  const totalCost = c.laborOre + c.costOre;
-  const prevCostKnown = !!pv && pv.monthsMissingCosts.length === 0;
   const profitOk = c.profit.state === "ok";
   const prevProfitOk = !!pv && pv.profit.state === "ok";
-  const margin = profitOk && net && c.netOre ? marginPct((c.profit as { ore: number }).ore, c.netOre) : null;
-  const prevMargin = prevProfitOk && pv?.netOre ? marginPct((pv.profit as { ore: number }).ore, pv.netOre) : null;
   const cmpLabel = v.comparison ? v.comparison.label.toLowerCase() : null;
   const noClosings = c.closingDays === 0;
   const laborPct = laborPctOfRevenue(c.laborOre, curRev);
@@ -146,9 +138,9 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
       )}
 
       {/* Nyckeltal */}
-      <section aria-label="Nyckeltal" className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+      <section aria-label="Nyckeltal" className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         <Kpi
-          label="Total omsättning"
+          label="Omsättning"
           icon={Wallet}
           value={noClosings ? "Inga avslut" : kr(curRev)}
           unknown={noClosings}
@@ -157,7 +149,7 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
         />
         {profitOk ? (
           <Kpi
-            label="Total vinst"
+            label="Vinst"
             icon={TrendingUp}
             value={profitText(c.profit)}
             delta={<Delta pct={prevProfitOk && c.profit.state === "ok" && pv?.profit.state === "ok" ? pctChange(c.profit.ore, pv.profit.ore) : null} />}
@@ -166,24 +158,6 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
         ) : (
           <Kpi label="Vinst" icon={TrendingUp} value="Visas inte än" unknown hint={`${reasons(c.profit) ?? ""}${costNote}`.trim()} />
         )}
-        {costsKnown ? (
-          <Kpi
-            label="Totala kostnader"
-            icon={CircleDollarSign}
-            value={kr(totalCost)}
-            delta={prevCostKnown && pv ? <Delta pct={pctChange(totalCost, pv.laborOre + pv.costOre)} inverse /> : null}
-            hint={`Lön ${kr(c.laborOre)} + övriga ${kr(c.costOre)}`}
-          />
-        ) : null}
-        {margin !== null ? (
-          <Kpi
-            label="Vinstmarginal"
-            icon={Percent}
-            value={`${String(margin).replace(".", ",")} %`}
-            delta={prevMargin !== null ? <Delta pct={Math.round(margin - prevMargin)} unit="pp" /> : null}
-            hint={prevMargin !== null ? "Förändring i procentenheter" : "Vinst delat med omsättning utan moms"}
-          />
-        ) : null}
         {laborPct !== null ? (
           <Kpi
             label="Lön i % av omsättning"
@@ -191,15 +165,6 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
             value={`${String(laborPct).replace(".", ",")} %`}
             delta={prevLaborPct !== null ? <Delta pct={Math.round(laborPct - prevLaborPct)} unit="pp" inverse /> : null}
             hint={`Timlön för arbetad tid delat med omsättning ${vatLabel}${prevLaborPct !== null ? " · förändring i procentenheter" : ""}`}
-          />
-        ) : null}
-        {avg !== null ? (
-          <Kpi
-            label="Snitt omsättning per dag"
-            icon={Wallet}
-            value={kr(avg)}
-            delta={<Delta pct={prevAvg !== null ? pctChange(avg, prevAvg) : null} />}
-            hint={`${c.closingDays} ${c.closingDays === 1 ? "dag" : "dagar"} med dagsavslut · ${vatLabel}`}
           />
         ) : null}
       </section>
@@ -288,32 +253,6 @@ export default async function StatisticsPage({ searchParams }: { searchParams: P
             </div>
           </CardContent>
         </Card>
-      </div>
-
-      {/* Bäst och sämst */}
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        {[
-          { title: "Bästa dagarna", rows: v.best, tone: "text-brand-700" },
-          { title: "Svagaste dagarna", rows: v.worst, tone: "text-danger-700" },
-        ].map((b) => (
-          <Card key={b.title}>
-            <CardHeader><CardTitle>{b.title}</CardTitle><CardDescription>Efter omsättning, {vatLabel}.</CardDescription></CardHeader>
-            <CardContent>
-              {b.rows.length === 0 ? (
-                <p className="text-sm text-ink-muted">För få dagsavslut för att rangordna.</p>
-              ) : (
-                <ol className="divide-y divide-line">
-                  {b.rows.map((r, i) => (
-                    <li key={r.date} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-                      <span className="flex items-center gap-3"><span className="w-5 text-ink-muted tabular-nums">{i + 1}</span><span className="capitalize">{r.weekday}</span><span className="text-ink-muted">{dateFmt(r.date, { day: "numeric", month: "short", year: "numeric" })}</span></span>
-                      <span className={cn("font-semibold tabular-nums", b.tone)}>{kr(r.valueOre)}</span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </CardContent>
-          </Card>
-        ))}
       </div>
 
       {/* Historiska dagsavslut */}

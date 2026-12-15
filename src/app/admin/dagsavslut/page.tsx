@@ -15,16 +15,17 @@ import Link from "next/link";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatSek } from "@/domain/money";
+import { oreToKronorInput } from "./kronor";
 import { formatDateLong, formatDateShort, formatMonthYear, formatTime, localToInstant } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { getClosingsArchive, getClosingsMonth } from "@/server/services/daily-closing";
 import { periodQuery, quickPeriods } from "@/domain/report-period";
-import { markReviewedAction } from "./actions";
+import { correctClosingAction, markReviewedAction } from "./actions";
 
 export const metadata: Metadata = { title: "Dagsavslut" };
 
-export default async function AdminClosingsPage({ searchParams }: { searchParams: Promise<{ m?: string; datum?: string; anstalld?: string }> }) {
+export default async function AdminClosingsPage({ searchParams }: { searchParams: Promise<{ m?: string; datum?: string; anstalld?: string; fel?: string; rattat?: string }> }) {
   const session = await requireAdminArea();
   const sp = await searchParams;
   const now = new Date();
@@ -44,6 +45,9 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
         description={`Bilder och dagens summa som personalen skickat in · ${formatMonthYear(ym.year, ym.month)}`}
         actions={<MonthNav basePath="/admin/dagsavslut" params={{ anstalld: person?.id }} ym={ym} now={now} />}
       />
+
+      {sp.fel ? <Notice tone="danger" className="mb-4">{sp.fel.slice(0, 300)}</Notice> : null}
+      {sp.rattat ? <Notice tone="success" className="mb-4">Rättelsen är sparad. Den ersätter det förra avslutet, som finns kvar. Den som skickade in har fått en notis.</Notice> : null}
 
       <Card className="mb-6 p-4">
         <h2 className="text-sm font-semibold">Underlag till redovisningen</h2>
@@ -146,6 +150,14 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
                       <p className="font-semibold">{c.employeeName}</p>
                       <p className="text-ink-muted">Inskickat {formatDateShort(c.uploadedAt)} kl. {formatTime(c.uploadedAt)}</p>
                       <p className="mt-1 tabular-nums">Summa: <b>{formatSek(c.dayTotalOre)}</b>{i > 0 ? <span className="ml-2 text-ink-muted">(tidigare inskickat)</span> : null}</p>
+                      {c.shopSalesOre !== null || c.vatOre !== null ? (
+                        <p className="tabular-nums text-ink-muted">
+                          {c.shopSalesOre !== null && c.rangeSalesOre !== null ? `Golfshopen ${formatSek(c.shopSalesOre)} · Rangen ${formatSek(c.rangeSalesOre)}` : ""}
+                          {c.shopSalesOre !== null && c.vatOre !== null ? " · " : ""}
+                          {c.vatOre !== null ? `Moms ${formatSek(c.vatOre)}` : ""}
+                        </p>
+                      ) : null}
+                      {c.corrected ? <p className="mt-1"><Badge tone="info">Rättat av Admin</Badge></p> : null}
                       {c.note ? <p className="mt-1 italic text-ink-muted">”{c.note}”</p> : null}
                       <div className="mt-3 flex flex-wrap items-center gap-2">
                         {c.blurry ? <Badge tone="warning">Kan vara suddig: kontrollera siffrorna</Badge> : null}
@@ -161,6 +173,22 @@ export default async function AdminClosingsPage({ searchParams }: { searchParams
                         <a href={`/api/dagsavslut/${c.id}/bild?ladda=1`} className="text-sm font-medium text-brand-700 hover:underline">Ladda ner</a>
                         <a href={`/api/dagsavslut/${c.id}/pdf`} className="text-sm font-medium text-brand-700 hover:underline">PDF</a>
                       </div>
+                      {i === 0 ? (
+                        <details className="mt-3 rounded-lg border border-line p-3">
+                          <summary className="cursor-pointer text-sm font-medium text-brand-700">Rätta summorna</summary>
+                          <form action={correctClosingAction} className="mt-3 grid gap-3 sm:grid-cols-2">
+                            <input type="hidden" name="id" value={c.id} />
+                            <input type="hidden" name="date" value={day.date} />
+                            <p className="text-xs text-ink-muted sm:col-span-2">Rättelsen ersätter dagens summa. Det du rättar finns kvar i listan, med bilden. Den som skickade in får veta.</p>
+                            <Label className="flex flex-col gap-1">Dagens summa (kr)<Input name="total" required inputMode="decimal" defaultValue={oreToKronorInput(c.dayTotalOre)} /></Label>
+                            <Label className="flex flex-col gap-1">Moms (kr)<Input name="vat" inputMode="decimal" defaultValue={oreToKronorInput(c.vatOre)} /></Label>
+                            <Label className="flex flex-col gap-1">Golfshopen (kr)<Input name="shop" inputMode="decimal" defaultValue={oreToKronorInput(c.shopSalesOre)} /></Label>
+                            <Label className="flex flex-col gap-1">Rangen (kr)<Input name="range" inputMode="decimal" defaultValue={oreToKronorInput(c.rangeSalesOre)} /></Label>
+                            <Label className="flex flex-col gap-1 sm:col-span-2">Varför rättar du? (krävs)<Input name="reason" required maxLength={400} /></Label>
+                            <div className="sm:col-span-2"><Button type="submit" size="sm">Spara rättelse</Button></div>
+                          </form>
+                        </details>
+                      ) : null}
                     </div>
                   </li>
                 ))}

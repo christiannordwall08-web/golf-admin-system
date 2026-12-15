@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
-import { countUnreadChat, deleteMessage, getChannelView, listChannels, listDirectTargets, openDirect, sendMessage, setPinned } from "@/server/services/chat";
+import { chatPollSignature, countUnreadChat, deleteMessage, getChannelView, listChannels, listDirectTargets, openDirect, sendMessage, setPinned } from "@/server/services/chat";
 import { listMyNotifications } from "@/server/services/notifications";
 import { makeAdmin, makeEmployee, resetDb, testDb } from "./helpers";
 
@@ -93,5 +93,29 @@ describe("chatt", () => {
     for (let i = 0; i < 20; i++) await sendMessage(db, w.ada, "chat-golfshop", `m${i}`, new Date(T(10).getTime() + i * 1000));
     await expect(sendMessage(db, w.ada, "chat-golfshop", "en till", new Date(T(10).getTime() + 21_000))).rejects.toThrow(/för många/);
     await sendMessage(db, w.ada, "chat-golfshop", "senare", T(12));
+  });
+
+  it("pollningens fingeravtryck ändras bara när något nytt hänt, och skriver aldrig", async () => {
+    const w = await world();
+    const s0 = await chatPollSignature(db, w.ada, "chat-golfshop");
+    expect(await chatPollSignature(db, w.ada, "chat-golfshop")).toBe(s0);
+    const id = await sendMessage(db, w.admin, "chat-golfshop", "hej", T(20));
+    const s1 = await chatPollSignature(db, w.ada, "chat-golfshop");
+    expect(s1).not.toBe(s0);
+    // att öppna chatten (markerar som läst) ändrar inte fingeravtrycket för den chatten
+    await getChannelView(db, w.ada, "chat-golfshop", T(21));
+    expect(await chatPollSignature(db, w.ada, "chat-golfshop")).toBe(s1);
+    // nytt i en annan chatt syns
+    await sendMessage(db, w.admin, "chat-alla", "alla", T(22));
+    const s2 = await chatPollSignature(db, w.ada, "chat-golfshop");
+    expect(s2).not.toBe(s1);
+    // fästa och borttagna syns
+    await setPinned(db, w.admin, id, true, T(23));
+    const s3 = await chatPollSignature(db, w.ada, "chat-golfshop");
+    expect(s3).not.toBe(s2);
+    await deleteMessage(db, w.admin, id, T(24));
+    expect(await chatPollSignature(db, w.ada, "chat-golfshop")).not.toBe(s3);
+    // en chatt man inte ser avslöjar inget
+    expect(await chatPollSignature(db, w.ada, "chat-bollplockare")).not.toContain("bollplockare");
   });
 });

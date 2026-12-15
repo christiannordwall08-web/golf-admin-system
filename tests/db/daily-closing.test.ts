@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import {
+  correctDailyClosing,
   getClosingForDate,
   getClosingsArchive,
   getClosingsMonth,
@@ -244,5 +245,53 @@ describe("arkiv och filter", () => {
   it("bara Admin ser arkivet", async () => {
     const s = await setup();
     await expect(getClosingsArchive(db, s.as(s.ada.user!, "GOLFSHOP"))).rejects.toBeInstanceOf(ForbiddenError);
+  });
+});
+
+describe("Admin rättar ett dagsavslut", () => {
+  const LATER = new Date("2026-11-24T20:00:00Z");
+
+  it("ny rad ersätter dagens summa, originalet och dess bild finns kvar, loggas och den som skickade in får notis", async () => {
+    const s = await setup();
+    const { id } = await submit(s, s.ada, { shopSalesOre: 1_000_000, rangeSalesOre: 234_550, vatOre: 200_000 });
+    const files = filesStored();
+    const fixed = await correctDailyClosing(db, storage, s.as(s.adam, "ADMIN"), { closingId: id, dayTotalOre: 1_300_000, shopSalesOre: 1_000_000, rangeSalesOre: 300_000, vatOre: 250_000, reason: "Fel siffra avlästa", now: LATER });
+
+    const original = await db.dailyClosing.findUniqueOrThrow({ where: { id } });
+    expect(original.dayTotalOre).toBe(1_234_550); // orört
+    expect(filesStored()).toBe(files + 1);
+    expect((await storage.get(original.storageKey)).length).toBeGreaterThan(0);
+    const row = await db.dailyClosing.findUniqueOrThrow({ where: { id: fixed.id } });
+    expect(row).toMatchObject({ dayTotalOre: 1_300_000, shopSalesOre: 1_000_000, rangeSalesOre: 300_000, vatOre: 250_000, uploadedByEmployeeId: original.uploadedByEmployeeId });
+    expect(row.note).toBe("Rättat av Admin: Fel siffra avlästa");
+    expect(row.storageKey).not.toBe(original.storageKey);
+
+    // Senast inskickade gäller.
+    expect(await getClosingForDate(db, s.as(s.adam, "ADMIN"), "2026-11-24")).toEqual({ dayTotalOre: 1_300_000, count: 2 });
+    const month = await getClosingsMonth(db, s.as(s.adam, "ADMIN"), { year: 2026, month: 11, now: LATER });
+    const day = month.days.find((d) => d.date === "2026-11-24")!;
+    expect(day.dayTotalOre).toBe(1_300_000);
+    expect(day.closings.map((c) => [c.id, c.corrected])).toEqual([[fixed.id, true], [id, false]]);
+
+    const audit = await db.auditLog.findFirstOrThrow({ where: { action: "DAILY_CLOSING_CORRECTED" } });
+    expect(audit.entityId).toBe(fixed.id);
+    expect(audit.metadata).toEqual({ reason: "Fel siffra avlästa" });
+    expect(audit.before).toMatchObject({ replacesId: id, dayTotalOre: 1_234_550 });
+    expect((await listMyNotifications(db, s.ada.user!.id)).some((n) => n.title.includes("rättat"))).toBe(true);
+    // Bilden kan öppnas för den nya raden.
+    expect((await readClosingImage(db, storage, s.as(s.adam, "ADMIN"), fixed.id)).bytes.length).toBeGreaterThan(0);
+  });
+
+  it("anledning krävs, summor kontrolleras och bara Admin får rätta", async () => {
+    const s = await setup();
+    const { id } = await submit(s);
+    const admin = s.as(s.adam, "ADMIN");
+    await expect(correctDailyClosing(db, storage, admin, { closingId: id, dayTotalOre: 100, reason: "  " })).rejects.toBeInstanceOf(ValidationError);
+    await expect(correctDailyClosing(db, storage, admin, { closingId: id, dayTotalOre: 100, shopSalesOre: 10, rangeSalesOre: 10, reason: "x" })).rejects.toBeInstanceOf(ValidationError);
+    await expect(correctDailyClosing(db, storage, admin, { closingId: id, dayTotalOre: 100, vatOre: 101, reason: "x" })).rejects.toBeInstanceOf(ValidationError);
+    await expect(correctDailyClosing(db, storage, s.as(s.ada.user!, "GOLFSHOP"), { closingId: id, dayTotalOre: 100, reason: "x" })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(correctDailyClosing(db, storage, admin, { closingId: "finns-inte", dayTotalOre: 100, reason: "x" })).rejects.toBeInstanceOf(NotFoundError);
+    expect(await db.dailyClosing.count()).toBe(1);
+    expect(await db.auditLog.count({ where: { action: "DAILY_CLOSING_CORRECTED" } })).toBe(0);
   });
 });

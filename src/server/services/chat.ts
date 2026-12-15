@@ -121,6 +121,31 @@ export async function countUnreadChat(db: DbClient, viewer: ChatViewer): Promise
   return total;
 }
 
+/**
+ * Ett kort "fingeravtryck" av det som syns på chattsidan: kanalernas senaste meddelande, olästa i de andra chattarna och
+ * den valda chattens antal, senaste, borttagna och fästa meddelanden. Några enkla frågor utan namn och utan skrivning.
+ * Klienten hämtar det med jämna mellanrum och laddar om sidan bara när det ändrats. Olästa i den valda chatten ingår inte
+ * (öppnandet markerar den som läst och skulle annars ge en onödig extra omladdning).
+ */
+export async function chatPollSignature(db: DbClient, viewer: ChatViewer, channelId?: string): Promise<string> {
+  const channels = await db.chatChannel.findMany({ where: channelWhere(viewer), select: { id: true, kind: true, audience: true, lastMessageAt: true }, orderBy: { id: "asc" } });
+  const visible = channels.filter((c) => (c.kind === "GROUP" ? canSeeGroup(viewer, c.audience!) : true));
+  const current = channelId && visible.some((c) => c.id === channelId) ? channelId : null;
+  const others = (await unreadByChannel(db, viewer, visible.map((c) => c.id).filter((id) => id !== current)));
+  let unreadOthers = 0;
+  for (const n of others.values()) unreadOthers += n;
+  let selected = "-";
+  if (current) {
+    const [agg, deleted, pinned] = await Promise.all([
+      db.chatMessage.aggregate({ where: { channelId: current }, _count: { _all: true }, _max: { createdAt: true } }),
+      db.chatMessage.count({ where: { channelId: current, deletedAt: { not: null } } }),
+      db.chatMessage.count({ where: { channelId: current, pinnedAt: { not: null }, deletedAt: null } }),
+    ]);
+    selected = `${agg._count._all}.${agg._max.createdAt?.getTime() ?? 0}.${deleted}.${pinned}`;
+  }
+  return `${visible.map((c) => `${c.id}:${c.lastMessageAt?.getTime() ?? 0}`).join(",")}|${unreadOthers}|${selected}`;
+}
+
 async function loadChannel(db: DbClient, viewer: ChatViewer, channelId: string) {
   // Grupperna skapas av migrationen, men återskapas här om de saknas (t.ex. i en tömd testdatabas).
   const select = { id: true, kind: true, name: true, audience: true, userAId: true, userBId: true } as const;

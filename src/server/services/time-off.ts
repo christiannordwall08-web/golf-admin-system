@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CATEGORY_LABEL, type WorkCategory, can } from "@/domain/roles";
-import { dateStringToDbDate, dbDateToString, formatDateShort, localToInstant, stockholmDateOf } from "@/domain/time";
+import { addDaysToDateString, dateStringToDbDate, dbDateToString, formatDateShort, localToInstant, stockholmDateOf } from "@/domain/time";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
@@ -236,3 +236,74 @@ export async function timeOffOn(db: DbClient, employeeId: string, date: string):
 }
 
 export const timeOffLabel = (category: WorkCategory) => CATEGORY_LABEL[category];
+
+export type SickReportResult = {
+  date: string;
+  day: "today" | "tomorrow";
+  /** Pass som släppts som lediga pass (publicerade) eller ställts in (utkast). */
+  releasedShifts: number;
+  /** Pass som redan börjat eller har tid registrerad: de rörs inte. */
+  startedShifts: number;
+  /** Personen hade redan meddelat att hen inte kan jobba den dagen. */
+  alreadyReported: boolean;
+};
+
+/**
+ * "Jag är sjuk idag/imorgon". Sjukdom är en hälsouppgift: systemet sparar BARA att personen är ej tillgänglig den dagen (en godkänd
+ * ledighet av typen UNAVAILABLE utan anteckning), aldrig orsak eller diagnos, och revisionsloggen innehåller inga hälsodetaljer.
+ * Pass som inte börjat släpps via `releaseShiftsForTimeOff` (kollegorna i gruppen får notis om lediga pass); pass som redan börjat lämnas
+ * orörda. Ingen löneeffekt: ingen tid registreras eller dras av. Dubbelklick ger ingen dublett (lås per person och dag).
+ */
+export async function reportSickForDay(
+  db: PrismaClient,
+  actor: Actor,
+  input: { category: WorkCategory; day: string },
+  now: Date = new Date(),
+): Promise<SickReportResult> {
+  const me = await myEmployee(db, actor, input.category);
+  if (input.day !== "today" && input.day !== "tomorrow") throw new ValidationError("Välj idag eller imorgon.");
+  const day = input.day;
+  const today = stockholmDateOf(now);
+  const date = day === "today" ? today : addDaysToDateString(today, 1);
+  const dbDate = dateStringToDbDate(date);
+
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sick:${me.id}:${date}`}))`;
+    const existing = await tx.timeOffRequest.findFirst({
+      where: { employeeId: me.id, status: { in: ["PENDING", "APPROVED"] }, startDate: { lte: dbDate }, endDate: { gte: dbDate } },
+      select: { id: true },
+    });
+    let requestId = existing?.id ?? null;
+    if (!existing) {
+      const r = await tx.timeOffRequest.create({ data: { employeeId: me.id, kind: "UNAVAILABLE", startDate: dbDate, endDate: dbDate, note: null, status: "APPROVED", decidedById: actor.id, decidedAt: now } });
+      requestId = r.id;
+    }
+    const released = await releaseShiftsForTimeOff(tx, { employeeId: me.id, startDate: date, endDate: date, actorUserId: actor.id, now });
+    const startedShifts = await tx.shift.count({ where: { assignedEmployeeId: me.id, workStatus: { not: "CANCELLED" }, localDate: dbDate } });
+    const alreadyReported = !!existing && released.cancelled === 0;
+    if (!alreadyReported) {
+      await writeAudit(tx, {
+        actorId: actor.id,
+        action: "ABSENCE_REPORTED_SAME_DAY",
+        entityType: "TimeOffRequest",
+        entityId: requestId ?? undefined,
+        metadata: { date, releasedShifts: released.cancelled, startedShifts },
+      });
+      await notify(tx, {
+        userIds: await adminUserIds(tx),
+        type: "TIME_OFF_REQUESTED",
+        title: `${fullName(me)} kan inte jobba ${day === "today" ? "idag" : "imorgon"}`,
+        body:
+          released.cancelled > 0
+            ? `${released.cancelled === 1 ? "1 pass är släppt" : `${released.cancelled} pass är släppta`} och kollegorna har fått veta.${startedShifts > 0 ? ` ${startedShifts} pass har redan börjat och är orörda.` : ""}`
+            : startedShifts > 0
+              ? `${startedShifts === 1 ? "1 pass har" : `${startedShifts} pass har`} redan börjat och är orört. Ta kontakt med personen.`
+              : "Personen hade inga pass den dagen.",
+        linkPath: ADMIN_PATH,
+        entityType: "TimeOffRequest",
+        entityId: requestId ?? undefined,
+      });
+    }
+    return { date, day, releasedShifts: released.cancelled, startedShifts, alreadyReported };
+  });
+}

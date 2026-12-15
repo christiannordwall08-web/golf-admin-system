@@ -21,7 +21,8 @@ export const metadata: Metadata = { title: "Ändra pass" };
 const REASON = { INITIAL: "Första tilldelning", ADMIN_REASSIGNMENT: "Ändrad av Admin", SHIFT_SWAP: "Passbyte",
   OPEN_SHIFT: "Ledigt pass", } as const;
 
-export default async function EditShiftPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function EditShiftPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ fran?: string }> }) {
+  const fromChangeRequest = (await searchParams).fran === "andringsbegaran";
   const session = await requireAdminArea();
   const { id } = await params;
   const db = getDb();
@@ -57,6 +58,8 @@ export default async function EditShiftPage({ params }: { params: Promise<{ id: 
         {cancelled ? <Badge tone="danger">Inställt</Badge> : shift.phase !== "UPCOMING" ? <PhaseBadge phase={shift.phase} /> : null}
         {shift.notes ? <Badge tone="neutral">{shift.notes}</Badge> : null}
       </div>
+
+      {fromChangeRequest ? <Notice tone="info" title="Ändringsbegäran godkänd" className="mb-6">Begäran är markerad som läst, men passet är oförändrat. Ändra det här. Personen får en notis när du sparar.</Notice> : null}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2">

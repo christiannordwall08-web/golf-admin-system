@@ -16,12 +16,14 @@ import { formatDuration, formatSek } from "@/domain/money";
 import { CATEGORY_HOME, CATEGORY_LABEL, type WorkCategory } from "@/domain/roles";
 import { formatDateLong, formatMonthYear, formatTimeRange, localToInstant } from "@/domain/time";
 import { approveAllShiftsAction, approveShiftAction } from "@/app/approve-shift-action";
+import { SickButton } from "@/components/employee/sick-button";
 import { OvertimeCard } from "@/components/overtime/overtime-card";
 import { PresenceCard } from "@/components/presence/presence-card";
 import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { type MyMonth, getMyMonth } from "@/server/queries/self";
 import { getTeamMonth } from "@/server/queries/team";
+import { countOpenShiftsICanTake } from "@/server/services/open-shifts";
 import { maybeRegisterScheduledTime } from "@/server/services/payroll";
 
 type SP = Promise<{ m?: string }>;
@@ -71,7 +73,9 @@ async function GolfshopPresence() {
 }
 
 export async function EmployeeHome({ category, searchParams }: { category: WorkCategory; searchParams: SP }) {
-  const { my, ym } = await load(category, searchParams);
+  const { my, ym, now } = await load(category, searchParams);
+  const { session } = await requireEmployeeArea(category);
+  const openShifts = await countOpenShiftsICanTake(getDb(), toActor(session), category, now);
   const home = CATEGORY_HOME[category];
   const upcoming = my.shifts.filter((s) => s.phase === "UPCOMING" || s.phase === "ONGOING").slice(0, 6);
 
@@ -79,6 +83,13 @@ export async function EmployeeHome({ category, searchParams }: { category: WorkC
     <>
       <PageHeader title={`Hej ${my.firstName}!`} description={`Din personliga panel · ${CATEGORY_LABEL[category]} · ${formatMonthYear(ym.year, ym.month)}`} />
       {category === "GOLFSHOP" ? <GolfshopPresence /> : null}
+
+      {openShifts > 0 ? (
+        <Link href={`${home}/lediga-pass`} className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm font-medium text-brand-800">
+          <span>{openShifts === 1 ? "1 ledigt pass att ta" : `${openShifts} lediga pass att ta`}</span>
+          <span aria-hidden>Visa →</span>
+        </Link>
+      ) : null}
 
       <section aria-label="Översikt" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Card className="p-5 sm:col-span-2">
@@ -132,6 +143,7 @@ export async function EmployeeHome({ category, searchParams }: { category: WorkC
         <Link href={`${home}/ledighet`} className={buttonVariants({ variant: "secondary" })}>Ansök om ledighet</Link>
         <Link href={`${home}/timmar`} className={buttonVariants({ variant: "secondary" })}>Mina timmar</Link>
       </div>
+      <SickButton category={category} />
     </>
   );
 }

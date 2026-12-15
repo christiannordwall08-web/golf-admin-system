@@ -67,6 +67,9 @@ describe("dagsavslut till redovisningen", () => {
     expect(pdf.length).toBeGreaterThan(2000);
     const xlsx = buildPeriodWorkbook(data);
     expect(Buffer.from(xlsx.subarray(0, 2)).toString()).toBe("PK");
+    // Uppdelning och moms finns med som kolumner (zip utan komprimering: texten ligger i klartext).
+    const raw = Buffer.from(xlsx).toString("utf8");
+    for (const h of ["Varav golfshopen (kr)", "Varav rangen (kr)", "Moms (kr)", "Golfshopen (kr)", "Rangen (kr)", "Rättat av Admin"]) expect(raw).toContain(h);
     await logClosingExport(db, w.admin, data.period, "PDF", data.closings.length);
     expect((await db.auditLog.findFirstOrThrow({ where: { action: "DAILY_CLOSING_EXPORTED" } })).metadata).toEqual({ format: "PDF", from: "2026-11-23", to: "2026-11-29", closings: 3 });
   });

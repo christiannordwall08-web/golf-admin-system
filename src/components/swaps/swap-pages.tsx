@@ -182,6 +182,14 @@ export async function SwapDetailPage({ actor, id, category, backHref, admin = fa
         </CardContent></Card>
       ) : null}
 
+      {admin && r.kind === "CHANGE" && ["AWAITING_ADMIN", "APPROVED"].includes(r.status) ? (
+        <Card className="mb-4 border-brand-200"><CardContent className="flex flex-col gap-3 p-4 text-sm">
+          <p className="font-semibold">Så här ändrar du passet</p>
+          <p className="text-ink-muted">Att godkänna ändrar inte schemat. Öppna passet och ändra det själv. {r.requester} får en notis när du har ändrat.</p>
+          <div><Link href={`/admin/schema/pass/${d.shiftId}`} className={buttonVariants({ variant: "primary" })}>Öppna passet och ändra</Link></div>
+        </CardContent></Card>
+      ) : null}
+
       {d.canDecide ? (
         <Card className="mb-4 border-brand-200"><CardContent className="p-4">
           <p className="mb-3 text-sm font-semibold">Beslut</p>
@@ -189,7 +197,7 @@ export async function SwapDetailPage({ actor, id, category, backHref, admin = fa
             <input type="hidden" name="id" value={id} />
             <input name="comment" maxLength={500} placeholder="Kommentar (krävs om du nekar)" className="h-10 rounded-lg border border-field bg-white px-3 text-sm" />
             <div className="flex gap-3">
-              <Button type="submit" name="decision" value="approve">Godkänn</Button>
+              <Button type="submit" name="decision" value="approve">{r.kind === "CHANGE" ? "Godkänn och ändra passet" : "Godkänn"}</Button>
               <Button type="submit" name="decision" value="deny" variant="danger">Neka</Button>
             </div>
           </form>

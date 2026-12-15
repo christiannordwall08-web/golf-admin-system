@@ -16,6 +16,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   CHAT_MESSAGE_PINNED: "Chattmeddelande fäst",
   CHAT_MESSAGE_REMOVED: "Chattmeddelande borttaget av Admin",
   CHAT_MESSAGE_UNPINNED: "Chattmeddelande lossat",
+  DAILY_CLOSING_CORRECTED: "Dagsavslut rättat av Admin",
   DAILY_CLOSING_EXPORTED: "Dagsavslut hämtade för redovisning",
   DAILY_CLOSING_REVIEWED: "Dagsavslut granskat",
   DAILY_CLOSING_SUBMITTED: "Dagsavslut inskickat",
@@ -93,7 +94,8 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   WORKTIME_APPROVED_IN_BULK: "Arbetstid godkänd i bulk",
   USER_CREATED: "Konto skapat",
   WORKTIME_CORRECTED: "Arbetstid korrigerad",
-  WORKTIME_ADDED_BY_ADMIN: "Arbetstid inlagd av Admin",
+  WORKTIME_ADDED_BY_ADMIN: "Arbetstid inlagd och godkänd av Admin",
+  ABSENCE_REPORTED_SAME_DAY: "Sjukanmälan (ej tillgänglig)",
   SHIFT_MARKED_NOT_WORKED: "Pass markerat som ej arbetat",
 };
 

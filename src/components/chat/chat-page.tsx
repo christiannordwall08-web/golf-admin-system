@@ -67,7 +67,7 @@ export async function ChatPage({ viewer, base, selected }: { viewer: ChatViewer;
   return (
     <>
       <PageHeader title="Chatt" description={viewer.isAdmin ? "Skriv till all personal, en grupp eller en person. Fäst det som är viktigt." : "Skriv till kollegorna i din grupp, eller direkt till Admin."} />
-      <ChatAutoRefresh />
+      <ChatAutoRefresh channelId={current} />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <Card className="h-fit min-w-0 p-2">
           <nav aria-label="Chattar">

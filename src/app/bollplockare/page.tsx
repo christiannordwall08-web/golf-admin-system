@@ -1,6 +1,7 @@
 import { CalendarDays, Clock } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { SickButton } from "@/components/employee/sick-button";
 import { ApprovalBadge } from "@/components/schedule/shift-badges";
 import { buttonVariants } from "@/components/ui/button";
 import { SubmitButton } from "@/components/ui/submit-button";
@@ -19,6 +20,7 @@ import { autoCloseForgottenEntries } from "@/modules/bollplockare/server/forgott
 import { maybeRunSweeps } from "@/modules/bollplockare/server/sweeps";
 import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
+import { countOpenShiftsICanTake } from "@/server/services/open-shifts";
 import { approveShiftAction } from "./actions";
 import { ClockPanel } from "./_components/clock-panel";
 
@@ -36,7 +38,7 @@ export default async function BollplockareHome() {
   const today = stockholmDateOf(now);
   const ym = stockholmYearMonth(now);
   const first = `${ym.year}-${String(ym.month).padStart(2, "0")}-01`;
-  const [panel, upcoming, entries] = await Promise.all([
+  const [panel, upcoming, entries, openShifts] = await Promise.all([
     getPanelState(db, actor, now),
     db.shift.findMany({
       where: { assignedEmployeeId: employee.id, openEnded: true, publicationStatus: "PUBLISHED", workStatus: { not: "CANCELLED" }, localDate: { gte: dateStringToDbDate(today) } },
@@ -44,6 +46,7 @@ export default async function BollplockareHome() {
       take: 6,
     }),
     listMyWorkEntries(db, actor, { from: first, to: addDaysToDateString(first, 31) }),
+    countOpenShiftsICanTake(db, actor, "BOLLPLOCKARE", now),
   ]);
   const days = await Promise.all(upcoming.map((s) => getRangeDay(db, s.localDate.toISOString().slice(0, 10))));
   const mine = summarizeByEmployee(entries)[0];
@@ -53,6 +56,13 @@ export default async function BollplockareHome() {
     <div className="mx-auto w-full max-w-xl">
       <PageHeader title={`Hej ${panel.firstName}!`} description="Din arbetspanel" />
       <ClockPanel initial={panel} />
+
+      {openShifts > 0 ? (
+        <Link href="/bollplockare/lediga-pass" className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm font-medium text-brand-800">
+          <span>{openShifts === 1 ? "1 ledigt pass att ta" : `${openShifts} lediga pass att ta`}</span>
+          <span aria-hidden>Visa →</span>
+        </Link>
+      ) : null}
 
       <section aria-label="Månadens timmar" className="mt-6 grid grid-cols-2 gap-3">
         <StatCard label="Arbetat denna månad" value={formatDuration(mine?.registeredMinutes ?? 0)} icon={Clock} hint={`${mine?.sessions ?? 0} pass`} />
@@ -95,6 +105,7 @@ export default async function BollplockareHome() {
       <div className="mt-6">
         <Link href="/bollplockare/byten/ny" className={buttonVariants({ variant: "secondary", size: "lg", className: "w-full sm:w-auto" })}>Jag kan inte jobba mitt pass</Link>
       </div>
+      <SickButton category="BOLLPLOCKARE" />
     </div>
   );
 }

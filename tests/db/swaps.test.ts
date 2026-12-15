@@ -199,6 +199,17 @@ describe("öppen förfrågan, dagsbyte och ändringsbegäran", () => {
     expect((await db.shift.findUniqueOrThrow({ where: { id: s } })).approvalStatus).toBe("PENDING"); // aldrig bekräftat: väntar fortfarande
     expect((await listMyNotifications(db, w.erik.user!.id)).some((n) => n.type === "SWAP_APPROVED")).toBe(true);
   });
+
+  it("godkännandet ändrar inte passet av sig självt (Admin ändrar det via schemat) och detaljvyn pekar ut passet", async () => {
+    const w = await world();
+    const s = await w.shift(w.erik, A);
+    const before = await db.shift.findUniqueOrThrow({ where: { id: s } });
+    const { id } = await createSwapRequest(db, w.eAct, { shiftId: s, kind: "CHANGE", reason: "Kan inte före 21", now: NOW });
+    await decideSwap(db, w.admin, id, { approve: true, now: NOW });
+    const after = await db.shift.findUniqueOrThrow({ where: { id: s } });
+    expect([after.assignedEmployeeId, after.startsAt, after.endsAt, after.version, after.workStatus, after.publicationStatus]).toEqual([before.assignedEmployeeId, before.startsAt, before.endsAt, before.version, before.workStatus, before.publicationStatus]);
+    expect((await getSwapDetail(db, w.admin, id)).shiftId).toBe(s); // länken "Öppna passet och ändra" går hit
+  });
 });
 
 describe("ändringsbegäran nollställer inte bekräftelsen", () => {

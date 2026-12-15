@@ -133,12 +133,21 @@ export async function submitDailyClosing(
   }
 }
 
+/** En rättelse är en ny rad (senast inskickade per dag gäller) vars kommentar börjar med detta. Originalet och dess bild ändras aldrig. */
+export const CORRECTION_PREFIX = "Rättat av Admin: ";
+export const isCorrectionNote = (note: string | null): boolean => !!note && note.startsWith(CORRECTION_PREFIX);
+
 export type ClosingRow = {
   id: string;
   workDate: string;
   uploadedAt: Date;
   employeeName: string;
   dayTotalOre: number;
+  shopSalesOre: number | null;
+  rangeSalesOre: number | null;
+  vatOre: number | null;
+  /** Rättat av Admin (ersätter ett tidigare avslut samma dag; originalet finns kvar). */
+  corrected: boolean;
   note: string | null;
   status: "SUBMITTED" | "REVIEWED";
   reviewedAt: Date | null;
@@ -169,6 +178,9 @@ const closingSelect = {
   workDate: true,
   uploadedAt: true,
   dayTotalOre: true,
+  shopSalesOre: true,
+  rangeSalesOre: true,
+  vatOre: true,
   note: true,
   status: true,
   reviewedAt: true,
@@ -184,6 +196,9 @@ function toRow(r: {
   workDate: Date;
   uploadedAt: Date;
   dayTotalOre: number;
+  shopSalesOre: number | null;
+  rangeSalesOre: number | null;
+  vatOre: number | null;
   note: string | null;
   status: "SUBMITTED" | "REVIEWED";
   reviewedAt: Date | null;
@@ -199,6 +214,10 @@ function toRow(r: {
     uploadedAt: r.uploadedAt,
     employeeName: fullName(r.uploadedBy),
     dayTotalOre: r.dayTotalOre,
+    shopSalesOre: r.shopSalesOre,
+    rangeSalesOre: r.rangeSalesOre,
+    vatOre: r.vatOre,
+    corrected: isCorrectionNote(r.note),
     note: r.note,
     status: r.status,
     reviewedAt: r.reviewedAt,
@@ -341,4 +360,102 @@ export async function getClosingsArchive(db: DbClient, actor: Actor): Promise<Cl
     years.set(m.year, y);
   }
   return { years: [...years.values()], people: [...people.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "sv")) };
+}
+
+export type CorrectClosingInput = {
+  /** Det avslut som rättas (vilket som helst av dagens avslut; dagen och bilden hämtas därifrån). */
+  closingId: string;
+  dayTotalOre: number;
+  shopSalesOre?: number | null;
+  rangeSalesOre?: number | null;
+  vatOre?: number | null;
+  /** Obligatorisk anledning. */
+  reason: string;
+  now?: Date;
+};
+
+/**
+ * Admin lägger in ett rättat dagsavslut. Det blir en NY rad för samma dag (så "senast inskickade per dag gäller" ger de nya
+ * summorna) med en kopia av bilden; originalraden och dess bild rörs aldrig. Den som skickade in får en notis, och rättelsen loggas
+ * (med före/efter) i samma transaktion.
+ */
+export async function correctDailyClosing(
+  db: PrismaClient,
+  storage: FileStorage,
+  actor: Actor,
+  input: CorrectClosingInput,
+): Promise<{ id: string }> {
+  if (!can(actor.role, "dailyclosing:read:all")) throw new ForbiddenError("Bara Admin kan rätta ett dagsavslut.");
+  const now = input.now ?? new Date();
+  const reason = input.reason.trim();
+  if (!reason) throw new ValidationError("Ange en anledning till rättelsen.");
+  if (reason.length > 400) throw new ValidationError("Anledningen får vara högst 400 tecken.");
+  const { dayTotalOre } = input;
+  const shopSalesOre = input.shopSalesOre ?? null;
+  const rangeSalesOre = input.rangeSalesOre ?? null;
+  const vatOre = input.vatOre ?? null;
+  if (!Number.isSafeInteger(dayTotalOre) || dayTotalOre < 0 || dayTotalOre > MAX_DAY_TOTAL_ORE) throw new ValidationError("Dagens summa är ogiltig.");
+  if ((shopSalesOre === null) !== (rangeSalesOre === null)) throw new ValidationError("Fyll i både golfshopen och rangen, eller ingen av dem.");
+  if (shopSalesOre !== null && rangeSalesOre !== null && (shopSalesOre < 0 || rangeSalesOre < 0 || shopSalesOre + rangeSalesOre !== dayTotalOre)) {
+    throw new ValidationError("Golfshopen och rangen ska tillsammans vara dagens summa.");
+  }
+  if (vatOre !== null && (!Number.isSafeInteger(vatOre) || vatOre < 0 || vatOre > dayTotalOre)) throw new ValidationError("Momsen är ogiltig.");
+
+  const orig = await db.dailyClosing.findUnique({ where: { id: input.closingId } });
+  if (!orig) throw new NotFoundError("Dagsavslutet finns inte.");
+  const date = dbDateToString(orig.workDate);
+  const ext = orig.mimeType === "image/png" ? "png" : orig.mimeType === "image/webp" ? "webp" : "jpg";
+  const bytes = await storage.get(orig.storageKey).catch((e: unknown) => {
+    if ((e as { code?: string } | null)?.code === "ENOENT") throw new NotFoundError("Originalbilden finns inte i lagringen, så avslutet kan inte rättas.");
+    throw e;
+  });
+  const key = closingStorageKey(date, randomUUID(), ext);
+  await storage.put(key, bytes);
+  try {
+    return await db.$transaction(async (tx) => {
+      const closing = await tx.dailyClosing.create({
+        data: {
+          workDate: orig.workDate,
+          uploadedByEmployeeId: orig.uploadedByEmployeeId,
+          storageKey: key,
+          originalFilename: orig.originalFilename,
+          mimeType: orig.mimeType,
+          sizeBytes: orig.sizeBytes,
+          sha256: orig.sha256,
+          dayTotalOre,
+          shopSalesOre,
+          rangeSalesOre,
+          vatOre,
+          note: `${CORRECTION_PREFIX}${reason}`,
+          sharpnessScore: orig.sharpnessScore,
+          uploadedAt: now,
+        },
+      });
+      await writeAudit(tx, {
+        actorId: actor.id,
+        action: "DAILY_CLOSING_CORRECTED",
+        entityType: "DailyClosing",
+        entityId: closing.id,
+        before: { replacesId: orig.id, workDate: date, dayTotalOre: orig.dayTotalOre, shopSalesOre: orig.shopSalesOre, rangeSalesOre: orig.rangeSalesOre, vatOre: orig.vatOre },
+        after: { workDate: date, dayTotalOre, shopSalesOre, rangeSalesOre, vatOre },
+        metadata: { reason },
+      });
+      const submitter = await tx.employee.findUnique({ where: { id: orig.uploadedByEmployeeId }, select: { userId: true } });
+      if (submitter?.userId && submitter.userId !== actor.id) {
+        await notify(tx, {
+          userIds: [submitter.userId],
+          type: "DAILY_CLOSING_SUBMITTED",
+          title: `Admin har rättat ditt dagsavslut ${formatDayShort(date)}`,
+          body: `Ny summa: ${formatSek(dayTotalOre)}. Anledning: ${reason.slice(0, 150)}`,
+          linkPath: "/golfshop/dagsavslut",
+          entityType: "DailyClosing",
+          entityId: closing.id,
+        });
+      }
+      return { id: closing.id };
+    });
+  } catch (e) {
+    await storage.delete(key).catch(() => undefined);
+    throw e;
+  }
 }

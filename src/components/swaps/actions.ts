@@ -106,6 +106,11 @@ export async function decideSwapAction(formData: FormData): Promise<void> {
     message = e.message;
   }
   revalidatePath("/admin/passbyten");
+  // En godkänd ändringsbegäran ändrar inget av sig själv: ta Admin rakt till passet så att hen kan ändra det.
+  if (approve && !message) {
+    const req = await getDb().shiftSwapRequest.findUnique({ where: { id }, select: { kind: true, shiftId: true } });
+    if (req?.kind === "CHANGE") redirect(`/admin/schema/pass/${req.shiftId}?fran=andringsbegaran`);
+  }
   // Snabbgodkännande från listan: stanna kvar i listan så att man kan ta nästa direkt.
   if (text(formData, "back") === "list") redirect(`/admin/passbyten${message ? `?fel=${encodeURIComponent(message)}` : "?klart=1"}`);
   redirect(`/admin/passbyten/${id}${message ? `?fel=${encodeURIComponent(message)}` : "?klart=1"}`);
