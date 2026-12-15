@@ -46,6 +46,7 @@ DailyClosing, DailyClosingAssignment   (dagsavslut, kopplas till anställd och a
 | `MonthlyPayrollReport` / `PayrollReportLine` / `PayrollAdjustment` | Månadsrapport, fryst rad per pass (med namn) och justeringar efter godkännande. | time-pay |
 | `DailyClosing` / `DailyClosingAssignment` | Dagsavslutsbild (metadata, filen ligger i skyddad lagring) och vem som ansvarar en viss dag. | closing |
 | `Notification` | Notis per användare, läs/oläst. Länkar får bara vara interna sökvägar. | system |
+| `PushSubscription` | Pushprenumeration per enhet. `sessionId` kopplar den till inloggningen på enheten: raderas sessionen (utloggning, inaktivering, ny kod, lösenordsbyte, utgången session) raderas prenumerationen. Vid sidladdning kopplas en befintlig prenumeration på enheten till den aktuella sessionen, så push fortsätter efter en ny inloggning. | system |
 | `AuditLog` | Append-only revisionslogg. | system |
 
 Från specens modellista: `Role` är enumet `UserRole`, och `Employment` ingår i `Employee` (`status`, `employmentStartDate`,
@@ -90,7 +91,8 @@ Reglerna nedan upprätthålls av PostgreSQL oavsett vilken kod som skriver. De l
 
 | Regel | Mekanism |
 |---|---|
-| En person kan inte ha två överlappande pass (inställda undantas) | Exclusion constraint `Shift_no_overlap_per_employee` (`btree_gist`), `DEFERRABLE` så att byten kan göras atomiskt |
+| En anställning kan inte ha två överlappande pass (inställda undantas) | Exclusion constraint `Shift_no_overlap_per_employee` (`btree_gist`), `DEFERRABLE` så att byten kan göras atomiskt |
+| En PERSON kan inte ha överlappande pass i sina olika anställningar (golfshop och bollplockare med samma `userId`) | Constraint trigger `Shift_no_overlap_per_person` på `Shift` (transaktionslås per person), och `Employee_no_overlap_per_person` när en anställning kopplas till ett konto som redan har krockande pass. Migration `20261209100000_shift_no_overlap_per_person`, test i `tests/db/person-overlap.test.ts` |
 | Slut > start på pass | `CHECK` |
 | `originalEmployeeId` är oföränderlig | Trigger |
 | Högst en öppen byteförfrågan per pass | Partiellt unikt index |
