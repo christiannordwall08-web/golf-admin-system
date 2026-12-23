@@ -68,3 +68,11 @@ model AuditLog {
   @@index([actorId, createdAt])
   @@index([createdAt])
 }
+
+/// Uppladdade filer (dagsavslutsbilder, bollplockarfoton) när appen körs utan egen disk, t.ex. på Vercel
+/// (`STORAGE_DRIVER=database`). Innehållet är redan krypterat (AES-256-GCM) innan det sparas här.
+model StoredFile {
+  key       String   @id
+  bytes     Bytes
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+}

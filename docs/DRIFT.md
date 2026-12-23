@@ -133,3 +133,19 @@ Dessa är medvetet inte byggda, eftersom de kräver en extern tjänst, ett konto
 - Varje person slår på notiser per enhet under Mitt konto/Profil. På iPhone krävs iOS 16.4+ och att appen lagts till på hemskärmen.
 - Samma notiser som i appen skickas som push, strax efter att de skapats. In- och utklockningar skickas aldrig. Notiser som inte hann gå iväg (t.ex. vid omstart) skickas av den schemalagda kontrollen, men aldrig om de är äldre än en timme.
 - Servern skickar bara till kända push-tjänster (Apple, Google, Mozilla, Microsoft). Döda prenumerationer (svar 404/410) tas bort.
+
+## Gratis testdrift på Vercel (bara för utvecklarna)
+
+Medan bara utvecklarna använder systemet kan det köras gratis på Vercel (Hobby) med en gratis PostgreSQL från Neon.
+Hobby-planen är bara för icke-kommersiellt bruk: byt till en betald plan eller egen server innan anläggningen börjar
+använda systemet på riktigt.
+
+- **Filer:** Vercel har ingen egen disk. Sätt `STORAGE_DRIVER=database`, så sparas dagsavslutsbilder och foton
+  krypterade i tabellen `StoredFile` i stället för i `STORAGE_DIR`.
+- **Databas:** koppla Neon via Vercels Marketplace. Använd den **direkta** adressen (`DATABASE_URL_UNPOOLED`) även som
+  `DATABASE_URL`, eftersom appen skickar `TimeZone=UTC` vid uppkoppling, vilket poolern inte alltid tar emot.
+  `vercel.json` kör `prisma migrate deploy` vid varje bygge.
+- **Miljövariabler:** `DATABASE_URL`, `APP_URL`, `APP_SECRET`, `SWEEP_SECRET`, `STORAGE_DRIVER=database`.
+- **Begränsningar:** ett anrop till en Vercel-funktion får vara högst 4,5 MB. Bilderna förminskas i webbläsaren och
+  ryms, men en stor period-PDF av dagsavslut kan bli för stor. De schemalagda kontrollerna (punkt 5) körs bara när
+  någon öppnar sin panel om ingen extern cron anropar `/api/internal/sweeps`.
