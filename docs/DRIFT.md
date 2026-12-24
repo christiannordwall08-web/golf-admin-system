@@ -142,8 +142,9 @@ använda systemet på riktigt.
 
 - **Filer:** Vercel har ingen egen disk. Sätt `STORAGE_DRIVER=database`, så sparas dagsavslutsbilder och foton
   krypterade i tabellen `StoredFile` i stället för i `STORAGE_DIR`.
-- **Databas:** koppla Neon via Vercels Marketplace. Använd den **direkta** adressen (`DATABASE_URL_UNPOOLED`) även som
-  `DATABASE_URL`, eftersom appen skickar `TimeZone=UTC` vid uppkoppling, vilket poolern inte alltid tar emot.
+- **Databas:** koppla Neon via Vercels Marketplace (region Frankfurt, sätt funktionernas region till `fra1`). Appen använder
+  den **direkta** anslutningen (`DATABASE_URL_UNPOOLED`) när den finns, eftersom den skickar `TimeZone=UTC` vid
+  uppkoppling, vilket poolern inte alltid tar emot.
   `vercel.json` kör `prisma migrate deploy` vid varje bygge.
 - **Miljövariabler:** `DATABASE_URL`, `APP_URL`, `APP_SECRET`, `SWEEP_SECRET`, `STORAGE_DRIVER=database`.
 - **Begränsningar:** ett anrop till en Vercel-funktion får vara högst 4,5 MB. Bilderna förminskas i webbläsaren och
