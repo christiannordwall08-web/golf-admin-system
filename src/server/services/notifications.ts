@@ -44,6 +44,8 @@ export async function notify(db: DbClient, input: NotificationInput): Promise<nu
   });
   // Pushnotiser (om de är påslagna) skickas strax efter, när transaktionen är klar. Laddas här för att undvika cirkulär import.
   if (r.count > 0) void import("./push").then((m) => m.schedulePushDelivery()).catch(() => undefined);
+  // Mejl (om påslaget) för de få notistyper som mejlas, t.ex. nytt schema. Se services/email.ts.
+  if (r.count > 0) void import("./email").then((m) => m.scheduleEmailDelivery()).catch(() => undefined);
   return r.count;
 }
 

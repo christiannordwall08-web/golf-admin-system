@@ -129,7 +129,7 @@ I produktion bör databasanvändaren sakna `TRUNCATE`/`DROP`-rättigheter (appen
 - **Att bekräfta med revisor/dataskyddsansvarig:** lagringstider (löneunderlag omfattas normalt av bokföringslagens sjuåriga
   arkivering), rättslig grund, och särskilt integritetsreglerna för bollplockarnas incheckning (QR, foto och intyg, se BOLLPLOCKARE-INCHECKNING.md).
 - Inga tredjeparts-typsnitt eller externa skript laddas (inga externa anrop från webbläsaren). Externa mejlutskick är av
-  (`EMAIL_NOTIFICATIONS_ENABLED=false`) tills en leverantör uttryckligen konfigurerats.
+  (`EMAIL_NOTIFICATIONS_ENABLED=false`) tills en SMTP-server uttryckligen konfigurerats (docs/DRIFT.md). Bara nytt publicerat schema mejlas, utan passens tider i texten.
 
 ## Drift (förberedelse)
 

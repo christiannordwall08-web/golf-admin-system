@@ -23,16 +23,15 @@ export default async function LoginChoicePage({ searchParams }: { searchParams: 
   const preview = isDevPreviewEnabled();
 
   const options = [
-    { key: "ADMIN", href: preview ? "/dev/as/admin" : `/login/admin${suffix}`, icon: ShieldCheck, title: "Admin", text: "Personal, löner, scheman och rapporter för hela anläggningen." },
-    { key: "EMPLOYEE", href: `/login/anstalld${suffix}`, icon: Flag, title: "Anställd", text: "Ditt schema och dina timmar i golfshopen och/eller som bollplockare." },
+    { key: "EMPLOYEE", href: preview ? "/dev/as/alla" : `/login/anstalld${suffix}`, icon: Flag, title: "Anställd", text: "Golfshop eller bollplockare." },
+    { key: "ADMIN", href: preview ? "/dev/as/admin" : `/login/admin${suffix}`, icon: ShieldCheck, title: "Admin", text: "Personal, schema och lön." },
   ] as const;
 
   return (
     <main className="flex min-h-dvh items-center justify-center px-4 py-10">
       <div className="w-full max-w-2xl">
         <Brand className="mb-8 justify-center" />
-        <h1 className="mb-1 text-center text-2xl font-semibold tracking-tight">Hur vill du logga in?</h1>
-        <p className="mb-6 text-center text-sm text-ink-muted">Det finns två separata inloggningar.</p>
+        <h1 className="mb-6 text-center text-2xl font-semibold tracking-tight">Hur vill du logga in?</h1>
         <div className="grid gap-4 sm:grid-cols-2">
           {options.map((o) => (
             // Vanlig länk (inte next/link) när den startar en förhandsvisningssession: GET skapar en session och ska aldrig förhämtas.

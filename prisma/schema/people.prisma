@@ -25,6 +25,9 @@ model User {
   avatarUpdatedAt       DateTime? @db.Timestamptz(3)
   /// Får notis (och ser bilden direkt) när personalen skickar in ett dagsavslut. Gäller administratörer.
   receivesDailyClosings Boolean   @default(false)
+  operatingCostsCreated     OperatingCost[]       @relation("OperatingCostCreatedBy")
+  operatingCostsVoided      OperatingCost[]       @relation("OperatingCostVoidedBy")
+  statisticsSettingsUpdated StatisticsSetting[]   @relation("StatisticsSettingUpdatedBy")
   timeOffDecisions      TimeOffRequest[] @relation("TimeOffDecidedBy")
   timeRulesUpdates      TimeRules[]      @relation("TimeRulesUpdatedBy")
   bollplockareWitnessed BollplockareSession[] @relation("BollplockareWitness")

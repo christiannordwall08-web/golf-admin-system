@@ -25,6 +25,10 @@ export type ExportClosing = {
   uploadedAt: Date;
   employeeName: string;
   dayTotalOre: number;
+  /** Uppdelning och moms ur kvittot (null = inte angivet). Se DailyClosing i prisma/schema/closing.prisma. */
+  shopSalesOre: number | null;
+  rangeSalesOre: number | null;
+  vatOre: number | null;
   note: string | null;
   reviewed: boolean;
   reviewedByName: string | null;
@@ -38,7 +42,7 @@ export type ExportClosing = {
 export type ClosingsPeriodData = {
   period: ReportPeriod;
   closings: ExportClosing[];
-  days: { date: string; totalOre: number | null; closings: number; missing: boolean }[];
+  days: { date: string; totalOre: number | null; shopOre: number | null; rangeOre: number | null; vatOre: number | null; closings: number; missing: boolean }[];
   totalOre: number;
   missingDates: string[];
   blurryCount: number;
@@ -46,19 +50,19 @@ export type ClosingsPeriodData = {
 };
 
 const select = {
-  id: true, workDate: true, uploadedAt: true, dayTotalOre: true, note: true, status: true, sha256: true, storageKey: true, sharpnessScore: true,
+  id: true, workDate: true, uploadedAt: true, dayTotalOre: true, shopSalesOre: true, rangeSalesOre: true, vatOre: true, note: true, status: true, sha256: true, storageKey: true, sharpnessScore: true,
   uploadedBy: { select: { firstName: true, lastName: true, userId: true } },
   reviewedBy: { select: { name: true, email: true } },
 } as const;
 
 type Row = {
-  id: string; workDate: Date; uploadedAt: Date; dayTotalOre: number; note: string | null; status: "SUBMITTED" | "REVIEWED"; sha256: string; storageKey: string; sharpnessScore: number | null;
+  id: string; workDate: Date; uploadedAt: Date; dayTotalOre: number; shopSalesOre: number | null; rangeSalesOre: number | null; vatOre: number | null; note: string | null; status: "SUBMITTED" | "REVIEWED"; sha256: string; storageKey: string; sharpnessScore: number | null;
   uploadedBy: { firstName: string; lastName: string; userId: string | null }; reviewedBy: { name: string | null; email: string } | null;
 };
 
 function toExport(r: Row, superseded: boolean): ExportClosing {
   return {
-    id: r.id, workDate: dbDateToString(r.workDate), uploadedAt: r.uploadedAt, employeeName: fullName(r.uploadedBy), dayTotalOre: r.dayTotalOre, note: r.note,
+    id: r.id, workDate: dbDateToString(r.workDate), uploadedAt: r.uploadedAt, employeeName: fullName(r.uploadedBy), dayTotalOre: r.dayTotalOre, shopSalesOre: r.shopSalesOre, rangeSalesOre: r.rangeSalesOre, vatOre: r.vatOre, note: r.note,
     reviewed: r.status === "REVIEWED", reviewedByName: r.reviewedBy ? (r.reviewedBy.name ?? r.reviewedBy.email) : null, blurry: isBlurry(r.sharpnessScore),
     sha256: r.sha256, storageKey: r.storageKey, superseded,
   };
@@ -90,7 +94,7 @@ export async function getClosingsForPeriod(db: DbClient, actor: Actor, period: R
   const days = datesInPeriod(period).map((date) => {
     const of = closings.filter((c) => c.workDate === date);
     const latest = of.find((c) => !c.superseded);
-    return { date, totalOre: latest?.dayTotalOre ?? null, closings: of.length, missing: !latest && date < today && shiftDays.has(date) };
+    return { date, totalOre: latest?.dayTotalOre ?? null, shopOre: latest?.shopSalesOre ?? null, rangeOre: latest?.rangeSalesOre ?? null, vatOre: latest?.vatOre ?? null, closings: of.length, missing: !latest && date < today && shiftDays.has(date) };
   });
   return {
     period,

@@ -16,6 +16,12 @@ model DailyClosing {
   sha256               String
   /// Dagens summa i ören (en siffra som admin ser). Anges av den som skickar in avslutet.
   dayTotalOre          Int
+  /// Uppdelning av dagens summa ur kvittot (alla belopp i ören, inklusive moms). Valfria: avslut utan uppdelning räknas i totalen men inte per verksamhetsdel.
+  /// Golfshopens försäljning och rangens försäljning ska tillsammans vara dagens summa (kontrolleras när de anges).
+  shopSalesOre         Int?
+  rangeSalesOre        Int?
+  /// Moms som ingår i dagens summa (utgående moms enligt kvittot). Null = inte angiven. Utan den kan vinsten inte beräknas exakt.
+  vatOre               Int?
   /// Valfri kommentar från den som skickade in.
   note                 String?
   /// Skärpa mätt i webbläsaren (Laplace-varians, src/domain/image-sharpness.ts). Under gränsen märks avslutet "Kan vara suddig". Null = inte mätt.
@@ -43,4 +49,49 @@ model DailyClosingAssignment {
 
   responsible Employee @relation(fields: [responsibleEmployeeId], references: [id], onDelete: Restrict)
   assignedBy  User     @relation(fields: [assignedById], references: [id], onDelete: Restrict)
+}
+
+// =============================================================================
+// STATISTIK – kostnader som Admin registrerar (vinst = intäkter utan moms minus lönekostnad minus dessa) och säsongens datum.
+// =============================================================================
+
+enum OperatingCostKind {
+  /// Varuinköp (golfshopens varor, bollar m.m.).
+  PURCHASES
+  /// Övriga kostnader (hyra, el, underhåll, fast lön, arbetsgivaravgifter m.m.).
+  OTHER
+}
+
+/// En kostnadsrad per månad och verksamhetsdel (GOLFSHOP eller BOLLPLOCKARE = rangen). Belopp i ören EXKLUSIVE moms.
+/// Rader raderas aldrig: en felaktig rad stryks (`voidedAt`) och ersätts av en ny.
+model OperatingCost {
+  id          String            @id @default(cuid())
+  /// Första dagen i månaden kostnaden gäller (Stockholm-datum).
+  month       DateTime          @db.Date
+  category    WorkCategory
+  kind        OperatingCostKind
+  amountOre   Int
+  note        String?
+  createdById String
+  createdAt   DateTime          @default(now()) @db.Timestamptz(3)
+  voidedAt    DateTime?         @db.Timestamptz(3)
+  voidedById  String?
+
+  createdBy User  @relation("OperatingCostCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  voidedBy  User? @relation("OperatingCostVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+
+  @@index([month, category])
+}
+
+/// Säsongens första och sista dag (månad och dag, varje år). En enda rad (id "default"). Saknas raden gäller förvalet i src/domain/statistics.ts.
+model StatisticsSetting {
+  id               String   @id @default("default")
+  seasonStartMonth Int
+  seasonStartDay   Int
+  seasonEndMonth   Int
+  seasonEndDay     Int
+  updatedAt        DateTime @updatedAt @db.Timestamptz(3)
+  updatedById      String?
+
+  updatedBy User? @relation("StatisticsSettingUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
 }

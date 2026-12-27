@@ -27,7 +27,7 @@ export async function redeemLoginSlipAction(formData: FormData): Promise<void> {
     const { token: sessionToken, expiresAt } = await createSession(db, who.userId, "EMPLOYEE", { ipAddress: ip, userAgent: h.get("user-agent") });
     await setSessionCookie(sessionToken, expiresAt);
     if (key) loginLimiter.reset(key);
-    landing = homeFor("EMPLOYEE", primaryCategory(who.role, who.categories));
+    landing = homeFor("EMPLOYEE", primaryCategory(who.role, who.categories), who.categories);
   } catch (e) {
     if (!(e instanceof AppError)) throw e;
     if (key) loginLimiter.recordFailure(key, Date.now());

@@ -140,7 +140,7 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
   await setSessionCookie(token, expiresAt);
 
   // Startsida efter inloggningstyp och val. `next` får bara vara en intern sökväg som hör till inloggningen.
-  const home = workplace ? homeForWorkplace(workplace) : homeFor(result.context, primaryCategory(result.user.role, categories));
+  const home = workplace ? homeForWorkplace(workplace) : homeFor(result.context, primaryCategory(result.user.role, categories), categories);
   const next = safeInternalPath(parsed.data.next, home);
   // En pushnotis som öppnades utloggad (/notiser/<id>) får öppnas efter inloggningen: routen kontrollerar att notisen är ens egen.
   if (!isPathAllowedForContext(result.context, next) && !isNotificationOpenPath(next)) redirect(home);
