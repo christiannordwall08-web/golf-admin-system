@@ -12,6 +12,7 @@ import { deliverPendingPush, pushConfig, webPushSender } from "@/server/services
  * Schemalagda kontroller (påminnelser, uteblivna incheckningar, rensning av gamla foton och positioner). Hämtar även Golfshops tid från schemat. Anropas av en cron-tjänst:
  *   curl -X POST -H "Authorization: Bearer $SWEEP_SECRET" https://<adress>/api/internal/sweeps
  * Utan SWEEP_SECRET (minst 24 tecken) är vägen avstängd. Kontrollerna körs även när Admin eller bollplockare öppnar sin panel.
+ * Vercel Cron (vercel.json) anropar med GET och `Authorization: Bearer $CRON_SECRET`, så på Vercel ska CRON_SECRET ha samma värde som SWEEP_SECRET.
  */
 export async function POST(request: Request) {
   const secret = process.env.SWEEP_SECRET;
@@ -34,3 +35,6 @@ export async function POST(request: Request) {
   const push = config ? await deliverPendingPush(db, webPushSender(config)) : null;
   return Response.json({ ...result, scheduledTime, scheduleFlow, monthEnd, push }, { headers: { "Cache-Control": "no-store" } });
 }
+
+/** Vercel Cron skickar GET. Samma kontroll av hemligheten som POST. */
+export const GET = POST;

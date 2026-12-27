@@ -1,4 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "DATABASE_URL=${DATABASE_URL_UNPOOLED:-$DATABASE_URL} npx prisma migrate deploy && npm run build"
+  "buildCommand": "bash scripts/vercel-build.sh",
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "www.golfcenterdanderydpersonal.se" }],
+      "destination": "https://golfcenterdanderydpersonal.se/:path*",
+      "permanent": true
+    }
+  ],
+  "crons": [{ "path": "/api/internal/sweeps", "schedule": "17 3 * * *" }]
 }

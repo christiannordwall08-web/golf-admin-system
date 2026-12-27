@@ -145,8 +145,14 @@ använda systemet på riktigt.
 - **Databas:** koppla Neon via Vercels Marketplace (region Frankfurt, sätt funktionernas region till `fra1`). Appen använder
   den **direkta** anslutningen (`DATABASE_URL_UNPOOLED`) när den finns, eftersom den skickar `TimeZone=UTC` vid
   uppkoppling, vilket poolern inte alltid tar emot.
-  `vercel.json` kör `prisma migrate deploy` vid varje bygge.
-- **Miljövariabler:** `DATABASE_URL`, `APP_URL`, `APP_SECRET`, `SWEEP_SECRET`, `STORAGE_DRIVER=database`.
+  `scripts/vercel-build.sh` kör `prisma migrate deploy` vid produktionsbyggen. Förhandsvisningar (en per PR) kör
+  **inga** migrationer, eftersom de annars delar den riktiga databasen. Slå på Neons databasgrenar per förhandsvisning
+  i integrationen och sätt `PREVIEW_DB_ISOLATED=true` för Preview, så får varje PR en egen databas med migrationer.
+- **Miljövariabler:** `DATABASE_URL`, `APP_URL`, `APP_SECRET`, `SWEEP_SECRET`, `CRON_SECRET` (samma värde som
+  `SWEEP_SECRET`), `STORAGE_DRIVER=database`.
+- **Schemalagda kontroller:** `vercel.json` anropar `/api/internal/sweeps` en gång per dygn (03:17 UTC, det tätaste
+  Hobby tillåter). Vill ni ha tätare, låt en gratis extern cron göra `POST` med `Authorization: Bearer $SWEEP_SECRET`.
+- **Domän:** `www.` skickas vidare till adressen utan `www.` (`redirects` i `vercel.json`).
 - **Begränsningar:** ett anrop till en Vercel-funktion får vara högst 4,5 MB. Bilderna förminskas i webbläsaren och
   ryms, men en stor period-PDF av dagsavslut kan bli för stor. De schemalagda kontrollerna (punkt 5) körs bara när
-  någon öppnar sin panel om ingen extern cron anropar `/api/internal/sweeps`.
+  någon öppnar sin panel och vid den dagliga körningen.
