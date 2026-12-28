@@ -2,9 +2,8 @@ import { ArrowLeftRight } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { ConfirmSubmitButton } from "@/components/ui/confirm-submit-button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
@@ -14,7 +13,7 @@ import { dbDateToString, formatDateLong, formatDateShort, formatTime, localToIns
 import { getDb } from "@/server/db";
 import type { Actor } from "@/server/services/pay-rates";
 import { type SwapRow, getSwapDetail, listColleagueShifts, listColleagues, listMySwaps, shiftTimeLabel } from "@/server/services/swaps";
-import { cancelSwapAction, decideSwapAction, messageSwapAction, respondSwapAction } from "./actions";
+import { CancelForm, DecideForm, MessageForm, RespondForm } from "./detail-forms";
 import { NewSwapForm } from "./new-swap-form";
 
 const STATUS: Record<SwapRow["status"], { tone: "warning" | "info" | "success" | "danger" | "neutral"; text: string }> = {
@@ -40,7 +39,7 @@ function statusExplanation(r: SwapRow, canRespond: boolean): string {
     case "AWAITING_ADMIN":
       return r.kind === "CHANGE" ? "Väntar på att Admin avgör." : `${r.colleague ?? "En kollega"} har tackat ja. Nu väntar det på att Admin godkänner. Passen ändras först då.`;
     case "APPROVED":
-      return r.kind === "CHANGE" ? "Admin har godkänt ändringsbegäran." : "Godkänt av admin. Schemat är uppdaterat.";
+      return r.kind === "CHANGE" ? "Admin har godkänt ändringsbegäran." : "Godkänt av Admin. Schemat är uppdaterat.";
     case "DECLINED_BY_COLLEAGUE":
       return `${r.colleague ?? "Kollegan"} kunde inte. Passet är kvar hos ${r.requester}.`;
     case "DENIED":
@@ -136,6 +135,7 @@ export async function SwapDetailPage({ actor, id, category, backHref, admin = fa
       <Link href={backHref} className="text-sm text-brand-700 hover:underline">← Alla passbyten</Link>
       <PageHeader title={admin ? `${r.requester} ${r.kind === "EXCHANGE" ? "vill byta pass" : r.kind === "CHANGE" ? "vill ändra ett pass" : "vill lämna ett pass"}` : KIND[r.kind]} description={`${r.requester} · ${day(r.shiftDate)}${r.counterDate ? ` ↔ ${day(r.counterDate)}` : ""}`} actions={<SwapStatusBadge status={r.status} />} />
       {notice ? <Notice tone={notice.tone} className="mb-4">{notice.text}</Notice> : null}
+      {d.warnings.map((w) => <Notice key={w} tone="warning" className="mb-4">{w} Kontrollera innan du godkänner.</Notice>)}
       <Notice tone={r.status === "APPROVED" ? "success" : r.status === "DENIED" || r.status === "DECLINED_BY_COLLEAGUE" ? "danger" : "info"} className="mb-4">{statusExplanation(r, d.canRespond)}</Notice>
       <Card className="mb-4">
         <CardContent className="flex flex-col gap-3 p-5 text-sm">
@@ -168,29 +168,14 @@ export async function SwapDetailPage({ actor, id, category, backHref, admin = fa
               ? `${r.requester} vill byta: du tar ${day(r.shiftDate)} (${r.shiftTime}) och ${r.requester} tar ditt pass ${day(r.counterDate)} (${r.counterTime}). Går det bra?`
               : `Kan du ta ${genitive(r.requester)} pass ${day(r.shiftDate)} (${r.shiftTime})?`}
           </p>
-          <form action={respondSwapAction} className="flex flex-col gap-3">
-            <input type="hidden" name="id" value={id} /><input type="hidden" name="category" value={cat} />
-            <input name="comment" maxLength={500} placeholder="Valfri kommentar" className="h-10 rounded-lg border border-line bg-white px-3 text-sm" />
-            <p className="text-xs text-ink-muted">Passen ändras först när Admin har godkänt.</p>
-            <div className="grid grid-cols-2 gap-3">
-              <Button type="submit" name="decision" value="accept" size="lg">{r.kind === "EXCHANGE" ? "Ja, vi byter" : "Ja, jag tar det"}</Button>
-              <Button type="submit" name="decision" value="decline" variant="secondary" size="lg">Nej</Button>
-            </div>
-          </form>
+          <RespondForm id={id} category={cat} exchange={r.kind === "EXCHANGE"} />
         </CardContent></Card>
       ) : null}
 
       {d.canDecide ? (
         <Card className="mb-4 border-brand-200"><CardContent className="p-4">
           <p className="mb-3 text-sm font-semibold">Beslut</p>
-          <form action={decideSwapAction} className="flex flex-col gap-3">
-            <input type="hidden" name="id" value={id} />
-            <input name="comment" maxLength={500} placeholder="Kommentar (krävs om du nekar)" className="h-10 rounded-lg border border-line bg-white px-3 text-sm" />
-            <div className="flex gap-3">
-              <Button type="submit" name="decision" value="approve">Godkänn</Button>
-              <Button type="submit" name="decision" value="deny" variant="danger">Neka</Button>
-            </div>
-          </form>
+          <DecideForm id={id} />
         </CardContent></Card>
       ) : null}
 
@@ -201,26 +186,19 @@ export async function SwapDetailPage({ actor, id, category, backHref, admin = fa
         <ul className="divide-y divide-line">
           {d.messages.map((m) => (
             <li key={m.id} className="px-4 py-2.5 text-sm">
-              <p className="text-xs text-ink-muted">{m.author}{m.isAdmin ? " (admin)" : ""} · {formatDateShort(m.at)} {formatTime(m.at)}</p>
+              <p className="text-xs text-ink-muted">{m.author}{m.isAdmin ? " (Admin)" : ""} · {formatDateShort(m.at)} {formatTime(m.at)}</p>
               <p>{m.body}</p>
             </li>
           ))}
         </ul>
         {["AWAITING_COLLEAGUE", "AWAITING_ADMIN"].includes(r.status) ? (
-          <form action={messageSwapAction} className="flex gap-2 border-t border-line p-3">
-            <input type="hidden" name="id" value={id} /><input type="hidden" name="back" value={admin ? `/admin/passbyten/${id}` : `${backHref}/${id}`} />
-            <input name="body" required maxLength={500} placeholder="Skriv ett meddelande" aria-label="Meddelande" className="h-10 flex-1 rounded-lg border border-line bg-white px-3 text-sm" />
-            <Button type="submit" variant="secondary">Skicka</Button>
-          </form>
+          <MessageForm id={id} back={admin ? `/admin/passbyten/${id}` : `${backHref}/${id}`} />
         ) : null}
       </CardContent></Card>
       ) : null}
 
       {d.canCancel ? (
-        <form action={cancelSwapAction}>
-          <input type="hidden" name="id" value={id} /><input type="hidden" name="category" value={cat} />
-          <ConfirmSubmitButton variant="ghost" confirmText="Avbryta förfrågan? Kollegan och Admin får veta det." pendingText="Avbryter…">Avbryt förfrågan</ConfirmSubmitButton>
-        </form>
+        <CancelForm id={id} category={cat} />
       ) : null}
     </div>
   );

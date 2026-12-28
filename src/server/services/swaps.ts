@@ -7,7 +7,7 @@ import type { DbClient, PrismaClient } from "@/server/db-client";
 import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { fullName } from "@/server/queries/mappers";
 import { adminUserIds, notify } from "./notifications";
-import { eligibleRecipients, getSchedulingSettings } from "./open-shifts";
+import { eligibleRecipients, getSchedulingSettings, isOnLeave } from "./open-shifts";
 import type { Actor } from "./pay-rates";
 import { overlappingShifts } from "./shifts";
 
@@ -99,11 +99,14 @@ export async function createSwapRequest(db: PrismaClient, actor: Actor, input: C
     const colleague = await db.employee.findUnique({ where: { id: proposedEmployeeId }, select: { id: true, category: true, status: true, userId: true } });
     if (!colleague || colleague.category !== shift.category) throw new ValidationError("Kollegan måste tillhöra samma grupp.");
     if (colleague.status !== "ACTIVE") throw new ValidationError("Kollegan är inte aktiv.");
-    if (!colleague.userId) throw new ValidationError("Kollegan har ingen inloggning än och kan inte svara. Be admin skapa ett konto.");
+    if (!colleague.userId) throw new ValidationError("Kollegan har ingen inloggning än och kan inte svara. Be Admin skapa ett konto.");
     if (colleague.id === me.id) throw new ValidationError("Du kan inte byta med dig själv.");
     // Kollegan får inte bli dubbelbokad av bytet.
     const clash = (await overlappingShifts(db, colleague.id, shift.startsAt, shift.endsAt)).filter((s) => s.workStatus !== "CANCELLED" && s.id !== counter?.id);
     if (clash.length > 0) throw new ValidationError("Kollegan har redan ett pass som krockar med det här.");
+    // Samma regel som för lediga pass: den som har ledighet den dagen kan inte få passet.
+    if (await isOnLeave(db, colleague.id, shift.localDate)) throw new ValidationError("Kollegan har ledighet den dagen och kan inte ta passet.");
+    if (counter && (await isOnLeave(db, me.id, counter.localDate))) throw new ValidationError("Du har ledighet den dagen kollegans pass ligger och kan inte ta det.");
   }
 
   const status = input.kind === "CHANGE" ? "AWAITING_ADMIN" : "AWAITING_COLLEAGUE";
@@ -305,6 +308,17 @@ export async function decideSwap(db: PrismaClient, actor: Actor, requestId: stri
 
 type LoadedRequest = Awaited<ReturnType<typeof loadRequest>>;
 
+/** Varningar om ledighet: kollegan som tar passet, eller (vid dagsbyte) den som frågade, har ledighet den dagen. */
+async function swapLeaveWarnings(db: DbClient, r: LoadedRequest): Promise<string[]> {
+  const out: string[] = [];
+  if (r.kind === "CHANGE" || !r.proposedEmployee) return out;
+  if (await isOnLeave(db, r.proposedEmployee.id, r.shift.localDate)) out.push(`${fullName(r.proposedEmployee)} har ledighet (ansökt eller godkänd) den dag passet ligger.`);
+  if (r.kind === "EXCHANGE" && r.counterShift && (await isOnLeave(db, r.requesterId, r.counterShift.localDate))) {
+    out.push(`${fullName(r.requester)} har ledighet (ansökt eller godkänd) den dag kollegans pass ligger.`);
+  }
+  return out;
+}
+
 /**
  * Byte av ansvarig person: kontrollera allt igen och byt ansvarig atomiskt. Används både när Admin godkänner och vid
  * automatiskt godkännande, så reglerna är exakt desamma. `deciderUserId` = Admin, eller null när systemet godkänner.
@@ -337,6 +351,11 @@ async function applySwapApproval(
     return issues.filter((i) => i.code === "OVERLAP");
   };
   if (colleague.status !== "ACTIVE") throw new ValidationError("Kollegan är inte aktiv.");
+  // Ledighet hindrar aldrig Admin (som ser en varning på förfrågan), men ett automatiskt godkännande sker inte då.
+  if (auto) {
+    const leave = await swapLeaveWarnings(db, r);
+    if (leave.length > 0) throw new ValidationError(leave.join(" "));
+  }
   const ignore = [r.shiftId, ...(exchange ? [exchange.id] : [])];
   if ((await checkOverlap(colleague.id, r.shift, ignore)).length) throw new ConflictError("Kollegan har fått ett krockande pass sedan förfrågan.");
   if (exchange && (await checkOverlap(r.requesterId, exchange, ignore)).length) throw new ConflictError("Den som frågade har fått ett krockande pass sedan förfrågan.");
@@ -460,6 +479,8 @@ export async function getSwapDetail(db: DbClient, actor: Actor, id: string) {
     canRespond: r.status === "AWAITING_COLLEAGUE" && toRow(r as unknown as RowRecord, actor.id).needsMyAnswer,
     canCancel: OPEN_STATUSES.includes(r.status as OpenStatus) && r.requester.userId === actor.id,
     canDecide: isAdmin && r.status === "AWAITING_ADMIN" && can(actor.role, "swap:decide"),
+    /** Bara för Admin inför beslutet: t.ex. att den som tar passet har ledighet den dagen. */
+    warnings: isAdmin && r.status === "AWAITING_ADMIN" ? await swapLeaveWarnings(db, r) : [],
   };
 }
 

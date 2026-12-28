@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { dateStringToDbDate } from "@/domain/time";
 import { ForbiddenError, NotFoundError } from "@/server/errors";
-import { getAdminDashboard } from "@/server/queries/dashboard";
+import { getAdminDashboard, getAdminRequestCounts } from "@/server/queries/dashboard";
 import { getPersonnelOverview } from "@/server/queries/personnel";
 import { getEmployeeProfile } from "@/server/queries/profile";
 import { getScheduleMonth } from "@/server/queries/schedule";
@@ -158,6 +158,18 @@ describe("Schema (Admin): hela schemat med namn vid varje pass", () => {
     expect((await getScheduleMonth(db, admin, { ...ym, now: NOW }))[0].publicationStatus).toBe("DRAFT");
   });
 
+  it("inställda utkast (× i planeringen) visas inte, inställda publicerade pass finns kvar", async () => {
+    const { admin, erik, lisa, shift } = await world();
+    await shift(erik, "2026-11-28", "09:00", "13:00", { publicationStatus: "DRAFT", workStatus: "CANCELLED" });
+    await shift(lisa, "2026-11-28", "09:00", "13:00", { workStatus: "CANCELLED" });
+    await shift(lisa, "2026-11-29", "09:00", "13:00", { publicationStatus: "DRAFT" });
+    const rows = await getScheduleMonth(db, admin, { ...ym, now: NOW });
+    expect(rows.map((r) => [r.employeeName, r.publicationStatus, r.workStatus])).toEqual([
+      ["Lisa Svensson", "PUBLISHED", "CANCELLED"],
+      ["Lisa Svensson", "DRAFT", "SCHEDULED"],
+    ]);
+  });
+
   it("SÄKERHET: personal får inte läsa hela schemat", async () => {
     const { erik } = await world();
     await expect(getScheduleMonth(db, { id: erik.user!.id, role: "GOLFSHOP" }, { ...ym, now: NOW })).rejects.toBeInstanceOf(ForbiddenError);
@@ -180,11 +192,50 @@ describe("Adminöversikt: bara riktiga siffror", () => {
       ["Erik Andersson", "ONGOING"],
       ["Lisa Svensson", "UPCOMING"],
     ]);
-    expect(d.actions).toEqual({ pendingApprovals: 1, draftShifts: 1, openSwapRequests: 0 });
+    expect(d.actions).toEqual({ pendingApprovals: 1, draftShifts: 1, firstDraft: { year: 2026, month: 11, category: "GOLFSHOP" }, openSwapRequests: 0, openShiftsToAssign: 0 });
     expect(d.approvedMinutes).toBe(0);
     expect(d.monthTotals.completedMinutes).toBe(240);
-    // Kommande = startar efter nu: Lisa senare idag, Erik 28:e, Lisa 29:e. Pågående och avslutade räknas inte.
-    expect(d.upcoming).toHaveLength(3);
+    // Kommande = publicerade som startar efter nu: Lisa senare idag och Erik 28:e. Pågående, avslutade och utkast (Lisa 29:e) räknas inte.
+    expect(d.upcoming).toHaveLength(2);
+  });
+
+  it("Att göra: bara passbyten som väntar på Admin, lediga pass med anmälningar, och länk till månaden med det första utkastet", async () => {
+    const { admin, adminUser, erik, lisa, shift } = await world();
+    const a = await shift(erik, "2026-11-26", "09:00", "13:00");
+    const b = await shift(lisa, "2026-11-27", "09:00", "13:00");
+    await shift(erik, "2026-11-24", "15:00", "17:00", { publicationStatus: "DRAFT" }); // utkast idag: syns inte som "arbetar idag"
+    await shift(lisa, "2026-12-05", "09:00", "13:00", { publicationStatus: "DRAFT" });
+    await db.shiftSwapRequest.create({ data: { shiftId: a.id, requesterId: erik.employee.id, kind: "OPEN", reason: "Tandläkare", status: "AWAITING_COLLEAGUE", shiftVersionAtRequest: 1 } });
+    await db.shiftSwapRequest.create({ data: { shiftId: b.id, requesterId: lisa.employee.id, proposedEmployeeId: erik.employee.id, kind: "DIRECT", reason: "Resa", status: "AWAITING_ADMIN", shiftVersionAtRequest: 1 } });
+    const at = (t: string) => new Date(`2026-11-30T${t}:00Z`);
+    const withClaim = await db.openShift.create({ data: { category: "GOLFSHOP", startsAt: at("10:00"), endsAt: at("14:00"), localDate: dateStringToDbDate("2026-11-30"), autoAssign: false, createdById: adminUser.id } });
+    await db.openShiftClaim.create({ data: { openShiftId: withClaim.id, employeeId: lisa.employee.id } });
+    await db.openShift.create({ data: { category: "GOLFSHOP", startsAt: at("15:00"), endsAt: at("18:00"), localDate: dateStringToDbDate("2026-11-30"), autoAssign: false, createdById: adminUser.id } }); // ingen anmälan
+
+    const d = await getAdminDashboard(db, admin, NOW);
+    expect(d.actions.openSwapRequests).toBe(1);
+    expect(d.actions.openShiftsToAssign).toBe(1);
+    expect(d.actions.draftShifts).toBe(2);
+    expect(d.actions.firstDraft).toEqual({ year: 2026, month: 11, category: "GOLFSHOP" });
+    expect(d.today).toHaveLength(0);
+    expect(d.upcoming.every((s) => s.publicationStatus === "PUBLISHED")).toBe(true);
+  });
+
+  it("Flikarnas räknare: passbyten och ledighet som väntar på Admin (inte kollegans svar, inte passerad ledighet)", async () => {
+    const { admin, erik, lisa, shift } = await world();
+    const a = await shift(erik, "2026-11-26", "09:00", "13:00");
+    const b = await shift(lisa, "2026-11-27", "09:00", "13:00");
+    await db.shiftSwapRequest.create({ data: { shiftId: a.id, requesterId: erik.employee.id, kind: "OPEN", reason: "Tandläkare", status: "AWAITING_COLLEAGUE", shiftVersionAtRequest: 1 } });
+    await db.shiftSwapRequest.create({ data: { shiftId: b.id, requesterId: lisa.employee.id, proposedEmployeeId: erik.employee.id, kind: "DIRECT", reason: "Resa", status: "AWAITING_ADMIN", shiftVersionAtRequest: 1 } });
+    const leave = (employeeId: string, start: string, end: string, status: "PENDING" | "APPROVED" = "PENDING") =>
+      db.timeOffRequest.create({ data: { employeeId, kind: "VACATION", startDate: dateStringToDbDate(start), endDate: dateStringToDbDate(end), status } });
+    await leave(erik.employee.id, "2026-12-01", "2026-12-03"); // väntar
+    await leave(lisa.employee.id, "2026-11-20", "2026-11-24"); // slutar idag: väntar fortfarande
+    await leave(lisa.employee.id, "2026-11-10", "2026-11-12"); // passerad: räknas inte
+    await leave(erik.employee.id, "2026-12-10", "2026-12-11", "APPROVED"); // redan beslutad
+
+    expect(await getAdminRequestCounts(db, admin, NOW)).toEqual({ swaps: 1, timeOff: 2 });
+    await expect(getAdminRequestCounts(db, { id: erik.user!.id, role: "GOLFSHOP" }, NOW)).rejects.toBeInstanceOf(ForbiddenError);
   });
 
   it("SÄKERHET: personal får inte läsa adminöversikten", async () => {
@@ -251,6 +302,34 @@ describe("Anställd: bara mina egna pass och timmar", () => {
     expect((await getMyMonth(db, actor, input)).estimatedCompensationOre).toBeNull();
     await db.employee.update({ where: { id: erik.employee.id }, data: { showEarningsToEmployee: true } });
     expect((await getMyMonth(db, actor, input)).estimatedCompensationOre).toBe(56_000);
+  });
+
+  it("Mina timmar: 'Jobbat hittills' och överslaget bygger på tidsregistreringen (rast avdragen, extra tid med), schemat bara utan registrering", async () => {
+    const { adminUser, erik, shift } = await world();
+    await db.employee.update({ where: { id: erik.employee.id }, data: { showEarningsToEmployee: true } });
+    const long = await shift(erik, "2026-11-03", "09:00", "17:00"); // 8 h i schemat, 30 min rast
+    const extra = await shift(erik, "2026-11-04", "11:00", "15:00"); // 4 h + 30 min godkänd extra tid
+    await shift(erik, "2026-11-05", "11:00", "15:00"); // genomfört, ingen registrering än: schemats 4 h
+    await shift(erik, "2026-11-27", "11:00", "15:00"); // framtida: kvar att jobba
+    const entry = (s: typeof long, date: string, data: { registeredMinutes: number; unpaidBreakMinutes?: number; overtimeMinutes?: number; approvedMinutes?: number }) =>
+      db.workTimeEntry.create({
+        data: {
+          shiftId: s.id, employeeId: erik.employee.id, workDate: dateStringToDbDate(date), category: "GOLFSHOP", source: "SCHEDULE",
+          status: data.approvedMinutes === undefined ? "PRELIMINARY" : "APPROVED", scheduledStartsAt: s.startsAt, scheduledEndsAt: s.endsAt,
+          scheduledMinutes: Math.round((s.endsAt.getTime() - s.startsAt.getTime()) / 60_000), registeredStartsAt: s.startsAt, registeredEndsAt: s.endsAt,
+          registeredMinutes: data.registeredMinutes, unpaidBreakMinutes: data.unpaidBreakMinutes ?? 0, overtimeMinutes: data.overtimeMinutes ?? 0,
+          approvedMinutes: data.approvedMinutes ?? null, ...(data.approvedMinutes === undefined ? {} : { approvedAt: NOW, approvedById: adminUser.id }),
+        },
+      });
+    await entry(long, "2026-11-03", { registeredMinutes: 450, unpaidBreakMinutes: 30 });
+    await entry(extra, "2026-11-04", { registeredMinutes: 270, overtimeMinutes: 30, approvedMinutes: 270 });
+
+    const my = await getMyMonth(db, { id: erik.user!.id, role: "GOLFSHOP" }, { userId: erik.user!.id, employeeId: erik.employee.id, ...ym, now: NOW });
+    expect(my.worked).toEqual({ minutes: 450 + 270 + 240, count: 3 });
+    expect(my.summary.remainingMinutes).toBe(240); // framtiden är fortfarande schemat
+    expect(my.approvedMinutes).toBe(270);
+    // 16 h × 140 kr (timlönen 140 kr gäller hela året)
+    expect(my.estimatedCompensationOre).toBe(16 * 14_000);
   });
 
   it("en admin som också jobbar ser sin anställning i anställdvyn, men inget om andra", async () => {

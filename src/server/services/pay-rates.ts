@@ -1,6 +1,6 @@
-import { type RatePeriod, PayRateError, planRateChange, resolveRateForDate } from "@/domain/pay-rates";
+import { type RatePeriod, PayRateError, firstLockedMonthCovered, planRateChange, resolveRateForDate } from "@/domain/pay-rates";
 import { type UserRole, can } from "@/domain/roles";
-import { dateStringToDbDate, dbDateToString } from "@/domain/time";
+import { dateStringToDbDate, dbDateToString, formatMonthYear } from "@/domain/time";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
@@ -41,14 +41,20 @@ export async function getRateForWorkDate(
 }
 
 /**
- * Sätter ny timlön från ett visst datum. Endast Admin. Stänger nuvarande period och öppnar
- * en ny – historiska perioder (och därmed redan arbetade pass) påverkas aldrig.
+ * Sätter ny timlön från ett visst datum. Endast Admin. Stänger nuvarande period och öppnar en ny – historiska perioder påverkas aldrig.
+ *
+ * Regler för tid som redan hanterats:
+ *  - En ny timlön får inte gälla i en LÅST månad (den gäller tills vidare, så ingen låst månad från och med datumet får finnas).
+ *    Fel i en låst månad rättas med en justering.
+ *  - Redan GODKÄND tid behåller timlönen från godkännandet (`payRateId`, se `rateForApprovedWork`). Den nya timlönen gäller tid som
+ *    godkänns efter ändringen. Antalet sådana pass från datumet returneras (`approvedEntriesKeepRate`) så att Admin kan få besked;
+ *    ska de få den nya timlönen korrigeras passen (en korrigering godkänner på nytt med timlönen som gäller då).
  */
 export async function changeHourlyRate(
   db: PrismaClient,
   actor: Actor,
   input: { employeeId: string; hourlyRateOre: number; effectiveFrom: string; reason?: string },
-): Promise<{ payRateId: string }> {
+): Promise<{ payRateId: string; approvedEntriesKeepRate: number }> {
   if (!can(actor.role, "payrates:write")) throw new ForbiddenError("Endast Admin får ändra timlön.");
 
   return db.$transaction(async (tx) => {
@@ -63,6 +69,23 @@ export async function changeHourlyRate(
       if (e instanceof PayRateError) throw new ValidationError(e.message);
       throw e;
     }
+
+    const locked = await tx.monthlyPayrollReport.findMany({ where: { status: "LOCKED" }, select: { year: true, month: true } });
+    let hit: string | null;
+    try {
+      hit = firstLockedMonthCovered(input.effectiveFrom, locked);
+    } catch (e) {
+      if (e instanceof PayRateError) throw new ValidationError(e.message);
+      throw e;
+    }
+    if (hit) {
+      throw new ValidationError(
+        `${formatMonthYear(Number(hit.slice(0, 4)), Number(hit.slice(5, 7)))} är stängd för lön. En ny timlön kan bara gälla från en öppen månad; rätta låsta månader med en justering.`,
+      );
+    }
+    const approvedEntriesKeepRate = await tx.workTimeEntry.count({
+      where: { employeeId: employee.id, status: { in: ["APPROVED", "CORRECTED"] }, workDate: { gte: dateStringToDbDate(plan.insert.validFrom) } },
+    });
 
     // Ordning är viktig: stäng nuvarande period innan den nya läggs in (överlappsskydd i databasen).
     if (plan.close) {
@@ -89,8 +112,8 @@ export async function changeHourlyRate(
       entityId: employee.id,
       before: previous ? { hourlyRateOre: previous.hourlyRateOre, validFrom: previous.validFrom } : undefined,
       after: { hourlyRateOre: created.hourlyRateOre, validFrom: plan.insert.validFrom },
-      metadata: input.reason ? { reason: input.reason } : undefined,
+      metadata: { ...(input.reason ? { reason: input.reason } : {}), ...(approvedEntriesKeepRate > 0 ? { approvedEntriesKeepRate } : {}) },
     });
-    return { payRateId: created.id };
+    return { payRateId: created.id, approvedEntriesKeepRate };
   });
 }

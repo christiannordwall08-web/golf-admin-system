@@ -5,7 +5,7 @@ import { getPersonnelOverview } from "@/server/queries/personnel";
 import { getEmployeeProfile } from "@/server/queries/profile";
 import { getScheduleMonth } from "@/server/queries/schedule";
 import { type ScheduleImportInput, importSchedule } from "@/server/schedule-import";
-import { resetDb, testDb } from "./helpers";
+import { makeAdmin, resetDb, testDb } from "./helpers";
 
 const db = testDb();
 // Tisdag 24 nov 2026 kl 16.40 svensk tid.
@@ -319,3 +319,27 @@ const MIXED_FOR_HOURLY: ScheduleImportInput = {
   employees: [{ firstName: "Pia", hourlyRateKr: 150, rateFrom: "2026-01-01" }],
   shifts: [{ employee: "Pia", date: "2026-11-07", from: "11:00", to: "15:00" }],
 };
+
+describe("importSchedule – bollplockare får pass utan fast sluttid, som i schemat", () => {
+  it("skapar openEnded-pass från tidigaste incheckning; en stängd dag hoppas över; incheckningen hittar passet", async () => {
+    const { getRangeDay } = await import("@/modules/bollplockare/server/settings");
+    const { openEndedWindow } = await import("@/modules/bollplockare/domain/range-time");
+    const { findCurrentShift } = await import("@/modules/bollplockare/server/clock");
+    const someone = await makeAdmin(db);
+    await db.bollplockareDayOverride.create({ data: { date: new Date("2026-11-26T00:00:00Z"), isClosed: true, createdById: someone.id } });
+    const r = await importSchedule(db, {
+      category: "BOLLPLOCKARE",
+      employees: [{ firstName: "Pia", hourlyRateKr: 140, rateFrom: "2026-01-01" }],
+      shifts: [
+        { employee: "Pia", date: "2026-11-24", from: "19:00", to: "21:00" },
+        { employee: "Pia", date: "2026-11-26", from: "19:00", to: "21:00" }, // rangen stängd
+      ],
+    });
+    expect([r.shiftsCreated, r.shiftsSkipped]).toEqual([1, 1]);
+    expect(r.warnings.some((w) => w.includes("2026-11-26"))).toBe(true);
+    const shift = await db.shift.findFirstOrThrow({ where: { category: "BOLLPLOCKARE" } });
+    const window = openEndedWindow(await getRangeDay(db, "2026-11-24"))!;
+    expect([shift.openEnded, shift.startsAt, shift.endsAt]).toEqual([true, window.startsAt, window.endsAt]);
+    expect(await findCurrentShift(db, shift.assignedEmployeeId, new Date(window.startsAt.getTime() + 60_000))).not.toBeNull();
+  });
+});

@@ -3,9 +3,12 @@ import { monthParam, shiftMonth } from "@/domain/calendar";
 import {
   MAX_CLOSING_IMAGE_BYTES,
   MAX_DAY_TOTAL_ORE,
+  HEIC_MESSAGE,
   closingStorageKey,
   detectImage,
   isAllowedClosingDate,
+  isHeic,
+  sanitizeJpeg,
 } from "@/domain/daily-closing";
 import { isBlurry } from "@/domain/image-sharpness";
 import { formatSek } from "@/domain/money";
@@ -77,17 +80,24 @@ export async function submitDailyClosing(
 
   if (input.bytes.length === 0) throw new ValidationError("Välj en bild att skicka in.");
   if (input.bytes.length > MAX_CLOSING_IMAGE_BYTES) throw new ValidationError("Bilden är för stor (högst 10 MB).");
+  if (isHeic(input.bytes)) throw new ValidationError(HEIC_MESSAGE);
   const kind = detectImage(input.bytes);
-  if (!kind) throw new ValidationError("Filen är ingen bild som kan användas. Skicka en foto (JPEG, PNG eller WebP).");
+  if (!kind) throw new ValidationError("Filen är ingen bild som kan användas. Skicka ett foto (JPEG, PNG eller WebP).");
+  // Plats, telefonmodell och annan metadata tas bort innan bilden sparas (och därmed innan den kan hamna i en export).
+  const bytes = kind.mime === "image/jpeg" ? sanitizeJpeg(input.bytes) : input.bytes;
+  if (!bytes) throw new ValidationError("Bilden gick inte att läsa. Ta en ny bild.");
 
-  const sha256 = createHash("sha256").update(input.bytes).digest("hex");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
   const workDate = dateStringToDbDate(input.workDate);
-  if (await db.dailyClosing.findFirst({ where: { workDate, sha256 }, select: { id: true } })) {
-    throw new ValidationError("Den här bilden har redan skickats in för dagen.");
+  // Samma bild med samma summa är en dubblett. Samma bild med en annan summa är en rättelse av en felskriven summa.
+  const sameImage = await db.dailyClosing.findMany({ where: { workDate, sha256 }, select: { id: true, dayTotalOre: true } });
+  if (sameImage.some((c) => c.dayTotalOre === input.dayTotalOre)) {
+    throw new ValidationError("Den här bilden har redan skickats in för dagen med samma summa.");
   }
+  const correctionOf = sameImage[0]?.id ?? null;
 
   const key = closingStorageKey(input.workDate, randomUUID(), kind.ext);
-  await storage.put(key, input.bytes);
+  await storage.put(key, bytes);
   try {
     return await db.$transaction(async (tx) => {
       const closing = await tx.dailyClosing.create({
@@ -97,7 +107,7 @@ export async function submitDailyClosing(
           storageKey: key,
           originalFilename: input.originalName?.replace(/[\u0000-\u001f]/g, "").slice(0, 200) || null,
           mimeType: kind.mime,
-          sizeBytes: input.bytes.length,
+          sizeBytes: bytes.length,
           sha256,
           dayTotalOre: input.dayTotalOre,
           shopSalesOre,
@@ -113,13 +123,13 @@ export async function submitDailyClosing(
         action: "DAILY_CLOSING_SUBMITTED",
         entityType: "DailyClosing",
         entityId: closing.id,
-        after: { workDate: input.workDate, dayTotalOre: input.dayTotalOre, shopSalesOre, rangeSalesOre, vatOre, sizeBytes: input.bytes.length, mime: kind.mime, blurry: isBlurry(input.sharpnessScore) },
+        after: { workDate: input.workDate, dayTotalOre: input.dayTotalOre, shopSalesOre, rangeSalesOre, vatOre, sizeBytes: bytes.length, mime: kind.mime, blurry: isBlurry(input.sharpnessScore), correctionOf },
       });
       await notify(tx, {
         userIds: await closingRecipientIds(tx),
         type: "DAILY_CLOSING_SUBMITTED",
-        title: `Dagsavslut ${input.workDate} från ${fullName(employee)}`,
-        body: `Dagens summa: ${formatSek(input.dayTotalOre)}${isBlurry(input.sharpnessScore) ? " · Bilden kan vara suddig, kontrollera den." : ""}`,
+        title: `${correctionOf ? "Rättad summa: dagsavslut" : "Dagsavslut"} ${input.workDate} från ${fullName(employee)}`,
+        body: `Dagens summa: ${formatSek(input.dayTotalOre)}${correctionOf ? " (samma bild, ny summa)" : ""}${isBlurry(input.sharpnessScore) ? " · Bilden kan vara suddig, kontrollera den." : ""}`,
         linkPath: `/admin/dagsavslut?datum=${input.workDate}`,
         entityType: "DailyClosing",
         entityId: closing.id,
@@ -146,6 +156,10 @@ export type ClosingRow = {
   mimeType: string;
   /** Webbläsarens skärpemätning sa att bilden kan vara suddig. */
   blurry: boolean;
+  /** Ersatt av en senare inskickning samma dag (räknas inte i dagens summa). Avgörs alltid bland ALLA dagens avslut. */
+  superseded: boolean;
+  /** Samma bild som ett tidigare avslut samma dag men med en annan summa: en rättelse av summan. */
+  correction: boolean;
 };
 
 export type ClosingDay = {
@@ -156,9 +170,11 @@ export type ClosingDay = {
 };
 
 export type ClosingsMonth = {
+  /** Med personfilter: bara dagar där personen skickat in något, och bara personens rader. Dagens summa gäller ändå hela dagen. */
   days: ClosingDay[];
   /** Passerade dagar i månaden då golfshopen hade pass men inget avslut skickats in. */
   missingDates: string[];
+  /** Summan av dagarnas summor. Med personfilter: bara dagar där personens avslut är det gällande. */
   monthTotalOre: number;
   newCount: number;
 };
@@ -174,6 +190,8 @@ const closingSelect = {
   sizeBytes: true,
   mimeType: true,
   sharpnessScore: true,
+  sha256: true,
+  uploadedByEmployeeId: true,
   uploadedBy: { select: { firstName: true, lastName: true } },
   reviewedBy: { select: { name: true, email: true } },
 } as const;
@@ -191,7 +209,7 @@ function toRow(r: {
   sharpnessScore: number | null;
   uploadedBy: { firstName: string; lastName: string };
   reviewedBy: { name: string | null; email: string } | null;
-}): ClosingRow {
+}, flags: { superseded: boolean; correction: boolean } = { superseded: false, correction: false }): ClosingRow {
   return {
     id: r.id,
     workDate: dbDateToString(r.workDate),
@@ -205,7 +223,19 @@ function toRow(r: {
     sizeBytes: r.sizeBytes,
     mimeType: r.mimeType,
     blurry: isBlurry(r.sharpnessScore),
+    ...flags,
   };
+}
+
+type ClosingRecord = Parameters<typeof toRow>[0] & { sha256: string; uploadedByEmployeeId: string };
+
+/** Rader sorterade dag för dag, senast inskickade först: markerar ersatta avslut och rättelser (samma bild, ny summa). */
+function withFlags<T extends { workDate: Date; sha256: string }>(rows: readonly T[]): { row: T; superseded: boolean; correction: boolean }[] {
+  return rows.map((r) => {
+    const sameDay = rows.filter((o) => o.workDate.getTime() === r.workDate.getTime());
+    const pos = sameDay.indexOf(r);
+    return { row: r, superseded: pos > 0, correction: sameDay.slice(pos + 1).some((o) => o.sha256 === r.sha256) };
+  });
 }
 
 /** Administratörens vy över en månad: alla avslut grupperade per dag, med vem och när, samt saknade dagar. */
@@ -221,14 +251,19 @@ export async function getClosingsMonth(
   const next = shiftMonth(input, 1);
   const first = dateStringToDbDate(`${monthParam(input)}-01`);
   const firstOfNext = dateStringToDbDate(`${monthParam(next)}-01`);
+  // Alla dagens avslut hämtas alltid: vilket som gäller (senast inskickade) avgörs bland alla, och först därefter filtreras på person.
   const rows = await db.dailyClosing.findMany({
-    where: { workDate: { gte: first, lt: firstOfNext }, ...(input.employeeId ? { uploadedByEmployeeId: input.employeeId } : {}) },
+    where: { workDate: { gte: first, lt: firstOfNext } },
     select: closingSelect,
     orderBy: [{ workDate: "desc" }, { uploadedAt: "desc" }],
   });
+  const flagged = withFlags<ClosingRecord>(rows).map((f) => ({ employeeId: f.row.uploadedByEmployeeId, closing: toRow(f.row, { superseded: f.superseded, correction: f.correction }) }));
   const byDate = new Map<string, ClosingRow[]>();
-  for (const r of rows.map(toRow)) byDate.set(r.workDate, [...(byDate.get(r.workDate) ?? []), r]);
-  const days: ClosingDay[] = [...byDate.entries()].map(([date, closings]) => ({ date, closings, dayTotalOre: closings[0].dayTotalOre }));
+  for (const { closing } of flagged) byDate.set(closing.workDate, [...(byDate.get(closing.workDate) ?? []), closing]);
+  const shown = input.employeeId ? flagged.filter((f) => f.employeeId === input.employeeId).map((f) => f.closing) : flagged.map((f) => f.closing);
+  const shownByDate = new Map<string, ClosingRow[]>();
+  for (const c of shown) shownByDate.set(c.workDate, [...(shownByDate.get(c.workDate) ?? []), c]);
+  const days: ClosingDay[] = [...shownByDate.entries()].map(([date, closings]) => ({ date, closings, dayTotalOre: byDate.get(date)![0].dayTotalOre }));
 
   const today = stockholmDateOf(now);
   const golfshopDays = await db.shift.findMany({
@@ -247,8 +282,9 @@ export async function getClosingsMonth(
   return {
     days,
     missingDates,
-    monthTotalOre: days.reduce((n, d) => n + d.dayTotalOre, 0),
-    newCount: rows.filter((r) => r.status === "SUBMITTED").length,
+    // Med personfilter räknas bara dagar där personens avslut är det som gäller (ingen ersatt summa räknas).
+    monthTotalOre: days.reduce((n, d) => n + (d.closings.some((c) => !c.superseded) ? d.dayTotalOre : 0), 0),
+    newCount: shown.filter((c) => c.status === "SUBMITTED").length,
   };
 }
 
@@ -267,7 +303,7 @@ export async function listMyClosings(db: DbClient, userId: string, limit = 15): 
     orderBy: { uploadedAt: "desc" },
     take: limit,
   });
-  return rows.map(toRow);
+  return rows.map((r) => toRow(r));
 }
 
 /** Bilden. Administratörer (som får läsa alla avslut) och personen som skickade in den får se den, ingen annan. */

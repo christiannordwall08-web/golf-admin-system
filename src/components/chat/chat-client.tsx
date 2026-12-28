@@ -2,7 +2,7 @@
 
 import { SendHorizontal } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useActionState, useEffect, useRef } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { type ChatState, sendChatAction } from "@/app/chat-actions";
 import { Notice } from "@/components/ui/notice";
 
@@ -27,13 +27,19 @@ export function ScrollToEnd({ marker }: { marker: string }) {
   return <div ref={ref} />;
 }
 
-/** Skrivfältet. Enter skickar, Shift+Enter ger ny rad. Fältet töms när meddelandet gått iväg. */
+/**
+ * Skrivfältet. Enter skickar, Shift+Enter ger ny rad. Fältet töms först när meddelandet gått iväg: vid fel (för många
+ * meddelanden, utgången inloggning, stängd chatt) står texten kvar. Därför är fältet kontrollerat; React nollställer annars
+ * okontrollerade fält efter varje formuläråtgärd, även när den svarar med ett fel.
+ */
 export function ChatComposer({ channelId, base }: { channelId: string; base: string }) {
-  const [state, action, pending] = useActionState<ChatState, FormData>(sendChatAction, {});
+  const [body, setBody] = useState("");
+  const [state, action, pending] = useActionState<ChatState, FormData>(async (prev, formData) => {
+    const result = await sendChatAction(prev, formData);
+    if (result.sentAt) setBody("");
+    return result;
+  }, {});
   const form = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    if (state.sentAt) form.current?.reset();
-  }, [state.sentAt]);
   return (
     <form ref={form} action={action} className="flex flex-col gap-2">
       {state.error ? <Notice tone="danger">{state.error}</Notice> : null}
@@ -47,6 +53,8 @@ export function ChatComposer({ channelId, base }: { channelId: string; base: str
           rows={2}
           maxLength={2000}
           required
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
           placeholder="Skriv ett meddelande…"
           className="min-h-11 flex-1 resize-y rounded-xl border border-line bg-white px-3 py-2 text-sm shadow-xs focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
           onKeyDown={(e) => {

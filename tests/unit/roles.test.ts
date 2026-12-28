@@ -8,6 +8,7 @@ import {
   actingRoleFor,
   canUseAudience,
   homeFor,
+  isNotificationOpenPath,
   isPathAllowedForContext,
   primaryCategory,
   can,
@@ -138,6 +139,16 @@ describe("två inloggningar: Admin och Anställd", () => {
     expect(isPathAllowedForContext("EMPLOYEE", "/golfshop/schema")).toBe(true);
     expect(isPathAllowedForContext("EMPLOYEE", "/bollplockare")).toBe(true);
     expect(isPathAllowedForContext("EMPLOYEE", "/admin")).toBe(false);
+  });
+
+  it("en notis som öppnades utloggad (/notiser/<id>) får öppnas efter inloggningen, inget annat under /notiser", () => {
+    expect(isNotificationOpenPath("/notiser/cmabc123_x-Y")).toBe(true);
+    expect(isNotificationOpenPath("/notiser")).toBe(false);
+    expect(isNotificationOpenPath("/notiser/")).toBe(false);
+    expect(isNotificationOpenPath("/notiser/a/b")).toBe(false);
+    expect(isNotificationOpenPath("/notiser/a?x=1")).toBe(false);
+    expect(isNotificationOpenPath("//evil.example/notiser/a")).toBe(false);
+    expect(isNotificationOpenPath(`/notiser/${"a".repeat(65)}`)).toBe(false);
   });
 });
 

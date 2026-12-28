@@ -8,6 +8,7 @@ import {
   createOpenShift,
   getOpenShiftForAdmin,
   getSchedulingSettings,
+  listOpenShiftsForAdmin,
   listOpenShiftsForEmployee,
   updateSchedulingSettings,
   withdrawClaim,
@@ -396,5 +397,16 @@ describe("lediga pass: databasregler", () => {
         data: { status: "ACCEPTED", decidedAt: NOW },
       }),
     ).rejects.toThrow();
+  });
+});
+
+describe("Admins lista: lediga pass som passerat", () => {
+  it("ett ledigt pass som ingen tog flyttas från 'Lediga just nu' till 'Blev aldrig tillsatt' när det börjat", async () => {
+    const w = await world();
+    const { id } = await w.post({ autoAssign: false });
+    const before = await listOpenShiftsForAdmin(db, w.admin, { now: NOW });
+    expect(before.find((r) => r.id === id)).toMatchObject({ status: "OPEN", expired: false });
+    const later = new Date("2026-12-01T10:00:00Z");
+    expect((await listOpenShiftsForAdmin(db, w.admin, { now: later })).find((r) => r.id === id)).toMatchObject({ status: "OPEN", expired: true });
   });
 });

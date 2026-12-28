@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CATEGORY_LABEL, type WorkCategory, can } from "@/domain/roles";
+import { type TimeOffShiftOutcome, timeOffShiftOutcome } from "@/domain/time-off";
 import { dateStringToDbDate, dbDateToString, formatDateShort, localToInstant, stockholmDateOf } from "@/domain/time";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
@@ -8,12 +9,14 @@ import { fullName } from "@/server/queries/mappers";
 import { adminUserIds, notify } from "./notifications";
 import { releaseShiftsForTimeOff } from "./open-shifts";
 import type { Actor } from "./pay-rates";
+import { employmentIdsOfPerson, employmentsOfSamePerson } from "./shifts-person";
 
 /**
  * Ledighet och tillgänglighet. Personalen ansöker ("Jag kan inte jobba 12–14 dec" eller semester), Admin godkänner eller nekar.
  *
  *  - Ansökan ändrar aldrig några pass av sig själv. Admin ser vilka pass som krockar och ordnar dem (schema eller passbyte).
  *  - Vid schemaläggning varnar systemet om personen har en väntande eller godkänd ledighet den dagen (en varning som går att bekräfta).
+ *  - Ledigheten gäller PERSONEN: har hen både golfshop och bollplockare gäller varningen och "lägg ut passen" båda anställningarna.
  *  - Datumen är inklusive och räknas som Stockholm-datum. Man kan inte ansöka om dagar som redan varit.
  *  - Allt loggas i revisionsloggen och båda parter får notiser.
  */
@@ -174,7 +177,7 @@ export async function decideTimeOffRequest(
     await writeAudit(tx, { actorId: actor.id, action: input.approve ? "TIME_OFF_APPROVED" : "TIME_OFF_DENIED", entityType: "TimeOffRequest", entityId: id, metadata: { startDate: dbDateToString(r.startDate), endDate: dbDateToString(r.endDate) } });
     const released =
       input.approve && input.releaseShifts === true
-        ? await releaseShiftsForTimeOff(tx, { employeeId: r.employeeId, startDate: dbDateToString(r.startDate), endDate: dbDateToString(r.endDate), actorUserId: actor.id, now })
+        ? await releaseShiftsForTimeOff(tx, { employeeIds: await employmentIdsOfPerson(tx, r.employeeId), startDate: dbDateToString(r.startDate), endDate: dbDateToString(r.endDate), actorUserId: actor.id, now })
         : { cancelled: 0, released: 0, notified: 0 };
     if (r.employee.userId) {
       const removed = released.cancelled === 0 ? "" : released.cancelled === 1 ? ". Ditt pass under perioden är borttaget ur schemat." : `. Dina ${released.cancelled} pass under perioden är borttagna ur schemat.`;
@@ -200,35 +203,55 @@ export async function listMyTimeOff(db: DbClient, actor: Actor, category: WorkCa
   return { upcoming: rows.filter((r) => r.endDate >= today && r.status !== "CANCELLED").reverse(), past: rows.filter((r) => r.endDate < today || r.status === "CANCELLED") };
 }
 
-export type TimeOffAdminRow = TimeOffRow & { conflicts: { shiftId: string; date: string }[] };
+export type TimeOffConflict = { shiftId: string; date: string; category: WorkCategory; outcome: TimeOffShiftOutcome };
+export type TimeOffAdminRow = TimeOffRow & { conflicts: TimeOffConflict[] };
 
-/** Admins översikt: väntande, kommande godkända och senaste historik. Varje rad visar pass som krockar. */
+/**
+ * Admins översikt: väntande, kommande godkända och senaste historik. Varje rad visar pass som krockar (i alla personens
+ * anställningar) och vad som händer med dem om Admin godkänner och lägger ut passen.
+ * Aktiva ansökningar hämtas alltid alla (utan gräns), historiken för sig (de 30 senaste).
+ */
 export async function listTimeOffForAdmin(db: DbClient, actor: Actor, now: Date = new Date()): Promise<{ pending: TimeOffAdminRow[]; upcoming: TimeOffAdminRow[]; history: TimeOffRow[] }> {
   if (!can(actor.role, "timeoff:decide")) throw new ForbiddenError();
-  const today = stockholmDateOf(now);
-  const all = (await db.timeOffRequest.findMany({ include: rowSelect, orderBy: [{ startDate: "asc" }], take: 500 })).map(toRow);
-  const active = all.filter((r) => (r.status === "PENDING" || r.status === "APPROVED") && r.endDate >= today);
+  const today = dateStringToDbDate(stockholmDateOf(now));
+  const activeWhere = { status: { in: ["PENDING" as const, "APPROVED" as const] }, endDate: { gte: today } };
+  const [active, history] = await Promise.all([
+    db.timeOffRequest.findMany({ where: activeWhere, include: rowSelect, orderBy: [{ startDate: "asc" }, { createdAt: "asc" }] }),
+    db.timeOffRequest.findMany({ where: { NOT: activeWhere }, include: rowSelect, orderBy: [{ startDate: "desc" }, { createdAt: "desc" }], take: 30 }),
+  ]);
+  const persons = await employmentsOfSamePerson(db, active.map((r) => r.employeeId));
   const withConflicts = await Promise.all(
-    active.map(async (r) => {
+    active.map(toRow).map(async (r) => {
       const shifts = await db.shift.findMany({
-        where: { assignedEmployeeId: r.employeeId, workStatus: { not: "CANCELLED" }, localDate: { gte: dateStringToDbDate(r.startDate), lte: dateStringToDbDate(r.endDate) } },
-        select: { id: true, localDate: true },
+        where: { assignedEmployeeId: { in: persons.get(r.employeeId) ?? [r.employeeId] }, workStatus: { not: "CANCELLED" }, localDate: { gte: dateStringToDbDate(r.startDate), lte: dateStringToDbDate(r.endDate) } },
+        select: { id: true, localDate: true, category: true, startsAt: true, publicationStatus: true, workTimeEntry: { select: { id: true } } },
         orderBy: { localDate: "asc" },
       });
-      return { ...r, conflicts: shifts.map((s) => ({ shiftId: s.id, date: dbDateToString(s.localDate) })) };
+      return {
+        ...r,
+        conflicts: shifts.map((s) => ({
+          shiftId: s.id,
+          date: dbDateToString(s.localDate),
+          category: s.category,
+          outcome: timeOffShiftOutcome({ startsAt: s.startsAt, publicationStatus: s.publicationStatus, hasTimeEntry: s.workTimeEntry !== null }, now),
+        })),
+      };
     }),
   );
   return {
     pending: withConflicts.filter((r) => r.status === "PENDING"),
     upcoming: withConflicts.filter((r) => r.status === "APPROVED"),
-    history: all.filter((r) => !active.includes(r)).slice(-30).reverse(),
+    history: history.map(toRow),
   };
 }
 
-/** Ledighet som gäller en viss person och dag (väntande eller godkänd). Används för varningen vid schemaläggning. */
+/**
+ * Ledighet som gäller en viss person och dag (väntande eller godkänd). Används för varningen vid schemaläggning.
+ * Gäller alla personens anställningar: en semester ansökt som golfshopsanställd gäller även som bollplockare.
+ */
 export async function timeOffOn(db: DbClient, employeeId: string, date: string): Promise<{ status: "PENDING" | "APPROVED"; kind: TimeOffRow["kind"] } | null> {
   const r = await db.timeOffRequest.findFirst({
-    where: { employeeId, status: { in: ["PENDING", "APPROVED"] }, startDate: { lte: dateStringToDbDate(date) }, endDate: { gte: dateStringToDbDate(date) } },
+    where: { employeeId: { in: await employmentIdsOfPerson(db, employeeId) }, status: { in: ["PENDING", "APPROVED"] }, startDate: { lte: dateStringToDbDate(date) }, endDate: { gte: dateStringToDbDate(date) } },
     select: { status: true, kind: true },
     orderBy: { status: "asc" }, // APPROVED före PENDING
   });

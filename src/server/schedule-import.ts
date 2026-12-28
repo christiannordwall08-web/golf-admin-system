@@ -1,13 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { validateShiftTimes } from "@/domain/shifts";
-import { dateStringToDbDate, localToInstant, stockholmDateOf, stockholmYearMonth } from "@/domain/time";
+import { dateStringToDbDate, localToInstant, stockholmYearMonth } from "@/domain/time";
 import { writeAudit } from "@/server/audit";
 import { hashPassword } from "@/server/auth/password";
 import type { PrismaClient } from "@/server/db-client";
 import { ValidationError } from "@/server/errors";
 import { previewEmailBase } from "@/server/dev-preview-profile";
 import { changeHourlyRate } from "@/server/services/pay-rates";
+import { openEndedWindow } from "@/modules/bollplockare/domain/range-time";
+import { getRangeDay } from "@/modules/bollplockare/server/settings";
 
 /**
  * Import av ett (utskrivet) schema till den LOKALA utvecklingsdatabasen. Datafilen ligger utanför git (.local/).
@@ -194,11 +196,26 @@ export async function importSchedule(db: PrismaClient, raw: ScheduleImportInput)
     const schedules = new Map<string, string>();
     for (const s of resolved) {
       const employeeId = ids.get(s.employee)!;
-      if (await tx.shift.findFirst({ where: { assignedEmployeeId: employeeId, startsAt: s.startsAt }, select: { id: true } })) {
+      // Bollplockarpass har ingen fast sluttid: de skapas som i schemat (`openEnded`, från tidigaste incheckning till arbetsdygnets
+      // slut), annars hittar incheckningen dem inte. Tiderna i filen styr bara vilken dag det gäller. En dag då rangen är stängd hoppas över.
+      const date = s.date;
+      let startsAt = s.startsAt;
+      let endsAt = s.endsAt;
+      const openEnded = input.category === "BOLLPLOCKARE";
+      if (openEnded) {
+        const window = openEndedWindow(await getRangeDay(tx, date));
+        if (!window) {
+          result.shiftsSkipped++;
+          result.warnings.push(`${label(s.employee)}: rangen är stängd ${date}, passet hoppades över.`);
+          continue;
+        }
+        ({ startsAt, endsAt } = window);
+      }
+      if (await tx.shift.findFirst({ where: { assignedEmployeeId: employeeId, startsAt }, select: { id: true } })) {
         result.shiftsSkipped++;
         continue;
       }
-      const { year, month } = stockholmYearMonth(s.startsAt);
+      const { year, month } = stockholmYearMonth(localToInstant(date, "12:00"));
       const key = `${year}-${month}`;
       if (!schedules.has(key)) {
         const schedule = await tx.schedule.upsert({
@@ -214,9 +231,10 @@ export async function importSchedule(db: PrismaClient, raw: ScheduleImportInput)
           category: input.category,
           assignedEmployeeId: employeeId,
           originalEmployeeId: employeeId,
-          startsAt: s.startsAt,
-          endsAt: s.endsAt,
-          localDate: dateStringToDbDate(stockholmDateOf(s.startsAt)),
+          startsAt,
+          endsAt,
+          localDate: dateStringToDbDate(date),
+          openEnded,
           publicationStatus: "PUBLISHED",
           approvalStatus: input.approvalStatus,
           notes: s.notes,

@@ -21,7 +21,9 @@
   /* Neutrala ytor och text */
   --color-canvas: #f6f7f5;
   --color-ink: #16211b;
-  --color-ink-muted: #5d6b63;
+  /* Minst 4,5:1 (WCAG AA) mot vitt, canvas, line och brand-50/100. Använd tokenet fullt ut för text,
+     aldrig med opacitet (t.ex. text-ink-muted/70), då hamnar kontrasten under kravet. */
+  --color-ink-muted: #56635b;
   --color-line: #e2e7e3;
 
   /* Status */

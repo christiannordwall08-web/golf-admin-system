@@ -1,16 +1,19 @@
 import { can } from "@/domain/roles";
-import { addDaysToDateString, formatTime, stockholmDateOf } from "@/domain/time";
+import { dbDateToString, formatTime, stockholmDateOf } from "@/domain/time";
+import { isInPresenceWindow, presenceWindow } from "@/modules/bollplockare/domain/presence";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { fullName } from "@/server/queries/mappers";
+import { isMonthLocked } from "@/server/services/month-lock";
 import { adminUserIds, notify } from "@/server/services/notifications";
 import type { Actor } from "@/server/services/pay-rates";
 
 /**
  * Vittneskontroll. En golfshopsanställd som jobbar idag (eller Admin) ser vilka bollplockare som är incheckade och kan bekräfta att de verkligen är
- * på plats ("Stämmer") eller ifrågasätta det ("Saknas"). Det är en människa som ser dem, och det fungerar också som den vuxna tillsyn som
- * Arbetsmiljöverket kräver för minderåriga. "Saknas" märker passet för granskning och notifierar Admin. Ingen position är inblandad.
+ * på plats ("Stämmer") eller ifrågasätta det ("Saknas"). Det är en människa som ser dem. Kontrollen är frivillig och vittnet kan själv vara
+ * under 18, så den är INTE den vuxna tillsyn som krävs för minderåriga. "Saknas" märker passet för granskning och notifierar Admin.
+ * Ingen position är inblandad.
  */
 export type PresenceRow = {
   entryId: string;
@@ -50,19 +53,20 @@ export async function listPresenceToCheck(db: DbClient, actor: Actor, now: Date 
     if (e instanceof ForbiddenError) return null;
     throw e;
   }
-  const since = new Date(now.getTime() - 12 * 3_600_000);
+  const w = presenceWindow(now);
   const rows = await db.bollplockareSession.findMany({
-    where: { entry: { OR: [{ registeredEndsAt: null }, { registeredEndsAt: { gte: since } }], registeredStartsAt: { gte: new Date(`${addDaysToDateString(stockholmDateOf(now), -1)}T00:00:00Z`) } } },
+    where: { entry: { OR: [{ registeredEndsAt: null }, { registeredEndsAt: { gte: w.endedSince } }], registeredStartsAt: { gte: w.startedSince } } },
     select: {
       witnessStatus: true,
       witnessNote: true,
       witnessBy: { select: { name: true, email: true, employees: { select: { firstName: true, lastName: true }, take: 1 } } },
-      entry: { select: { id: true, registeredStartsAt: true, registeredEndsAt: true, employee: { select: { firstName: true, lastName: true } } } },
+      entry: { select: { id: true, registeredStartsAt: true, registeredEndsAt: true, employee: { select: { firstName: true, lastName: true, userId: true } } } },
     },
     orderBy: { entry: { registeredStartsAt: "asc" } },
   });
   return rows
-    .filter((r) => r.entry.registeredStartsAt)
+    // Egna pass visas inte: ingen kontrollerar sin egen närvaro.
+    .filter((r) => r.entry.registeredStartsAt && r.entry.employee.userId !== actor.id)
     .map((r) => ({
       entryId: r.entry.id,
       name: fullName(r.entry.employee),
@@ -92,9 +96,36 @@ export async function setPresence(
   if (input.status === "MISSING" && (!note || note.length < 3)) throw new ValidationError("Skriv kort vad du ser, till exempel att personen inte finns på rangen.");
   const session = await db.bollplockareSession.findUnique({
     where: { entryId },
-    select: { id: true, reviewReasons: true, entry: { select: { registeredStartsAt: true, employee: { select: { firstName: true, lastName: true } } } } },
+    select: {
+      id: true,
+      reviewReasons: true,
+      witnessBy: { select: { role: true } },
+      entry: {
+        select: {
+          registeredStartsAt: true,
+          registeredEndsAt: true,
+          status: true,
+          workDate: true,
+          employee: { select: { firstName: true, lastName: true, userId: true } },
+        },
+      },
+    },
   });
   if (!session) throw new NotFoundError("Passet finns inte.");
+  // Ingen bekräftar sin egen närvaro (till exempel den som både jobbar i golfshopen och är incheckad som bollplockare).
+  if (session.entry.employee.userId === actor.id) throw new ForbiddenError("Du kan inte kontrollera din egen närvaro.");
+  if (actor.role !== "ADMIN") {
+    // Golfshopens personal får bara kontrollera de pass de ser i listan: dagens pågående eller nyss avslutade.
+    const entry = session.entry;
+    if (!isInPresenceWindow({ startedAt: entry.registeredStartsAt, endedAt: entry.registeredEndsAt }, now)) {
+      throw new ForbiddenError("Du kan bara kontrollera närvaron för dagens pass.");
+    }
+    if (entry.status !== "PRELIMINARY") throw new ForbiddenError("Passet är redan granskat av Admin.");
+    const d = dbDateToString(entry.workDate);
+    if (await isMonthLocked(db, Number(d.slice(0, 4)), Number(d.slice(5, 7)))) throw new ForbiddenError("Månaden är låst.");
+    // Admins egen bedömning skrivs inte över av någon annan än Admin.
+    if (session.witnessBy?.role === "ADMIN") throw new ForbiddenError("Admin har redan bedömt närvaron för det här passet.");
+  }
   const name = fullName(session.entry.employee);
   await db.$transaction(async (tx) => {
     const reasons = new Set(session.reviewReasons.filter((r) => !r.startsWith("Närvaro ifrågasatt")));

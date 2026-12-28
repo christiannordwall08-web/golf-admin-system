@@ -96,3 +96,63 @@ export function nextShift<T extends HourShift>(shifts: readonly T[], now: Date):
   }
   return best;
 }
+
+/** Ett eget pass med sin tidsregistrering (WorkTimeEntry), om den finns. */
+export type WorkedShift = HourShift & {
+  entry?: {
+    /** Godkänd tid om Admin godkänt, annars registrerad tid. Rasten är redan avdragen och godkänd extra tid inräknad. */
+    minutes: number;
+    approved: boolean;
+    /** Timlönen som frystes vid godkännandet (WorkTimeEntry.payRate). Null: timlönen som gäller arbetsdagen. */
+    frozenHourlyRateOre?: number | null;
+    /** Annullerad registrering eller frånvaro: passet räknas inte som jobbat. */
+    voided?: boolean;
+  } | null;
+};
+
+export type WorkedSummary = {
+  /** "Jobbat hittills". */
+  workedMinutes: number;
+  workedCount: number;
+  /** Överslag på ersättningen för det som jobbats, avrundat en gång per pass. */
+  compensationOre: number;
+  /** Pass där ingen timlön gällde (ger 0 kr). */
+  shiftsMissingRate: number;
+};
+
+/**
+ * "Jobbat hittills" och överslaget på ersättningen för personalens egen månad. Tidsregistreringen går före schemat:
+ *  - Finns en registrering räknas dess tid (godkänd, annars registrerad; rast avdragen, godkänd extra tid inräknad), med
+ *    timlönen som frystes vid godkännandet, annars den som gäller arbetsdagen.
+ *  - Saknas registrering räknas bara genomförda pass, med schemats tid (Golfshops tid registreras ur schemat i efterhand;
+ *    ett pass utan fast sluttid ger 0 tills personen checkat ut). Framtida pass räknas aldrig som jobbade.
+ *  - Inställda pass, frånvaro och annullerade registreringar räknas inte.
+ */
+export function summarizeWorked(shifts: readonly WorkedShift[], rates: readonly RatePeriod[], now: Date): WorkedSummary {
+  const amounts: number[] = [];
+  let workedMinutes = 0;
+  let workedCount = 0;
+  let missing = 0;
+  for (const shift of shifts) {
+    const phase = shiftPhase(shift, now);
+    if (phase === "CANCELLED" || phase === "ABSENT" || shift.entry?.voided) continue;
+    let minutes: number;
+    let rateOre: number | null;
+    if (shift.entry) {
+      minutes = Math.max(0, shift.entry.minutes);
+      rateOre = shift.entry.approved && shift.entry.frozenHourlyRateOre != null ? shift.entry.frozenHourlyRateOre : (resolveRateForDate(rates, shift.localDate)?.hourlyRateOre ?? null);
+    } else {
+      if (phase !== "COMPLETED") continue;
+      minutes = shiftMinutes(shift);
+      rateOre = resolveRateForDate(rates, shift.localDate)?.hourlyRateOre ?? null;
+    }
+    workedMinutes += minutes;
+    workedCount++;
+    if (rateOre === null) {
+      if (minutes > 0) missing++;
+      continue;
+    }
+    amounts.push(compensationOre(minutes, rateOre));
+  }
+  return { workedMinutes, workedCount, compensationOre: Number(sumOre(amounts)), shiftsMissingRate: missing };
+}

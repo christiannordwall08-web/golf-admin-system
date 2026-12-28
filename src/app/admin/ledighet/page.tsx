@@ -7,9 +7,11 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { SectionTabs, adminRequestTabs } from "@/components/layout/section-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { CATEGORY_LABEL } from "@/domain/roles";
+import { summarizeTimeOffShifts } from "@/domain/time-off";
 import { formatDateShort, localToInstant } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
+import { getAdminRequestCounts } from "@/server/queries/dashboard";
 import { TIME_OFF_KIND_LABEL, TIME_OFF_STATUS_LABEL, type TimeOffAdminRow, type TimeOffRow, listTimeOffForAdmin } from "@/server/services/time-off";
 import { DecideForm } from "./decide-form";
 
@@ -22,7 +24,7 @@ function Conflicts({ r }: { r: TimeOffAdminRow }) {
   if (r.conflicts.length === 0) return <span className="text-xs text-ink-muted">Inga pass krockar.</span>;
   return (
     <span className="text-xs text-warning-700">
-      {r.conflicts.length} pass krockar ({r.conflicts.slice(0, 6).map((c) => fmt(c.date)).join(", ")}{r.conflicts.length > 6 ? " …" : ""}).{" "}
+      {r.conflicts.length} pass krockar ({r.conflicts.slice(0, 6).map((c) => `${fmt(c.date)}${c.category !== r.category ? ` som ${CATEGORY_LABEL[c.category].toLowerCase()}` : ""}`).join(", ")}{r.conflicts.length > 6 ? " …" : ""}).{" "}
       <Link href={`/admin/schema?m=${r.startDate.slice(0, 7)}`} className="font-medium underline">Öppna schemat</Link>
     </span>
   );
@@ -30,10 +32,11 @@ function Conflicts({ r }: { r: TimeOffAdminRow }) {
 
 export default async function Page() {
   const session = await requireAdminArea();
-  const { pending, upcoming, history } = await listTimeOffForAdmin(getDb(), toActor(session), new Date());
+  const now = new Date();
+  const [{ pending, upcoming, history }, counts] = await Promise.all([listTimeOffForAdmin(getDb(), toActor(session), now), getAdminRequestCounts(getDb(), toActor(session), now)]);
   return (
     <>
-      <SectionTabs tabs={adminRequestTabs()} active="/admin/ledighet" />
+      <SectionTabs tabs={adminRequestTabs(counts)} active="/admin/ledighet" />
       <PageHeader title="Ledighet" description="Ansökningar om ledighet och dagar då personalen inte kan jobba. När du godkänner kan personens pass under perioden läggas ut som lediga pass, så att någon annan kan ta dem." />
       <Card className="mb-6">
         <CardHeader><CardTitle>Väntar på svar ({pending.length})</CardTitle></CardHeader>
@@ -48,7 +51,7 @@ export default async function Page() {
                     {r.note ? <span className="text-ink-muted italic">{r.note}</span> : null}
                   </div>
                   <Conflicts r={r} />
-                  <DecideForm id={r.id} conflicts={r.conflicts.length} />
+                  <DecideForm id={r.id} summary={summarizeTimeOffShifts(r.conflicts.map((c) => c.outcome))} />
                 </li>
               ))}
             </ul>

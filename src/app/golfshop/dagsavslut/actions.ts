@@ -11,7 +11,7 @@ import { AppError, UnauthenticatedError } from "@/server/errors";
 import { submitDailyClosing } from "@/server/services/daily-closing";
 import { getStorage } from "@/server/storage/file-storage";
 
-/** Värdena skickas tillbaka vid fel så att inget som skrivits in går förlorat (bilden måste dock väljas om). */
+/** Värdena skickas tillbaka vid fel så att inget som skrivits in går förlorat (bilden hålls kvar i webbläsaren). */
 export type ClosingFormState = {
   ok?: boolean;
   message?: string;
@@ -56,7 +56,7 @@ export async function submitClosingAction(_prev: ClosingFormState, formData: For
     });
     revalidatePath("/golfshop/dagsavslut");
     revalidatePath("/anstalld");
-    return { ok: true, message: "Dagsavslutet är skickat. Administratörerna har fått en notis.", nonce: crypto.randomUUID() };
+    return { ok: true, message: "Dagsavslutet är skickat. Admin har fått en notis.", nonce: crypto.randomUUID() };
   } catch (e) {
     if (e instanceof UnauthenticatedError) redirect("/login");
     if (e instanceof AppError) return { error: e.message, values };

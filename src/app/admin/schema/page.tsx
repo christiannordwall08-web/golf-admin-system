@@ -10,6 +10,7 @@ import { ConfirmSubmitButton } from "@/components/ui/confirm-submit-button";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
+import { flashErrorText } from "@/domain/flash";
 import { monthParam, parseMonthParam } from "@/domain/calendar";
 import { DEFAULT_SHIFT_TIMES } from "@/domain/shifts";
 import { summarizeShifts } from "@/domain/hours";
@@ -23,6 +24,7 @@ import { listSchedulableEmployees } from "@/server/queries/shift-edit";
 import { getAvailabilityForAdmin } from "@/server/services/availability";
 import { getPublishDue, getScheduleFlow } from "@/server/services/schedule-flow";
 import { publishShiftsAction } from "./actions";
+import { SCHEDULE_FLOW_ERRORS } from "./errors";
 import { AvailabilityOverview } from "./availability-overview";
 import { ScheduleFlowCard } from "./schedule-flow-card";
 
@@ -48,6 +50,7 @@ export default async function AdminSchedulePage({
   const kat = sp.kat && CATEGORY_PARAM[sp.kat] ? sp.kat : undefined;
   const category = kat ? CATEGORY_PARAM[kat] : null;
   const flash = sp.sparat ? FLASH[sp.sparat] : undefined;
+  const flowError = flashErrorText(sp.flodefel, SCHEDULE_FLOW_ERRORS);
   const publishedCount = sp.publicerat !== undefined && /^\d{1,5}$/.test(sp.publicerat) ? Number(sp.publicerat) : undefined;
 
   const actor = toActor(session);
@@ -66,7 +69,9 @@ export default async function AdminSchedulePage({
     shifts.map((s) => ({ id: s.id, startsAt: s.startsAt, endsAt: s.endsAt, localDate: s.localDate, workStatus: s.workStatus, openEnded: s.openEnded })), // bollplockare saknar fast sluttid: deras tid är den registrerade, inte passets fönster
     now,
   );
-  const people = new Set(shifts.map((s) => s.employeeId)).size;
+  // Inställda pass räknas inte som pass eller personer i statistiken (de ligger kvar i kalendern som historik).
+  const counted = shifts.filter((s) => s.workStatus !== "CANCELLED");
+  const people = new Set(counted.map((s) => s.employeeId)).size;
 
   // Utkast (ej inställda) per grupp i den visade månaden. Personalen ser dem först när de publicerats.
   const drafts = (["GOLFSHOP", "BOLLPLOCKARE"] as const)
@@ -88,7 +93,7 @@ export default async function AdminSchedulePage({
         key={label}
         href={`/admin/schema?${qs}`}
         aria-current={active ? "page" : undefined}
-        className={active ? "rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white" : "rounded-full border border-line bg-white px-3.5 py-1.5 text-sm font-medium text-ink-muted hover:bg-brand-50"}
+        className={active ? "inline-flex items-center max-lg:min-h-11 rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white" : "inline-flex items-center max-lg:min-h-11 rounded-full border border-line bg-white px-3.5 py-1.5 text-sm font-medium text-ink-muted hover:bg-brand-50"}
       >
         {label}
       </Link>
@@ -127,7 +132,7 @@ export default async function AdminSchedulePage({
         </Notice>
       ) : null}
       {sp.flode ? <Notice tone="success" className="mb-4">{sp.flode.slice(0, 300)}</Notice> : null}
-      {sp.flodefel ? <Notice tone="danger" className="mb-4">{sp.flodefel.slice(0, 300)}</Notice> : null}
+      {flowError ? <Notice tone="danger" className="mb-4">{flowError}</Notice> : null}
       {publishDue.map((d) => (
         <Notice key={`${d.category}${d.month}`} tone={d.stage === "LATE" ? "warning" : "info"} title={d.stage === "LATE" ? "Schemat är försenat" : "Dags att skicka ut nästa månads schema"} className="mb-4">
           <span className="flex flex-wrap items-center justify-between gap-3">
@@ -176,7 +181,7 @@ export default async function AdminSchedulePage({
       </div>
 
       <section aria-label="Sammanfattning" className="mb-6 grid gap-4 sm:grid-cols-3">
-        <StatCard label="Pass" value={shifts.length} hint={`${people} personer`} />
+        <StatCard label="Pass" value={counted.length} hint={`${people} ${people === 1 ? "person" : "personer"}`} />
         <StatCard label="Genomfört (enligt schema)" value={formatDuration(summary.completedMinutes)} />
         <StatCard label="Kommande" value={formatDuration(summary.remainingMinutes)} />
       </section>

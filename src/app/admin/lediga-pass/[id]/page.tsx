@@ -2,6 +2,7 @@ import { Users } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ADMIN_OPEN_SHIFT_ERRORS } from "@/components/open-shifts/errors";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { ConfirmSubmitButton } from "@/components/ui/confirm-submit-button";
@@ -11,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { SubmitButton } from "@/components/ui/submit-button";
+import { flashErrorText } from "@/domain/flash";
 import { CLAIM_STATUS_LABEL, OPEN_SHIFT_STATUS_LABEL } from "@/domain/open-shifts";
 import { CATEGORY_LABEL } from "@/domain/roles";
 import { formatDateShort, formatTime } from "@/domain/time";
@@ -48,6 +50,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   });
   if (!os) notFound();
   const pending = os.claims.filter((c) => c.status === "PENDING");
+  const error = flashErrorText(sp.fel, ADMIN_OPEN_SHIFT_ERRORS);
   const candidates = os.status === "OPEN" ? await listOpenShiftCandidates(getDb(), toActor(session), os.id) : [];
   const groupLabel = os.category === "GOLFSHOP" ? "butiken" : "bollplockarna";
 
@@ -61,9 +64,9 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         description={`${CATEGORY_LABEL[os.category]} · ${os.autoAssign ? "Först till kvarn" : "Du väljer"}`}
         actions={<Badge tone={STATUS_TONE[os.status]}>{OPEN_SHIFT_STATUS_LABEL[os.status]}</Badge>}
       />
-      {sp.fel ? (
+      {error ? (
         <Notice tone="danger" className="mb-4">
-          {sp.fel.slice(0, 300)}
+          {error}
         </Notice>
       ) : null}
       {sp.klart && FLASH[sp.klart] ? (

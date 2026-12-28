@@ -13,6 +13,7 @@ import { CATEGORY_LABEL } from "@/domain/roles";
 import { addDaysToDateString, stockholmDateOf } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
+import { getAdminRequestCounts } from "@/server/queries/dashboard";
 import { type AdminOpenShiftRow, getSchedulingSettings, listOpenShiftsForAdmin } from "@/server/services/open-shifts";
 import { updateSchedulingSettingsAction } from "./actions";
 import { OpenShiftForm } from "./open-shift-form";
@@ -42,8 +43,8 @@ function Rows({ items }: { items: AdminOpenShiftRow[] }) {
                 {r.filledBy ? ` · ${r.filledBy}` : ""}
               </span>
             </span>
-            {r.status === "OPEN" && r.pendingClaims > 0 && !r.autoAssign ? <Badge tone="info">Välj person</Badge> : null}
-            <Badge tone={TONE[r.status]}>{OPEN_SHIFT_STATUS_LABEL[r.status]}</Badge>
+            {r.status === "OPEN" && !r.expired && r.pendingClaims > 0 && !r.autoAssign ? <Badge tone="info">Välj person</Badge> : null}
+            {r.expired ? <Badge tone="neutral">Ej tillsatt</Badge> : <Badge tone={TONE[r.status]}>{OPEN_SHIFT_STATUS_LABEL[r.status]}</Badge>}
           </Link>
         </li>
       ))}
@@ -54,15 +55,16 @@ function Rows({ items }: { items: AdminOpenShiftRow[] }) {
 export default async function AdminOpenShiftsPage({ searchParams }: { searchParams: Promise<{ klart?: string }> }) {
   const session = await requireAdminArea();
   const db = getDb();
-  const [rows, settings] = await Promise.all([listOpenShiftsForAdmin(db, toActor(session)), getSchedulingSettings(db)]);
+  const [rows, settings, counts] = await Promise.all([listOpenShiftsForAdmin(db, toActor(session)), getSchedulingSettings(db), getAdminRequestCounts(db, toActor(session))]);
   const flash = FLASH[(await searchParams).klart ?? ""];
-  const open = rows.filter((r) => r.status === "OPEN");
+  const open = rows.filter((r) => r.status === "OPEN" && !r.expired);
+  const missed = rows.filter((r) => r.expired).sort((a, b) => b.startsAt.getTime() - a.startsAt.getTime());
   const closed = rows.filter((r) => r.status !== "OPEN").sort((a, b) => b.startsAt.getTime() - a.startsAt.getTime());
   const tomorrow = addDaysToDateString(stockholmDateOf(new Date()), 1);
 
   return (
     <>
-      <SectionTabs tabs={adminRequestTabs()} active="/admin/lediga-pass" />
+      <SectionTabs tabs={adminRequestTabs(counts)} active="/admin/lediga-pass" />
       <PageHeader title="Lediga pass" description="Lägg ut pass som personalen själv kan ta. Bara de som kan jobba då får en notis." />
       {flash ? (
         <Notice tone="success" className="mb-4">
@@ -84,6 +86,15 @@ export default async function AdminOpenShiftsPage({ searchParams }: { searchPara
               )}
             </CardContent>
           </Card>
+          {missed.length ? (
+            <Card>
+              <CardContent className="p-0">
+                <h2 className="border-b border-line px-5 py-3 text-sm font-semibold">Blev aldrig tillsatta (senaste 30 dagarna)</h2>
+                <p className="border-b border-line px-5 py-2 text-xs text-ink-muted">Passen har redan börjat och ingen tog dem. De kan inte längre tillsättas här.</p>
+                <Rows items={missed} />
+              </CardContent>
+            </Card>
+          ) : null}
           {closed.length ? (
             <Card>
               <CardContent className="p-0">

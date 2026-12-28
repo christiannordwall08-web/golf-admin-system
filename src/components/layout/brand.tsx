@@ -9,7 +9,7 @@ export function Brand({ className }: { className?: string }) {
       </span>
       <span className="text-[15px] leading-tight font-semibold tracking-tight text-ink">
         Golf Admin
-        <span className="block text-[11px] font-normal text-ink-muted">Personal &amp; schema</span>
+        <span className="block text-[11px] font-normal text-ink-muted">Personal och schema</span>
       </span>
     </div>
   );

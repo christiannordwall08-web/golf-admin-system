@@ -1,6 +1,5 @@
 import { CalendarOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { AvailabilityForm } from "@/components/availability/availability-form";
@@ -11,7 +10,7 @@ import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { getMyAvailability } from "@/server/services/availability";
 import { TIME_OFF_KIND_LABEL, TIME_OFF_STATUS_LABEL, type TimeOffRow, listMyTimeOff } from "@/server/services/time-off";
-import { cancelTimeOffAction } from "./actions";
+import { CancelTimeOffForm } from "./cancel-form";
 import { TimeOffRequestForm } from "./request-form";
 
 const TONE = { PENDING: "warning", APPROVED: "success", DENIED: "danger", CANCELLED: "neutral" } as const;
@@ -30,10 +29,7 @@ function Row({ r, canCancel }: { r: TimeOffRow; canCancel: boolean }) {
       {r.note ? <span className="text-ink-muted italic">{r.note}</span> : null}
       {r.decisionComment ? <span className="text-xs text-ink-muted">Svar{r.decidedBy ? ` från ${r.decidedBy}` : ""}: {r.decisionComment}</span> : null}
       {canCancel && (r.status === "PENDING" || r.status === "APPROVED") ? (
-        <form action={cancelTimeOffAction} className="ml-auto">
-          <input type="hidden" name="id" value={r.id} />
-          <Button type="submit" variant="ghost" size="sm">Avbryt</Button>
-        </form>
+        <CancelTimeOffForm id={r.id} approved={r.status === "APPROVED"} />
       ) : null}
     </li>
   );
@@ -54,7 +50,7 @@ export async function TimeOffPage({ category }: { category: WorkCategory }) {
       <Card className="mb-6">
         <CardHeader>
           <CardTitle>Önskemål för {formatMonthYear(next.year, next.month)}</CardTitle>
-          <CardDescription>Tala om vilka dagar du inte kan och vilka du gärna jobbar, så tar admin hänsyn till det när schemat görs.</CardDescription>
+          <CardDescription>Tala om vilka dagar du inte kan och vilka du gärna jobbar, så tar Admin hänsyn till det när schemat görs.</CardDescription>
         </CardHeader>
         <CardContent>
           <AvailabilityForm category={category} year={next.year} month={next.month} monthLabel={formatMonthYear(next.year, next.month)} initial={{ cannot: mine.cannot, prefer: mine.prefer, wantedShifts: mine.wantedShifts, note: mine.note, submitted: !!mine.submittedAt }} />

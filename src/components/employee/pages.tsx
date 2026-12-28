@@ -22,6 +22,7 @@ import { requireEmployeeArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { type MyMonth, getMyMonth } from "@/server/queries/self";
 import { getTeamMonth } from "@/server/queries/team";
+import { listMyPayrollAdjustments } from "@/server/services/payroll-adjustments";
 
 type SP = Promise<{ m?: string }>;
 
@@ -30,8 +31,9 @@ async function load(category: WorkCategory, searchParams: SP) {
   const { session, employee } = await requireEmployeeArea(category);
   const now = new Date();
   const ym = parseMonthParam((await searchParams).m, now);
-  const my = await getMyMonth(getDb(), toActor(session), { userId: session.user.id, employeeId: employee.id, ...ym, now });
-  return { my, ym, now };
+  const actor = toActor(session);
+  const my = await getMyMonth(getDb(), actor, { userId: session.user.id, employeeId: employee.id, ...ym, now });
+  return { my, ym, now, actor };
 }
 
 const dayLabel = (d: Date) => formatDateLong(d);
@@ -93,7 +95,7 @@ export async function EmployeeHome({ category, searchParams }: { category: WorkC
             <p className="mt-2 text-sm text-ink-muted">Du har inga kommande pass just nu.</p>
           )}
         </Card>
-        <StatCard label="Jobbat hittills i månaden" value={formatDuration(my.summary.completedMinutes)} icon={Clock} hint={`${my.summary.completedCount} pass`} />
+        <StatCard label="Jobbat hittills i månaden" value={formatDuration(my.worked.minutes)} icon={Clock} hint={`${my.worked.count} pass`} />
         <StatCard label="Kvar att jobba i månaden" value={formatDuration(my.summary.remainingMinutes)} icon={Hourglass} hint={`${my.summary.remainingCount} pass`} />
         <StatCard label="Pass att bekräfta" value={my.pendingApprovals} icon={ShieldCheck} hint={my.pendingApprovals > 0 ? "Tryck Mitt schema och bekräfta (gäller alla månader)" : "Inga pass väntar"} />
         {my.estimatedCompensationOre !== null ? (
@@ -147,7 +149,7 @@ export async function EmployeeSchedule({ category, searchParams }: { category: W
         <Card className="mb-6 border-2 border-warning-200">
           <CardHeader>
             <CardTitle>Du har {toApprove.length} pass att bekräfta</CardTitle>
-            <CardDescription>Tryck &quot;Jag kommer&quot; så vet Admin att du kan jobba. Kan du inte? Be en kollega ta passet under Passbyten.</CardDescription>
+            <CardDescription>Tryck &quot;Jag kommer&quot; så vet Admin att du kan jobba. Kan du inte? Be en kollega ta passet under ”Byta eller ta pass”.</CardDescription>
             {toApprove.length > 1 ? (
               <form action={approveAllShiftsAction} className="mt-2">
                 <input type="hidden" name="category" value={category} />
@@ -188,7 +190,7 @@ export async function EmployeeSchedule({ category, searchParams }: { category: W
         }))}
       />
       <Notice tone="info" className="mt-6">
-        Du kan inte flytta pass själv. Vill du byta bort ett pass eller få det ändrat gör du en begäran under Passbyten, och Admin avgör.
+        Du kan inte flytta pass själv. Vill du byta bort ett pass eller få det ändrat gör du en begäran under ”Byta eller ta pass”, och Admin avgör.
       </Notice>
     </>
   );
@@ -196,15 +198,23 @@ export async function EmployeeSchedule({ category, searchParams }: { category: W
 
 /** Mina timmar: genomförda och kommande pass med summor. Aldrig andras timmar eller löner. */
 export async function EmployeeHours({ category, searchParams }: { category: WorkCategory; searchParams: SP }) {
-  const { my, ym, now } = await load(category, searchParams);
+  const { my, ym, now, actor } = await load(category, searchParams);
   const home = CATEGORY_HOME[category];
+  // Justeringar efter att månaden stängts räknas in i det du får betalt för (bara dina egna, avgränsat på inloggningen).
+  const adjustments = await listMyPayrollAdjustments(getDb(), actor, { category, ...ym });
+  const adjustmentMinutes = adjustments.reduce((n, a) => n + a.minutesDelta, 0);
   return (
     <>
       <PageHeader title="Mina timmar" description={`${CATEGORY_LABEL[category]} · ${formatMonthYear(ym.year, ym.month)}`} actions={<MonthNav basePath={`${home}/timmar`} ym={ym} now={now} />} />
       <section aria-label="Sammanfattning" className="mb-6 grid gap-4 sm:grid-cols-3">
-        <StatCard label="Jobbat hittills" value={formatDuration(my.summary.completedMinutes)} icon={Clock} hint="Enligt schemat" />
+        <StatCard label="Jobbat hittills" value={formatDuration(my.worked.minutes)} icon={Clock} hint="Registrerad tid efter rast, annars schemat" />
         <StatCard label="Kvar att jobba" value={formatDuration(my.summary.remainingMinutes)} icon={Hourglass} hint="Resten av månaden" />
-        <StatCard label="Godkänt av Admin" value={formatDuration(my.approvedMinutes)} icon={ShieldCheck} hint="Det här får du betalt för" />
+        <StatCard
+          label="Godkänt av Admin"
+          value={formatDuration(my.approvedMinutes + adjustmentMinutes)}
+          icon={ShieldCheck}
+          hint={adjustmentMinutes !== 0 ? `Det här får du betalt för, inklusive justering ${adjustmentMinutes > 0 ? "+" : ""}${formatDuration(adjustmentMinutes)}` : "Det här får du betalt för"}
+        />
       </section>
       {my.estimatedCompensationOre !== null ? (
         <Notice tone="success" title={`Ungefärlig ersättning hittills: ${formatSek(my.estimatedCompensationOre)}`} className="mb-6">
@@ -217,7 +227,7 @@ export async function EmployeeHours({ category, searchParams }: { category: Work
         <ShiftTable my={my} />
       )}
       <OvertimeCard category={category} />
-      <p className="mt-4 text-xs text-ink-muted">Timmarna bygger på schemat. Admin godkänner tiden varje månad, och bara godkänd tid ger ersättning.</p>
+      <p className="mt-4 text-xs text-ink-muted">&quot;Jobbat hittills&quot; bygger på din registrerade tid (efter rast och med godkänd extra tid) och på schemat tills tiden är registrerad. &quot;Kvar att jobba&quot; är schemat. Admin godkänner tiden varje månad, och bara godkänd tid ger ersättning.</p>
     </>
   );
 }
@@ -232,7 +242,7 @@ export async function TeamSchedule({ category, searchParams }: { category: WorkC
   return (
     <>
       <PageHeader title="Vem jobbar" description={`${CATEGORY_LABEL[category]} · ${formatMonthYear(ym.year, ym.month)} · alla publicerade pass`} actions={<MonthNav basePath={`${home}/lag`} ym={ym} now={now} />} />
-      <p className="mb-4 text-sm text-ink-muted">Så ser du vem du kan be om ett passbyte. Dina egna pass har en grön ram. Byten gör du under Passbyten.</p>
+      <p className="mb-4 text-sm text-ink-muted">Så ser du vem du kan be om ett passbyte. Dina egna pass har en grön ram. Byten gör du under ”Byta eller ta pass”.</p>
       <ScheduleCalendar
         ym={ym}
         now={now}

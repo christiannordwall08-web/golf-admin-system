@@ -119,7 +119,7 @@ export function StatusForm({ employeeId, active, endDate, name, isSelf, today }:
   return (
     <Section
       title="Anställning"
-      hint={active ? "Att avsluta en anställning raderar inget: personen och all historik finns kvar, men kontot spärras och personen kan inte logga in." : `Avslutad ${endDate ?? ""}. Du kan aktivera anställningen igen.`}
+      hint={active ? "Att avsluta en anställning raderar inget: personen och all historik finns kvar. Har personen inget annat aktivt jobb spärras kontot och personen kan inte logga in." : `Avslutad ${endDate ?? ""}. Du kan aktivera anställningen igen.`}
     >
       <form action={action} className="flex flex-col gap-3">
         <input type="hidden" name="employeeId" value={employeeId} />
@@ -130,8 +130,8 @@ export function StatusForm({ employeeId, active, endDate, name, isSelf, today }:
             <p className="text-sm text-ink-muted">Du kan inte avsluta din egen anställning.</p>
           ) : (
             <div className="flex flex-wrap items-end gap-3">
-              <div><Label htmlFor="endDate">Sista dag</Label><Input id="endDate" name="endDate" type="date" defaultValue={today} required /></div>
-              <Button type="submit" variant="danger" onClick={confirmThen(`Avsluta ${genitive(name)} anställning? Kontot spärras och personen loggas ut. Historiken finns kvar.`)}>Avsluta anställning</Button>
+              <div><Label htmlFor="endDate">Sista dag</Label><Input id="endDate" name="endDate" type="date" defaultValue={today} max={today} required aria-describedby="endDateHint" /><p id="endDateHint" className="mt-1 text-xs text-ink-muted">Idag eller tidigare. Avslutet gäller direkt.</p></div>
+              <Button type="submit" variant="danger" onClick={confirmThen(`Avsluta ${genitive(name)} anställning nu? Har personen inget annat aktivt jobb spärras kontot och personen loggas ut. Historiken finns kvar.`)}>Avsluta anställning</Button>
             </div>
           )
         ) : (

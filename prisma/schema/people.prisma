@@ -103,7 +103,9 @@ model Session {
   /// Vilken inloggning som användes. ADMIN = adminpanelen, EMPLOYEE = anställdpanelen. Styr vad sessionen får göra.
   context    SessionContext @default(EMPLOYEE)
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Pushprenumerationer som gjorts i den här inloggningen (raderas med sessionen).
+  pushSubscriptions PushSubscription[]
 
   @@index([userId])
   @@index([expiresAt])

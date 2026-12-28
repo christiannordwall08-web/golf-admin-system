@@ -71,6 +71,34 @@ export function resolveRateForDate(periods: readonly RatePeriod[], date: string)
   return matches[0] ?? null;
 }
 
+/**
+ * Timlönen för GODKÄND tid. Regeln: godkänd tid behåller den timlön som gällde när Admin godkände den (`payRateId`), så att en senare
+ * ändring av timlönen eller av lönetypen aldrig ändrar redan godkänd tid. Saknades timlön vid godkännandet (`payRateId` null) och
+ * personen har timlön, används perioden som gäller arbetsdagen nu (timlönen lades in i efterhand). Annars ges ingen ersättning.
+ * En korrigering av passet godkänner det på nytt och tar då den timlön som gäller arbetsdagen vid korrigeringen.
+ */
+export function rateForApprovedWork(
+  periods: readonly RatePeriod[],
+  entry: { payRateId: string | null; workDate: string; hourlyPaid: boolean },
+): RatePeriod | null {
+  if (entry.payRateId) {
+    const frozen = periods.find((p) => p.id === entry.payRateId);
+    if (frozen) return frozen;
+  }
+  return entry.hourlyPaid ? resolveRateForDate(periods, entry.workDate) : null;
+}
+
+/**
+ * Första låsta månad ("YYYY-MM") som en ny timlön från `effectiveFrom` skulle gälla i, eller null. En ny period gäller tills vidare,
+ * så den täcker varje månad från och med `effectiveFrom`s månad. Låsta månader rättas bara med justeringar.
+ */
+export function firstLockedMonthCovered(effectiveFrom: string, lockedMonths: readonly { year: number; month: number }[]): string | null {
+  assertDate(effectiveFrom);
+  const from = effectiveFrom.slice(0, 7);
+  const keys = lockedMonths.map((m) => `${m.year}-${String(m.month).padStart(2, "0")}`).filter((k) => k >= from).sort();
+  return keys[0] ?? null;
+}
+
 export type RateChangePlan = {
   /** Perioden som ska stängas (sätt validTo), eller null om ingen är öppen. */
   close: { id: string; validTo: string } | null;

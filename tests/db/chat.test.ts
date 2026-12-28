@@ -76,4 +76,36 @@ describe("chatt", () => {
     await expect(sendMessage(db, w.ada, "chat-golfshop", "en till", new Date(T(10).getTime() + 21_000))).rejects.toThrow(/för många/);
     await sendMessage(db, w.ada, "chat-golfshop", "senare", T(12));
   });
+
+  it("direktchatt stängs när ingen längre är admin eller mottagaren inte är aktiv (kontrolleras vid varje meddelande)", async () => {
+    const w = await world();
+    const c = await openDirect(db, w.admin, w.bo.userId);
+    await sendMessage(db, w.admin, c, "Hej Bo", T(20));
+    expect((await getChannelView(db, w.bo, c)).readOnly).toBeNull();
+    // Adam tas bort som admin men är kvar som anställd: Bo och Adam får inte fortsätta skriva privat.
+    await db.user.update({ where: { id: w.admin.userId }, data: { role: "GOLFSHOP" } });
+    await db.employee.create({ data: { userId: w.admin.userId, firstName: "Adam", lastName: "Ex", category: "GOLFSHOP", isTestData: true } });
+    const adamAsStaff = { userId: w.admin.userId, isAdmin: false, categories: ["GOLFSHOP" as const] };
+    await expect(sendMessage(db, w.bo, c, "Hej igen", T(21))).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(sendMessage(db, adamAsStaff, c, "Hej igen", T(21))).rejects.toThrow(/ingen av er längre är Admin/);
+    expect((await getChannelView(db, w.bo, c)).readOnly).toMatch(/ingen av er längre är Admin/);
+    expect(await db.chatMessage.count({ where: { channelId: c } })).toBe(1);
+
+    // Admin skriver till en inaktiverad person: stoppas, och ingen notis skapas.
+    const admin2 = await makeAdmin(db, "Eva");
+    const eva = { userId: admin2.id, isAdmin: true, categories: [] };
+    const c2 = await openDirect(db, eva, w.ada.userId);
+    await db.user.update({ where: { id: w.ada.userId }, data: { isActive: false } });
+    await expect(sendMessage(db, eva, c2, "Hej Ada", T(22))).rejects.toThrow(/inte längre är aktiv/);
+    expect(await db.notification.count({ where: { userId: w.ada.userId, type: "CHAT_DIRECT_MESSAGE" } })).toBe(0);
+  });
+
+  it("fäst meddelande i direktchatt ger ingen notis till den vars anställning avslutats", async () => {
+    const w = await world();
+    const c = await openDirect(db, w.admin, w.bo.userId);
+    const id = await sendMessage(db, w.admin, c, "Viktigt", T(30));
+    await db.employee.updateMany({ where: { userId: w.bo.userId }, data: { status: "INACTIVE" } });
+    await setPinned(db, w.admin, id, true, T(31));
+    expect(await db.notification.count({ where: { userId: w.bo.userId, type: "CHAT_PINNED" } })).toBe(0);
+  });
 });

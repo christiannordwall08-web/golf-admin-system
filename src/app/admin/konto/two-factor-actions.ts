@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireAdminArea } from "@/server/auth/current-user";
+import { requireAdminAccountArea } from "@/server/auth/current-user";
 import { MissingAppSecretError } from "@/server/auth/totp";
 import { getDb } from "@/server/db";
 import { AppError } from "@/server/errors";
@@ -18,7 +18,7 @@ export type TwoFactorState = { error?: string; ok?: string; recoveryCodes?: stri
 const text = (f: FormData, k: string) => (typeof f.get(k) === "string" ? (f.get(k) as string).slice(0, 200) : "");
 
 async function run(fn: (userId: string) => Promise<TwoFactorState>): Promise<TwoFactorState> {
-  const session = await requireAdminArea();
+  const session = await requireAdminAccountArea();
   try {
     const r = await fn(session.user.id);
     revalidatePath("/admin/konto");

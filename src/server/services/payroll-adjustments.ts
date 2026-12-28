@@ -5,11 +5,12 @@ import { can } from "@/domain/roles";
 import { dateStringToDbDate, dbDateToString, formatDateShort, localToInstant } from "@/domain/time";
 import { writeAudit } from "@/server/audit";
 import type { DbClient, PrismaClient } from "@/server/db-client";
-import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { fullName, toRatePeriods } from "@/server/queries/mappers";
 import { notify } from "./notifications";
 import type { Actor } from "./pay-rates";
 import { payrollMonthRange } from "./payroll";
+import { lockMonthRow } from "./payroll-lock";
 
 /**
  * Rättning av en enskild persons tid i en LÅST månad, utan att öppna hela månaden.
@@ -54,42 +55,55 @@ export async function addPayrollAdjustment(
   const report = await db.monthlyPayrollReport.findUnique({ where: { year_month: { year: input.year, month: input.month } } });
   if (!report || report.status !== "LOCKED") throw new ValidationError("Månaden är inte låst. Rätta direkt i registreringen i stället.");
 
-  const employee = await db.employee.findUnique({ where: { id: employeeId }, include: { payRates: true } });
+  return db.$transaction((tx) => createAdjustmentTx(tx, actor, { reportId: report.id, year: input.year, month: input.month, employeeId, minutesDelta, date, reason }, now));
+}
+
+/**
+ * Skapar en justering i en låst månad INNE i en transaktion (används också när extra tid godkänns efter låsningen).
+ * Värderas med timlönen som gällde datumet. Revisionsloggas och personen får en notis med länk till rätt "Mina timmar".
+ */
+export async function createAdjustmentTx(
+  tx: DbClient,
+  actor: Actor,
+  input: { reportId: string; year: number; month: number; employeeId: string; minutesDelta: number; date: string; reason: string; workTimeEntryId?: string | null },
+  now: Date,
+): Promise<AdjustmentRow> {
+  const { employeeId, minutesDelta, date, reason } = input;
+  const month = await lockMonthRow(tx, input.year, input.month, "share"); // samtidig "öppna igen" väntar på oss och ser justeringen
+  if (month.status !== "LOCKED") throw new ConflictError("Månaden öppnades just igen. Rätta direkt i registreringen i stället.");
+  const employee = await tx.employee.findUnique({ where: { id: employeeId }, include: { payRates: true } });
   if (!employee) throw new NotFoundError("Personen finns inte.");
   if (!employee.hourlyPaid) throw new ValidationError("Personen ingår inte i timlön. Det finns ingen ersättning att justera.");
   const rate = resolveRateForDate(toRatePeriods(employee.payRates), date);
   if (!rate) throw new ValidationError(`Timlön saknas för ${fullName(employee)} den ${date}. Lägg in timlön först.`);
   const amountDeltaOre = (minutesDelta < 0 ? -1 : 1) * compensationOre(Math.abs(minutesDelta), rate.hourlyRateOre);
 
-  const row = await db.$transaction(async (tx) => {
-    const a = await tx.payrollAdjustment.create({
-      data: { reportId: report.id, employeeId, minutesDelta, amountDeltaOre, reason, effectiveDate: dateStringToDbDate(date), createdById: actor.id, createdAt: now },
-    });
-    await writeAudit(tx, {
-      actorId: actor.id,
-      action: "PAYROLL_ADJUSTED",
-      entityType: "MonthlyPayrollReport",
-      entityId: report.id,
-      after: { employeeId, minutesDelta, amountDeltaOre, date },
-      metadata: { year: input.year, month: input.month },
-    });
-    if (employee.userId) {
-      const h = Math.floor(Math.abs(minutesDelta) / 60);
-      const m = Math.abs(minutesDelta) % 60;
-      await notify(tx, {
-        userIds: [employee.userId],
-        type: "WORKTIME_CORRECTED",
-        title: "Din tid för en tidigare månad har justerats",
-        body: `Admin ${minutesDelta > 0 ? "lade till" : "drog av"} ${h > 0 ? `${h} h ` : ""}${m} min för ${formatDateShort(localToInstant(date, "12:00"))}. Anledning: ${reason}`,
-        linkPath: "/golfshop/timmar",
-        entityType: "PayrollAdjustment",
-        entityId: a.id,
-      });
-    }
-    return a;
+  const a = await tx.payrollAdjustment.create({
+    data: { reportId: input.reportId, employeeId, workTimeEntryId: input.workTimeEntryId ?? null, minutesDelta, amountDeltaOre, reason, effectiveDate: dateStringToDbDate(date), createdById: actor.id, createdAt: now },
   });
+  await writeAudit(tx, {
+    actorId: actor.id,
+    action: "PAYROLL_ADJUSTED",
+    entityType: "MonthlyPayrollReport",
+    entityId: input.reportId,
+    after: { employeeId, minutesDelta, amountDeltaOre, date },
+    metadata: { year: input.year, month: input.month },
+  });
+  if (employee.userId) {
+    const h = Math.floor(Math.abs(minutesDelta) / 60);
+    const m = Math.abs(minutesDelta) % 60;
+    await notify(tx, {
+      userIds: [employee.userId],
+      type: "WORKTIME_CORRECTED",
+      title: "Din tid för en tidigare månad har justerats",
+      body: `Admin ${minutesDelta > 0 ? "lade till" : "drog av"} ${h > 0 ? `${h} h ` : ""}${m} min för ${formatDateShort(localToInstant(date, "12:00"))}. Anledning: ${reason}`,
+      linkPath: `/${employee.category === "BOLLPLOCKARE" ? "bollplockare" : "golfshop"}/timmar?m=${date.slice(0, 7)}`,
+      entityType: "PayrollAdjustment",
+      entityId: a.id,
+    });
+  }
   return {
-    id: row.id,
+    id: a.id,
     employeeId,
     employeeName: fullName(employee),
     category: employee.category,
@@ -98,7 +112,7 @@ export async function addPayrollAdjustment(
     amountDeltaOre,
     reason,
     createdBy: actor.id,
-    createdAt: row.createdAt,
+    createdAt: a.createdAt,
   };
 }
 
@@ -123,4 +137,39 @@ export async function listPayrollAdjustments(db: DbClient, actor: Actor, year: n
     createdBy: r.createdBy.name ?? r.createdBy.email,
     createdAt: r.createdAt,
   }));
+}
+
+/**
+ * Personer som kan få en justering i månaden, oberoende av sidans filter: alla med timlön som var anställda någon dag i månaden
+ * (även de som helt saknar pass, t.ex. när ett pass glömdes). Bara Admin.
+ */
+export async function listAdjustableEmployees(db: DbClient, actor: Actor, year: number, month: number): Promise<{ id: string; name: string }[]> {
+  if (!can(actor.role, "payroll:approve")) throw new ForbiddenError();
+  const { first, last } = payrollMonthRange(year, month);
+  const rows = await db.employee.findMany({
+    where: {
+      hourlyPaid: true,
+      AND: [
+        { OR: [{ employmentStartDate: null }, { employmentStartDate: { lte: dateStringToDbDate(last) } }] },
+        { OR: [{ employmentEndDate: null }, { employmentEndDate: { gte: dateStringToDbDate(first) } }] },
+      ],
+    },
+    select: { id: true, firstName: true, lastName: true, category: true },
+  });
+  const names = rows.map((r) => fullName(r));
+  return rows
+    .map((r, i) => ({ id: r.id, name: names.filter((n) => n === names[i]).length > 1 ? `${names[i]} (${r.category === "GOLFSHOP" ? "Golfshop" : "Bollplockare"})` : names[i] }))
+    .sort((a, b) => a.name.localeCompare(b.name, "sv"));
+}
+
+/** Mina egna justeringar i en månad och grupp (personalen). Avgränsat med userId från sessionen, aldrig med ett id från formulär. */
+export async function listMyPayrollAdjustments(db: DbClient, actor: Actor, input: { category: "GOLFSHOP" | "BOLLPLOCKARE"; year: number; month: number }): Promise<{ id: string; date: string; minutesDelta: number; reason: string }[]> {
+  if (!can(actor.role, "worktime:read:own")) throw new ForbiddenError();
+  const { last } = payrollMonthRange(input.year, input.month);
+  const rows = await db.payrollAdjustment.findMany({
+    where: { employee: { userId: actor.id, category: input.category }, report: { year: input.year, month: input.month, status: "LOCKED" } },
+    select: { id: true, effectiveDate: true, minutesDelta: true, reason: true },
+    orderBy: { createdAt: "asc" },
+  });
+  return rows.map((r) => ({ id: r.id, date: r.effectiveDate ? dbDateToString(r.effectiveDate) : last, minutesDelta: r.minutesDelta, reason: r.reason }));
 }

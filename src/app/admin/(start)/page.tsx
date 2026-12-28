@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { Table, TableWrap, Td, Th } from "@/components/ui/table";
 import { formatDuration, formatSek } from "@/domain/money";
-import { formatDateShort, formatMonthYear, formatTimeRange, stockholmDateOf } from "@/domain/time";
+import { formatDateShort, formatMonthYear, formatTime, formatTimeRange, stockholmDateOf } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { getAdminDashboard } from "@/server/queries/dashboard";
@@ -24,6 +24,11 @@ import { countUnreadChat } from "@/server/services/chat";
 import { getClosingsForPeriod } from "@/server/services/closing-export";
 
 export const metadata: Metadata = { title: "Översikt" };
+
+/** Samma visning som i schemat: bollplockarpass har ingen fast sluttid. */
+const shiftTime = (s: { openEnded: boolean; startsAt: Date; endsAt: Date }) =>
+  s.openEnded ? `in från ${formatTime(s.startsAt)} (ingen fast sluttid)` : formatTimeRange(s.startsAt, s.endsAt);
+const katParam = (c: "GOLFSHOP" | "BOLLPLOCKARE") => (c === "GOLFSHOP" ? "golfshop" : "bollplockare");
 
 export default async function AdminHome() {
   // Samma kontroll som layouten: en sida ska aldrig förlita sig på att en layout körts.
@@ -48,11 +53,17 @@ export default async function AdminHome() {
   ]);
   const todo = [
     ...publishDue.map((d) => ({ n: 1, text: () => `Schemat för ${d.label} har inte skickats ut än. Det brukar gå ut omkring den 15:e`, href: `/admin/schema?kat=${d.category === "GOLFSHOP" ? "golfshop" : "bollplockare"}&m=${d.year}-${String(d.month).padStart(2, "0")}`, cta: "Öppna schemat" })),
-    { n: d.actions.openSwapRequests, text: (n: number) => `${n} ${n === 1 ? "passbyte väntar" : "passbyten väntar"} på ditt svar`, href: "/admin/passbyten", cta: "Svara" },
+    { n: d.actions.openSwapRequests, text: (n: number) => `${n} ${n === 1 ? "passbyte väntar" : "passbyten väntar"} på ditt beslut`, href: "/admin/passbyten", cta: "Besluta" },
+    { n: d.actions.openShiftsToAssign, text: (n: number) => `${n} ${n === 1 ? "ledigt pass har" : "lediga pass har"} intresseanmälningar. Välj vem som får passet`, href: "/admin/lediga-pass", cta: "Välj person" },
     { n: timeOffPending, text: (n: number) => `${n} ${n === 1 ? "ledighetsansökan väntar" : "ledighetsansökningar väntar"} på ditt svar`, href: "/admin/ledighet", cta: "Svara" },
     { n: overtimePending, text: (n: number) => `${n} ${n === 1 ? "rapport om extra tid väntar" : "rapporter om extra tid väntar"} på ditt svar`, href: "/admin/rapporter?extra=1#extra-tid", cta: "Svara" },
     { n: needsReview, text: (n: number) => `${n} ${n === 1 ? "bollplockarpass" : "bollplockarpass"} behöver kontrolleras`, href: "/admin/rapporter?kat=bollplockare&status=NEEDS_REVIEW", cta: "Kontrollera" },
-    { n: d.actions.draftShifts, text: (n: number) => `${n} ${n === 1 ? "pass är" : "pass är"} inlagda men inte publicerade (personalen ser dem inte än)`, href: "/admin/schema", cta: "Öppna schemat" },
+    {
+      n: d.actions.draftShifts,
+      text: (n: number) => `${n} ${n === 1 ? "pass är inlagt" : "pass är inlagda"} men inte publicerade (personalen ser dem inte än)${d.actions.firstDraft ? `. Det första ligger i ${formatMonthYear(d.actions.firstDraft.year, d.actions.firstDraft.month)}` : ""}`,
+      href: d.actions.firstDraft ? `/admin/schema?kat=${katParam(d.actions.firstDraft.category)}&m=${d.actions.firstDraft.year}-${String(d.actions.firstDraft.month).padStart(2, "0")}` : "/admin/schema",
+      cta: "Öppna schemat",
+    },
     { n: chatUnread, text: (n: number) => `${n} ${n === 1 ? "oläst meddelande" : "olästa meddelanden"} i chatten`, href: "/admin/chatt", cta: "Läs" },
   ].filter((t) => t.n > 0);
   const hour = Number(new Intl.DateTimeFormat("sv-SE", { hour: "numeric", timeZone: "Europe/Stockholm" }).format(now));
@@ -92,7 +103,7 @@ export default async function AdminHome() {
       <section aria-label="Idag" className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rise-in"><StatCard label="Jobbar idag" value={todayPeople} icon={CalendarClock} hint={`${d.today.length} pass · ${ongoing} pågår just nu enligt schema`} /></div>
         <div className="rise-in [animation-delay:60ms]"><StatCard label="Dagens summa" value={closingToday ? formatSek(closingToday.dayTotalOre) : "–"} icon={Wallet} hint={closingToday ? "Från dagens dagsavslut" : "Inget dagsavslut inskickat än"} /></div>
-        <div className="rise-in [animation-delay:120ms]"><StatCard label="Att svara på" value={d.actions.openSwapRequests + timeOffPending + overtimePending} icon={Repeat} hint="Byten, ledighet och extra tid" /></div>
+        <div className="rise-in [animation-delay:120ms]"><StatCard label="Att svara på" value={d.actions.openSwapRequests + timeOffPending + overtimePending} icon={Repeat} hint="Passbyten att besluta, ledighet och extra tid" /></div>
         <div className="rise-in [animation-delay:180ms]"><StatCard label="Olästa i chatten" value={chatUnread} icon={MessagesSquare} hint="Från personal och grupper" /></div>
       </section>
 
@@ -104,7 +115,7 @@ export default async function AdminHome() {
         <CardContent>
           <BarChart
             title="Omsättning per dag, senaste två veckorna"
-            data={recent.days.map((x) => ({ key: x.date, label: `${Number(x.date.slice(8))}/${Number(x.date.slice(5, 7))}`, value: x.totalOre, detail: x.missing ? "avslut saknas" : undefined }))}
+            data={recent.days.map((x) => ({ key: x.date, label: `${Number(x.date.slice(8))}/${Number(x.date.slice(5, 7))}`, value: x.totalOre, detail: x.missing ? "avslut saknas" : undefined, missing: x.missing }))}
             formatValue={formatSek}
             formatAxis={(v) => (v >= 1_000_00 ? `${Math.round(v / 1_000_00)} tkr` : `${Math.round(v / 100)} kr`)}
             labelEvery={2}
@@ -124,7 +135,7 @@ export default async function AdminHome() {
         <StatCard label="Godkända timmar" value={formatDuration(d.approvedMinutes)} icon={UserCheck} hint="Godkänn under Godkänn tid & lön" />
         <StatCard label="Preliminär lönekostnad" value={formatSek(d.monthTotals.estimatedCompensationOre)} icon={CircleDollarSign} hint={d.monthTotals.shiftsMissingRate > 0 ? `${d.monthTotals.shiftsMissingRate} genomförda pass saknar timlön och ingår inte` : "Genomförda pass × timlön, ej godkänd"} />
         <StatCard label="Väntar på bekräftelse" value={d.actions.pendingApprovals} icon={ShieldCheck} hint="Pass som personalen inte bekräftat än" />
-        <StatCard label="Bytesförfrågningar" value={d.actions.openSwapRequests} icon={Repeat} hint="Öppna ärenden" />
+        <StatCard label="Passbyten att besluta" value={d.actions.openSwapRequests} icon={Repeat} hint="Kollegan har svarat, väntar på dig" />
         <StatCard
           label="Dagens summa (dagsavslut)"
           value={closingToday ? formatSek(closingToday.dayTotalOre) : "–"}
@@ -155,7 +166,7 @@ export default async function AdminHome() {
                       <Td className="font-medium"><span className="inline-flex items-center gap-2">{s.employeeName}{s.employeeIsAdmin ? <AdminTag /> : null}</span></Td>
                       <Td><CategoryBadge category={s.category} /></Td>
                       <Td>{formatDateShort(s.startsAt)}</Td>
-                      <Td className="tabular-nums">{formatTimeRange(s.startsAt, s.endsAt)}</Td>
+                      <Td className="tabular-nums">{shiftTime(s)}</Td>
                       <Td><PhaseBadge phase={s.phase} /></Td>
                     </tr>
                   ))}
@@ -186,7 +197,7 @@ export default async function AdminHome() {
                       <Td className="font-medium"><span className="inline-flex items-center gap-2">{s.employeeName}{s.employeeIsAdmin ? <AdminTag /> : null}</span></Td>
                       <Td><CategoryBadge category={s.category} /></Td>
                       <Td>{formatDateShort(s.startsAt)}</Td>
-                      <Td className="tabular-nums">{formatTimeRange(s.startsAt, s.endsAt)}</Td>
+                      <Td className="tabular-nums">{shiftTime(s)}</Td>
                       <Td><ApprovalBadge status={s.approvalStatus} /></Td>
                     </tr>
                   ))}

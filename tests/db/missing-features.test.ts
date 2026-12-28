@@ -95,7 +95,7 @@ describe("ledighet och tillgänglighet", () => {
     const r = await createTimeOffRequest(db, w.eAct, { category: "GOLFSHOP", kind: "UNAVAILABLE", startDate: "2026-12-12", endDate: "2026-12-13" }, NOW);
     let overview = await listTimeOffForAdmin(db, w.admin, NOW);
     expect(overview.pending).toHaveLength(1);
-    expect(overview.pending[0].conflicts).toEqual([{ shiftId: clash.id, date: "2026-12-12" }]);
+    expect(overview.pending[0].conflicts).toEqual([{ shiftId: clash.id, date: "2026-12-12", category: "GOLFSHOP", outcome: "RELEASE" }]);
     await expect(listTimeOffForAdmin(db, w.eAct, NOW)).rejects.toBeInstanceOf(ForbiddenError);
 
     // varning redan vid väntande ansökan

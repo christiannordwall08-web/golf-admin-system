@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { SubmitButton } from "@/components/ui/submit-button";
+import { flashErrorText } from "@/domain/flash";
 import { CLAIM_STATUS_LABEL } from "@/domain/open-shifts";
 import { CATEGORY_HOME, type WorkCategory } from "@/domain/roles";
 import { formatDateLong, localToInstant } from "@/domain/time";
@@ -14,6 +15,7 @@ import { listOpenShiftsForEmployee } from "@/server/services/open-shifts";
 import type { Actor } from "@/server/services/pay-rates";
 import { listMySwaps } from "@/server/services/swaps";
 import { claimOpenShiftAction, withdrawClaimAction } from "./actions";
+import { EMPLOYEE_OPEN_SHIFT_ERRORS } from "./errors";
 
 /**
  * "Lediga pass" för personal (Planday-modellen): pass som Admin lagt ut + kollegors öppna passbyten, på ett ställe.
@@ -48,13 +50,14 @@ export async function EmployeeOpenShiftsPage({
   const colleagueSwaps = swaps.filter((s) => s.kind === "OPEN" && s.needsMyAnswer);
   const base = CATEGORY_HOME[category];
   const empty = openShifts.length === 0 && colleagueSwaps.length === 0;
+  const error = flashErrorText(searchParams.fel, EMPLOYEE_OPEN_SHIFT_ERRORS);
 
   return (
     <div className="mx-auto w-full max-w-xl">
       <PageHeader title="Lediga pass" description="Pass som du kan ta. Du ser bara pass som inte krockar med ditt schema." />
-      {searchParams.fel ? (
+      {error ? (
         <Notice tone="danger" className="mb-4">
-          {searchParams.fel.slice(0, 300)}
+          {error}
         </Notice>
       ) : null}
       {searchParams.klart && FLASH[searchParams.klart] ? (

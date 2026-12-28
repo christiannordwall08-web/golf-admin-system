@@ -33,7 +33,10 @@ export type CalendarShift = {
   version?: number;
 };
 
-/** Kan tas bort direkt i kalendern: kommande eller pågående pass som inte redan är inställda. */
+/**
+ * Kan tas bort direkt i kalendern: bara pass som inte har börjat. Ett pågående pass (personen kan redan vara incheckad)
+ * ställs in via passets sida, där Admin ser vad som redan registrerats.
+ */
 const removable = (s: CalendarShift) => s.version !== undefined && s.phase === "UPCOMING";
 
 /** Publicerat pass som ännu inte är bekräftat av personen och som inte har varit: visas med en tydlig markering. */
@@ -101,7 +104,7 @@ export function ScheduleCalendar({
               const dayShifts = byDate.get(day.date) ?? [];
               const cellClass = cn(
                 "min-h-28 border-r border-line p-1.5 last:border-r-0",
-                !day.inMonth && "bg-stone-50/60 text-ink-muted/60",
+                !day.inMonth && "bg-stone-50/60 text-ink-muted",
                 day.isWeekend && day.inMonth && "bg-stone-50/30",
               );
               const Cell = plannable && day.inMonth ? DayDropZone : "div";
@@ -114,7 +117,7 @@ export function ScheduleCalendar({
                         href={newShiftHref(day.date)}
                         aria-label={`Nytt pass ${day.date}`}
                         title="Nytt pass"
-                        className="flex size-6 items-center justify-center rounded-full text-base leading-none text-ink-muted/60 hover:bg-brand-100 hover:text-brand-800"
+                        className="flex size-6 items-center justify-center rounded-full text-base leading-none text-ink-muted hover:bg-brand-100 hover:text-brand-800"
                       >
                         +
                       </Link>

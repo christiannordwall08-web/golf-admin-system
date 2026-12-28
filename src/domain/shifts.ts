@@ -45,7 +45,20 @@ export type ShiftInterval = { id?: string; startsAt: Date; endsAt: Date };
 export type ExistingShift = ShiftInterval & {
   id: string;
   workStatus: ShiftWorkStatusLike;
+  /** Passets arbetsgrupp. Krockar gäller personen över alla hens anställningar (golfshop och bollplockare). */
+  category?: WorkCategory;
 };
+
+const GROUP_PHRASE: Record<WorkCategory, string> = { GOLFSHOP: "i golfshopen", BOLLPLOCKARE: "som bollplockare" };
+
+/**
+ * Text för en krock. Ligger det krockande passet i personens andra anställning sägs det rakt ut, annars blir felet
+ * obegripligt för Admin (passet syns inte i den grupp man tittar på).
+ */
+export function overlapMessage(candidateCategory: WorkCategory, clashing: readonly Pick<ExistingShift, "category">[]): string {
+  const other = clashing.find((s) => s.category && s.category !== candidateCategory)?.category;
+  return other ? `Personen har redan ett pass ${GROUP_PHRASE[other]} samtidigt.` : "Den anställde har redan ett överlappande pass.";
+}
 
 export type ShiftCandidate = ShiftInterval & {
   category: WorkCategory;
@@ -147,7 +160,7 @@ export function validateShiftTimes(interval: ShiftInterval): ShiftIssue | null {
 export function analyzeShift(input: {
   candidate: ShiftCandidate & { id?: string };
   employee: { id: string; category: WorkCategory; status: "ACTIVE" | "INACTIVE" } | null;
-  /** Alla andra pass för samma anställd som kan krocka. */
+  /** Alla andra pass för samma person (alla hens anställningar) som kan krocka. */
   otherShiftsOfEmployee: readonly ExistingShift[];
   /** Passets tidigare tillstånd om det redigeras. */
   previous?: ShiftSnapshot;
@@ -187,7 +200,7 @@ export function analyzeShift(input: {
         issues.push({
           code: "OVERLAP",
           severity: "error",
-          message: "Den anställde har redan ett överlappande pass.",
+          message: overlapMessage(candidate.category, clashing),
           relatedShiftIds: clashing.map((s) => s.id),
         });
       }

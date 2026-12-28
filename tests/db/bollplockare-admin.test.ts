@@ -326,6 +326,22 @@ describe("schemaläggning av flera, och konton", () => {
     expect(await db.shift.count({ where: { openEnded: true } })).toBe(4);
   });
 
+  it("publicerade direkt: varje bollplockare får EN notis för månaden (inte en per pass) och publiceringen sparas", async () => {
+    const w = await world();
+    const r = await scheduleBollplockare(db, w.admin, { employeeIds: [w.erik.employee.id, w.olle.employee.id], dates: ["2026-11-17", "2026-11-18", "2026-11-19"], publish: true, now: SETUP });
+    expect(r.created).toBe(6);
+    const notes = await db.notification.findMany({ where: { type: "SCHEDULE_PUBLISHED", userId: { in: [w.erik.user!.id, w.olle.user!.id] } } });
+    expect(notes).toHaveLength(2);
+    expect(notes.every((n) => n.title.includes("3 pass publicerade"))).toBe(true);
+    const publications = await db.schedulePublication.findMany();
+    expect(publications).toHaveLength(1);
+    expect(publications[0]).toMatchObject({ shiftCount: 6, employeesNotified: 2, publishedById: w.adminUser.id });
+
+    // Som utkast: ingen notis.
+    await scheduleBollplockare(db, w.admin, { employeeIds: [w.erik.employee.id], dates: ["2026-11-24"], now: SETUP });
+    expect(await db.notification.count({ where: { type: "SCHEDULE_PUBLISHED", userId: w.erik.user!.id } })).toBe(1);
+  });
+
   it("admin skapar konto med personlig kod: koden fungerar i den vanliga inloggningen, och visas bara en gång", async () => {
     const w = await world();
     expect(generatePersonalCode()).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);

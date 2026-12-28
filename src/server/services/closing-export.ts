@@ -1,5 +1,5 @@
-import { PDFDocument, type PDFFont, type PDFPage, StandardFonts, rgb } from "pdf-lib";
-import { detectImage } from "@/domain/daily-closing";
+import { PDFDocument, type PDFFont, type PDFPage, StandardFonts, degrees, rgb } from "pdf-lib";
+import { detectImage, jpegOrientation, sanitizeJpeg } from "@/domain/daily-closing";
 import { formatSek } from "@/domain/money";
 import { type ReportPeriod, datesInPeriod } from "@/domain/report-period";
 import { can } from "@/domain/roles";
@@ -139,8 +139,15 @@ function footer(page: PDFPage, fonts: Fonts, generated: string, n: number, total
   text(page, label, A4[0] - MARGIN - fonts.regular.widthOfTextAtSize(label, 8), 28, fonts.regular, 8, MUTED);
 }
 
-/** En sida för ett avslut: uppgifterna och bilden (JPEG/PNG bäddas in; WebP kan inte bäddas in i PDF och anges i text). */
-async function closingPage(doc: PDFDocument, fonts: Fonts, c: ExportClosing, image: Uint8Array | null) {
+/** Varför bilden inte finns på sidan (null = den ska bäddas in). */
+type ImageOmission = "SUPERSEDED" | "BUDGET" | null;
+
+/**
+ * En sida för ett avslut: uppgifterna och bilden (JPEG/PNG bäddas in; WebP kan inte bäddas in i PDF och anges i text).
+ * JPEG rensas på metadata (även äldre bilder som sparades före rensningen) och vrids enligt EXIF-orienteringen,
+ * eftersom PDF inte läser den.
+ */
+async function closingPage(doc: PDFDocument, fonts: Fonts, c: ExportClosing, image: Uint8Array | null, omitted: ImageOmission = null) {
   const page = doc.addPage(A4);
   let y = header(page, fonts, `Dagsavslut ${c.workDate}`, `Inskickat av ${c.employeeName} ${stockholmDateOf(c.uploadedAt)} kl. ${formatTime(c.uploadedAt)}`);
   const facts: [string, string][] = [
@@ -158,18 +165,42 @@ async function closingPage(doc: PDFDocument, fonts: Fonts, c: ExportClosing, ima
     y -= 13 * lines.length + 6;
   }
   y -= 8;
+  if (omitted) {
+    const why = omitted === "SUPERSEDED" ? "Bilden för ett ersatt avslut tas inte med i paketet. Den finns i appen." : "Paketet blev för stort för fler bilder. Bilden finns i appen, eller hämta PDF:en för avslutet.";
+    text(page, why, MARGIN, y - 12, fonts.regular, 10, MUTED);
+    return;
+  }
   const kind = image ? detectImage(image) : null;
-  const img = image && kind && kind.mime !== "image/webp" ? await (kind.mime === "image/png" ? doc.embedPng(image) : doc.embedJpg(image)).catch(() => null) : null;
+  const jpeg = image && kind?.mime === "image/jpeg" ? (sanitizeJpeg(image) ?? image) : null;
+  const img = image && kind && kind.mime !== "image/webp" ? await (jpeg ? doc.embedJpg(jpeg) : doc.embedPng(image)).catch(() => null) : null;
   if (img) {
+    // Orientering 5–8 betyder att bilden ska vridas en kvarts varv (då byter bredd och höjd plats). Spegling (2, 4, 5, 7) ignoreras.
+    const o = jpeg ? jpegOrientation(jpeg) : 1;
+    const quarter = o >= 5;
+    const dispW = quarter ? img.height : img.width;
+    const dispH = quarter ? img.width : img.height;
     const maxW = A4[0] - 2 * MARGIN;
     const maxH = y - 50;
-    const scale = Math.min(maxW / img.width, maxH / img.height, 1);
-    page.drawImage(img, { x: MARGIN, y: y - img.height * scale, width: img.width * scale, height: img.height * scale });
+    const scale = Math.min(maxW / dispW, maxH / dispH, 1);
+    const w = img.width * scale;
+    const h = img.height * scale;
+    const bottom = y - dispH * scale;
+    // pdf-lib vrider runt bildens nedre vänstra hörn (moturs för positiva grader).
+    if (o === 6 || o === 5) page.drawImage(img, { x: MARGIN, y: bottom + w, width: w, height: h, rotate: degrees(-90) });
+    else if (o === 8 || o === 7) page.drawImage(img, { x: MARGIN + h, y: bottom, width: w, height: h, rotate: degrees(90) });
+    else if (o === 3 || o === 4) page.drawImage(img, { x: MARGIN + w, y: bottom + h, width: w, height: h, rotate: degrees(180) });
+    else page.drawImage(img, { x: MARGIN, y: bottom, width: w, height: h });
   } else {
     const why = !image ? "Bilden kunde inte läsas." : kind?.mime === "image/webp" ? "Bilden är i WebP-format och kan inte visas i PDF. Ladda ner den i appen." : "Bilden kunde inte bäddas in. Ladda ner den i appen.";
     text(page, why, MARGIN, y - 12, fonts.regular, 10, WARN);
   }
 }
+
+/**
+ * Högsta sammanlagda bildstorlek i ett periodpaket. Paketet byggs i minnet och ska gå att mejla; nya bilder skalas ned i
+ * webbläsaren (cirka 1 MB), men äldre bilder kan vara upp till 10 MB styck. Bilder utöver gränsen ersätts med en hänvisning.
+ */
+export const MAX_PERIOD_PDF_IMAGE_BYTES = 60 * 1024 * 1024;
 
 async function newDoc(title: string): Promise<{ doc: PDFDocument; fonts: Fonts }> {
   const doc = await PDFDocument.create();
@@ -221,7 +252,21 @@ export async function buildPeriodPdf(data: ClosingsPeriodData, storage: FileStor
   y -= 6;
   row(["Summa", formatSek(data.totalOre), String(data.closings.filter((c) => !c.superseded).length), ""], fonts.bold);
   if (data.missingDates.length) row([`Saknade dagar: ${data.missingDates.length}`, "", "", ""], fonts.bold, WARN);
-  for (const c of data.closings) await closingPage(doc, fonts, c, await storage.get(c.storageKey).catch(() => null));
+  // Ersatta avslut får en sida med uppgifterna men ingen bild (summan räknas inte), och bilderna har en gräns i storlek.
+  let imageBytes = 0;
+  for (const c of data.closings) {
+    if (c.superseded) {
+      await closingPage(doc, fonts, c, null, "SUPERSEDED");
+      continue;
+    }
+    const image = await storage.get(c.storageKey).catch(() => null);
+    if (image && imageBytes + image.length > MAX_PERIOD_PDF_IMAGE_BYTES) {
+      await closingPage(doc, fonts, c, null, "BUDGET");
+      continue;
+    }
+    imageBytes += image?.length ?? 0;
+    await closingPage(doc, fonts, c, image);
+  }
   finish(doc, fonts, `Skapad ${stockholmDateOf(now)} kl. ${formatTime(now)} i Golf Admin · Dagens summa = senast inskickade avslut för dagen`);
   return doc.save();
 }

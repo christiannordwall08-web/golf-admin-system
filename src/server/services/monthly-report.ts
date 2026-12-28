@@ -14,7 +14,9 @@ import { getPayrollMonth, payrollMonthRange, registerScheduledTime } from "./pay
 /**
  * Månadsrapporter. En individuell rapport per anställning och månad, en samlad för hela verksamheten, ett arkiv över låsta månader
  * och automatik vid månadsskiftet. Rapporterna är löneunderlag: de räknas fram av godkänd tid och betalar ingenting.
- * En låst månad kan inte ändras (justeringar efter låsning visas separat), och en ändrad timlön påverkar aldrig redan godkänd tid.
+ * En låst månad kan inte ändras (justeringar efter låsning visas separat), och en ändrad timlön påverkar aldrig redan godkänd tid:
+ * en låst månad visar beloppen som frystes vid låsningen, och godkänd tid i en öppen månad värderas med timlönen från godkännandet
+ * (se `toRows` i reports.ts).
  */
 export type PersonReport = {
   employee: { id: string; name: string; category: WorkCategory; hourlyPaid: boolean; fixedSalary: boolean };
@@ -80,16 +82,29 @@ export async function getPersonReport(db: DbClient, actor: Actor, input: { emplo
   };
 }
 
-export type ArchiveRow = { year: number; month: number; lockedAt: Date | null; lockedBy: string | null; approvedMinutes: number; compensationOre: number; adjustments: number };
+export type ArchiveRow = {
+  year: number;
+  month: number;
+  lockedAt: Date | null;
+  lockedBy: string | null;
+  approvedMinutes: number;
+  /** Ersättningen som frystes vid låsningen (exklusive justeringar, semesterersättning och arbetsgivaravgifter). */
+  compensationOre: number;
+  adjustments: number;
+  /** Summa av justeringar efter låsningen, i ören (plus eller minus). */
+  adjustmentOre: number;
+};
 
 /** Arkivet: alla låsta månader, senaste först. */
 export async function listReportArchive(db: DbClient, actor: Actor): Promise<ArchiveRow[]> {
   if (!can(actor.role, "payroll:read:all")) throw new ForbiddenError();
   const reports = await db.monthlyPayrollReport.findMany({ where: { status: "LOCKED" }, orderBy: [{ year: "desc" }, { month: "desc" }], include: { _count: { select: { adjustments: true } } } });
+  const sums = reports.length ? await db.payrollAdjustment.groupBy({ by: ["reportId"], where: { reportId: { in: reports.map((r) => r.id) } }, _sum: { amountDeltaOre: true } }) : [];
+  const sumBy = new Map(sums.map((x) => [x.reportId, x._sum.amountDeltaOre ?? 0]));
   const out: ArchiveRow[] = [];
   for (const r of reports) {
     const m = await getPayrollMonth(db, r.year, r.month);
-    out.push({ year: r.year, month: r.month, lockedAt: m.lockedAt, lockedBy: m.lockedBy, approvedMinutes: r.totalApprovedMinutes ?? 0, compensationOre: Number(r.totalCompensationOre ?? 0n), adjustments: r._count.adjustments });
+    out.push({ year: r.year, month: r.month, lockedAt: m.lockedAt, lockedBy: m.lockedBy, approvedMinutes: r.totalApprovedMinutes ?? 0, compensationOre: Number(r.totalCompensationOre ?? 0n), adjustments: r._count.adjustments, adjustmentOre: sumBy.get(r.id) ?? 0 });
   }
   return out;
 }
@@ -105,6 +120,13 @@ export function buildReportWorkbook(rows: readonly WorkEntryRow[], adjustments: 
     adjBy.set(a.employeeId, x);
   }
   const hours = (m: number) => Math.round((m / 60) * 100) / 100;
+  // Personer som bara har justeringar (inga pass i urvalet) får också en rad, så att bladen summerar till samma belopp.
+  const people = [
+    ...summary,
+    ...[...new Map(adjustments.filter((a) => !summary.some((s) => s.employeeId === a.employeeId)).map((a) => [a.employeeId, a])).values()].map((a) => ({
+      employeeId: a.employeeId, employeeName: a.employeeName, category: a.category, sessions: 0, registeredMinutes: 0, approvedMinutes: 0, pendingMinutes: 0, compensationOre: 0,
+    })),
+  ].sort((a, b) => a.employeeName.localeCompare(b.employeeName, "sv"));
   const sheets: XlsxSheet[] = [
     { name: "Pass", rows: workEntriesToSheet(rows, adjustments), widths: [22, 12, 14, 12, 10, 10, 10, 10, 12, 12, 12, 12, 22, 12, 12, 12, 10, 12, 12] },
     {
@@ -114,7 +136,7 @@ export function buildReportWorkbook(rows: readonly WorkEntryRow[], adjustments: 
           "Anställd", "Arbetskategori", "Antal pass", "Registrerad tid (tim)", "Godkänd tid (tim)", "Väntar på godkännande (tim)", "Justering (tim)", "Ersättning före skatt (kr)", "Justering (kr)", "Totalt (kr)",
           `Semesterersättning ${HOLIDAY_PAY_PERCENT} % (kr)`, "Totalt inkl. semesterersättning (kr)",
         ],
-        ...summary.map((s) => {
+        ...people.map((s) => {
           const a = adjBy.get(s.employeeId) ?? { minutes: 0, ore: 0 };
           const total = s.compensationOre + a.ore;
           const holiday = holidayPayOre(total);

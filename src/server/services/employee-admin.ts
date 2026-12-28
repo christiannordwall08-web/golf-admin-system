@@ -109,7 +109,8 @@ export async function setPayType(db: PrismaClient, actor: Actor, employeeId: str
 /**
  * Avslutar eller återaktiverar en anställning. Inget raderas: personen och all historik finns kvar, men en avslutad anställning kan
  * inte logga in. Har personen inget annat aktivt arbete och inte är administratör spärras kontot och alla inloggningar avslutas.
- * Returnerar antalet kommande pass som ligger kvar och behöver flyttas i schemat.
+ * Sista dag får vara idag eller tidigare (avslutet gäller direkt). Returnerar antalet kommande pass som ligger kvar och behöver
+ * flyttas i schemat, och om kontot spärrades.
  */
 export async function setEmploymentStatus(
   db: PrismaClient,
@@ -117,7 +118,7 @@ export async function setEmploymentStatus(
   employeeId: string,
   input: { status: "ACTIVE" | "INACTIVE"; endDate?: string | null },
   now: Date = new Date(),
-): Promise<{ futureShifts: number }> {
+): Promise<{ futureShifts: number; accountLocked: boolean }> {
   requireAdmin(actor);
   if (input.status !== "ACTIVE" && input.status !== "INACTIVE") throw new ValidationError("Ogiltig status.");
   const e = await db.employee.findUnique({ where: { id: employeeId }, select: { id: true, userId: true, status: true, user: { select: { role: true } } } });
@@ -126,8 +127,13 @@ export async function setEmploymentStatus(
   const endDate = input.endDate?.trim() || today;
   if (input.status === "INACTIVE" && !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) throw new ValidationError("Ange slutdatum som ÅÅÅÅ-MM-DD.");
   if (input.status === "INACTIVE" && e.userId === actor.id) throw new ValidationError("Du kan inte avsluta din egen anställning.");
+  // Avslutet gäller direkt (status och spärrat konto), så ett datum i framtiden skulle spärra personen före sin sista dag.
+  if (input.status === "INACTIVE" && endDate > today) {
+    throw new ValidationError("Sista dag kan inte vara i framtiden. Avsluta anställningen på personens sista dag eller senare, eftersom kontot spärras direkt.");
+  }
 
-  await db.$transaction(async (tx) => {
+  const accountLocked = await db.$transaction(async (tx) => {
+    let locked = false;
     await tx.employee.update({
       where: { id: e.id },
       data: input.status === "INACTIVE" ? { status: "INACTIVE", employmentEndDate: dateStringToDbDate(endDate) } : { status: "ACTIVE", employmentEndDate: null },
@@ -140,6 +146,7 @@ export async function setEmploymentStatus(
         if (stillActive === 0) {
           await tx.user.update({ where: { id: e.userId }, data: { isActive: false } });
           await revokeAllUserSessions(tx, e.userId);
+          locked = true;
         }
       }
     }
@@ -151,9 +158,10 @@ export async function setEmploymentStatus(
       before: { status: e.status },
       after: { status: input.status, ...(input.status === "INACTIVE" ? { endDate } : {}) },
     });
+    return locked;
   });
   const futureShifts = input.status === "INACTIVE" ? await db.shift.count({ where: { assignedEmployeeId: e.id, startsAt: { gt: now }, cancelledAt: null } }) : 0;
-  return { futureShifts };
+  return { futureShifts, accountLocked };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

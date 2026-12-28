@@ -9,7 +9,10 @@ import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { SubmitButton } from "@/components/ui/submit-button";
 
-/** Skalar ned bilden till en kvadrat på 512 px och sparar som JPEG. Det tar också bort bildens metadata (t.ex. plats). */
+/**
+ * Skalar ned bilden till en kvadrat på 512 px och sparar som JPEG. Det tar också bort bildens metadata (t.ex. plats).
+ * Null om webbläsaren inte kan läsa bilden: då skickas ingenting.
+ */
 async function toSquareJpeg(file: File): Promise<Blob | null> {
   try {
     const bitmap = await createImageBitmap(file);
@@ -52,8 +55,14 @@ export function ProfileCard({
     if (!file) return;
     start(async () => {
       const jpeg = await toSquareJpeg(file);
+      // Originalfilen skickas aldrig: den kan innehålla var bilden togs. Servern rensar också, men här stannar den.
+      if (!jpeg) {
+        setAvatarState({ error: "Bilden kunde inte läsas. Prova en annan bild, eller ta en ny med kameran." });
+        if (input.current) input.current.value = "";
+        return;
+      }
       const fd = new FormData();
-      fd.set("avatar", jpeg ? new File([jpeg], "profil.jpg", { type: "image/jpeg" }) : file);
+      fd.set("avatar", new File([jpeg], "profil.jpg", { type: "image/jpeg" }));
       setAvatarState(await uploadAvatarAction({}, fd));
       if (input.current) input.current.value = "";
     });

@@ -47,9 +47,10 @@ export function AppShell({
               href={a.href}
               aria-current={a.current ? "page" : undefined}
               className={
+                // På telefon minst 44 px höga (samma som knapparna), i sidofältet kompakta.
                 a.current
-                  ? "rounded-full bg-brand-700 px-3 py-1 text-xs font-medium text-white"
-                  : "rounded-full border border-line px-3 py-1 text-xs font-medium text-ink-muted hover:bg-brand-50"
+                  ? "inline-flex items-center rounded-full bg-brand-700 px-3 py-1 text-xs font-medium text-white max-lg:min-h-11 max-lg:px-4 max-lg:text-sm"
+                  : "inline-flex items-center rounded-full border border-line px-3 py-1 text-xs font-medium text-ink-muted hover:bg-brand-50 max-lg:min-h-11 max-lg:px-4 max-lg:text-sm"
               }
             >
               {a.label}
@@ -68,6 +69,26 @@ export function AppShell({
     </form>
   );
 
+  const userCard = (
+    <div className="mb-2 flex items-center gap-2.5">
+      <Avatar name={user.displayName} url={user.avatarUrl ?? null} size={36} />
+      <div className="min-w-0">
+        <p className="truncate text-sm font-medium text-ink">{user.displayName}</p>
+        <p className="text-xs text-ink-muted">{user.roleLabel}</p>
+      </div>
+    </div>
+  );
+
+  // Menyn på telefon får samma fot som sidofältet: arbetsplatser, vem som är inloggad och Logga ut.
+  // Den är den enda vägen till arbetsplatsväxlaren när den nedre menyn används (där finns ingen menyknapp i sidhuvudet).
+  const mobileMenuFooter = (
+    <>
+      {areaSwitch}
+      {userCard}
+      {signOut}
+    </>
+  );
+
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[16rem_minmax(0,1fr)] print:block">
       <DevPreviewBar current={previewCurrent} />
@@ -81,20 +102,14 @@ export function AppShell({
         </div>
         <div className="border-t border-line pt-4">
           {areaSwitch}
-          <div className="mb-2 flex items-center gap-2.5">
-            <Avatar name={user.displayName} url={user.avatarUrl ?? null} size={36} />
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-ink">{user.displayName}</p>
-              <p className="text-xs text-ink-muted">{user.roleLabel}</p>
-            </div>
-          </div>
+          {userCard}
           {signOut}
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-col">
         <header className="sticky top-0 z-30 flex h-14 print:hidden items-center gap-2 border-b border-line bg-white/90 px-3 backdrop-blur lg:hidden">
-          <MobileNav items={nav} extra={areaSwitch} hideButton={bottomNav} />
+          <MobileNav items={nav} extra={mobileMenuFooter} hideButton={bottomNav} />
           <Brand className="flex-1" />
           {notifications ? <NotificationBell {...notifications} /> : null}
           {signOut}

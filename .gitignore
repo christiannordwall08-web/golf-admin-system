@@ -167,3 +167,4 @@ next-env.d.ts
 /.storage/
 # Egen, riktig schema-/personaldata för lokal förhandsvisning. Ska ALDRIG committas (repot är publikt).
 /.local/
+.vercel

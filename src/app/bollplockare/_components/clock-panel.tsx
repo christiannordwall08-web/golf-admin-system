@@ -7,7 +7,7 @@ import { logoutAction } from "@/app/login/actions";
 import { cn } from "@/lib/utils";
 import type { PanelSnapshot, PanelState } from "@/modules/bollplockare/server/panel";
 import { clockInAction, clockOutAction } from "../actions";
-import { TONE_CLASS, formatHms, formatMinutes, hhmm } from "./clock-labels";
+import { JUST_CHECKED_IN_SECONDS, TONE_CLASS, formatHms, formatMinutes, hhmm, opensAfterSessionEnds } from "./clock-labels";
 
 /** Gemensam klocka som tickar två gånger per sekund (för timer och nedräkning). Ren extern store, inga timers i renderingen. */
 let clockNow = 0;
@@ -59,11 +59,21 @@ type Failure = { code: string; message: string };
 type Finished = { totalMinutes: number; registeredMinutes: number; startedAt: string; endedAt: string; needsReview: boolean; reviewReasons: string[] };
 
 /** Remountas av sidan vid varje serveruppdatering (key), så att panelen alltid startar från serverns läge. */
-export function ClockPanel({ initial, token }: { initial: PanelState; /** Finns bara när man kommit via QR-koden på skylten: då visas knapparna. */ token?: string }) {
-  return <ClockPanelInner key={initial.serverNow} initial={initial} token={token} />;
+export function ClockPanel({
+  initial,
+  token,
+  sessionExpiresAt,
+}: {
+  initial: PanelState;
+  /** Finns bara när man kommit via QR-koden på skylten: då visas knapparna. */
+  token?: string;
+  /** När inloggningen går ut (ISO). Scanning-inloggningen är kortlivad. */
+  sessionExpiresAt?: string;
+}) {
+  return <ClockPanelInner key={initial.serverNow} initial={initial} token={token} sessionExpiresAt={sessionExpiresAt} />;
 }
 
-function ClockPanelInner({ initial, token }: { initial: PanelState; token?: string }) {
+function ClockPanelInner({ initial, token, sessionExpiresAt }: { initial: PanelState; token?: string; sessionExpiresAt?: string }) {
   const router = useRouter();
   const state = initial;
   // Läget vid mottagandet (serverns tid + klientens klocka då). Timern räknas därifrån, så klientens klocka aldrig jämförs mot serverns.
@@ -77,6 +87,10 @@ function ClockPanelInner({ initial, token }: { initial: PanelState; token?: stri
   const [photo, setPhoto] = useState<{ blob: Blob; url: string } | null>(null);
   const [skipPhoto, setSkipPhoto] = useState(false);
   const [name, setName] = useState("");
+  // Nyss incheckad: visa en bekräftelse i stället för frågan om utcheckning (tills personen själv väljer att checka ut).
+  const [showOutQuestion, setShowOutQuestion] = useState(() => !initial.active || initial.active.workedSeconds >= JUST_CHECKED_IN_SECONDS);
+  // Svaret på en incheckning kom inte fram (dålig uppkoppling): hämta läget från servern igen när telefonen är online.
+  const [staleAfterNetworkError, setStaleAfterNetworkError] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const nowMs = useSyncExternalStore(subscribeClock, () => clockNow, () => 0);
 
@@ -85,11 +99,17 @@ function ClockPanelInner({ initial, token }: { initial: PanelState; token?: stri
   const workedNow = active ? active.workedSeconds + elapsed : 0;
   const secondsUntilOpen = Math.max(0, countdownBase.seconds - (nowMs ? (nowMs - countdownBase.at) / 1000 : 0));
 
+  // Öppnar incheckningen först efter att inloggningen gått ut, räknas det inte ner: personen ska komma tillbaka och scanna igen.
+  const waitOutlivesLogin =
+    state.availability.status === "TOO_EARLY" && opensAfterSessionEnds(countdownBase.seconds, initial.serverNow, sessionExpiresAt);
   // Nedräkningen når noll: hämta nytt läge så att incheckningen öppnas.
-  const needsRefresh = state.availability.status === "TOO_EARLY" && nowMs > 0 && secondsUntilOpen <= 0;
+  const needsRefresh = state.availability.status === "TOO_EARLY" && !waitOutlivesLogin && nowMs > 0 && secondsUntilOpen <= 0;
   useEffect(() => {
     if (needsRefresh) router.refresh();
   }, [needsRefresh, router]);
+  useEffect(() => {
+    if (staleAfterNetworkError && online) router.refresh();
+  }, [staleAfterNetworkError, online, router]);
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url); }, [photo]);
 
   async function doClockIn() {
@@ -99,9 +119,14 @@ function ClockPanelInner({ initial, token }: { initial: PanelState; token?: stri
     try {
       const r = await clockInAction(token);
       if (r.ok) router.refresh();
-      else setError({ code: r.code, message: r.message });
+      else {
+        setError({ code: r.code, message: r.message });
+        // Redan incheckad eller klar (till exempel efter ett svar som inte kom fram, eller på en annan flik): visa serverns läge.
+        if (r.code === "ALREADY_ACTIVE" || r.code === "ALREADY_DONE") router.refresh();
+      }
     } catch {
       setError({ code: "NETWORK", message: "Ingen internetuppkoppling. Försök igen när du är online." });
+      setStaleAfterNetworkError(true);
     } finally {
       setPending(false);
     }
@@ -185,6 +210,15 @@ function ClockPanelInner({ initial, token }: { initial: PanelState; token?: stri
             <QrCode className="mt-0.5 size-6 shrink-0 text-brand-700" aria-hidden />
             <p><b>Så checkar du ut:</b> scanna QR-koden på skylten på rangen med telefonens kamera. Då öppnas den här sidan med en knapp för att checka ut.</p>
           </div>
+        ) : !showOutQuestion ? (
+          <div className="flex flex-col items-center gap-2 rounded-2xl border border-brand-300 bg-white p-4 text-center" role="status">
+            <CheckCircle2 className="size-8 text-brand-700" aria-hidden />
+            <p className="text-base font-semibold">Klart, du är incheckad.</p>
+            <p className="text-sm text-ink-muted">Scanna skylten igen när alla bollar är plockade, så checkar du ut.</p>
+            <button type="button" onClick={() => setShowOutQuestion(true)} className="mt-1 text-sm text-ink-muted underline">
+              Jag vill checka ut nu
+            </button>
+          </div>
         ) : confirmOut ? (
           <form
             className="flex flex-col gap-4 rounded-2xl border-2 border-danger-200 bg-white p-4"
@@ -196,8 +230,10 @@ function ClockPanelInner({ initial, token }: { initial: PanelState; token?: stri
           >
             <div>
               <p className="text-sm font-semibold">1. Ta ett foto på den färdiga rangen</p>
-              <p className="text-xs text-ink-muted">Fota rangen, inte personer. Bilden visas bara för admin.</p>
-              <input ref={fileRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => void onPhoto(e.target.files?.[0])} />
+              <p className="text-xs text-ink-muted">Fota rangen, inte personer. Bara Admin och du själv kan se bilden.</p>
+              {/* Knapparna nedan öppnar bildväljaren och har synlig fokusram. Det dolda fältet tas ur tabbordningen, annars hamnar
+                  fokus på ett osynligt element (QA: ingen synlig fokusmarkering på bildväljaren). */}
+              <input ref={fileRef} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => void onPhoto(e.target.files?.[0])} />
               {photo ? (
                 <div className="mt-2 flex items-center gap-3">
                   {/* eslint-disable-next-line @next/next/no-img-element -- lokal förhandsgranskning av bilden i telefonen */}
@@ -314,6 +350,22 @@ function ClockPanelInner({ initial, token }: { initial: PanelState; token?: stri
             <p><b>Så checkar du in:</b> scanna QR-koden på skylten på rangen med telefonens kamera. Då öppnas den här sidan med en knapp för att checka in.</p>
           </div>
         )}
+      </section>
+    );
+  }
+  if (st === "TOO_EARLY" && waitOutlivesLogin) {
+    const opensAt = state.availability.opensAt ?? state.shift?.earliestCheckIn ?? null;
+    return (
+      <section aria-label="Incheckning öppnar senare" className="flex flex-col gap-4">
+        <div className="rounded-2xl border-2 border-line bg-white p-5 text-center">
+          <Clock className="mx-auto size-8 text-ink-muted" aria-hidden />
+          <p className="mt-2 text-lg font-semibold">{opensAt ? `Incheckningen öppnar kl ${hhmm(opensAt)}` : "Incheckningen har inte öppnat än"}</p>
+          <div className="mt-3 flex flex-col gap-1">{dayLine}</div>
+          <p className="mt-2 text-sm text-ink-muted">
+            Kom tillbaka och scanna skylten igen {opensAt ? `kl ${hhmm(opensAt)}` : "när incheckningen öppnar"}. Du loggas ut innan dess, så du får logga in igen när du scannar.
+          </p>
+        </div>
+        {token ? notYou : null}
       </section>
     );
   }

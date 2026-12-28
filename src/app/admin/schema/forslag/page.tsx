@@ -11,12 +11,14 @@ import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TableWrap, Td, Th } from "@/components/ui/table";
 import { WEEKDAYS_SHORT } from "@/domain/calendar";
+import { flashErrorText } from "@/domain/flash";
 import { formatDuration } from "@/domain/money";
 import { formatDateLong, formatMonthYear, localToInstant, stockholmYearMonth } from "@/domain/time";
 import { requireAdminArea, toActor } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { type SuggestParams, type SuggestionView, getScheduleSuggestion } from "@/server/services/schedule-suggest";
+import { SCHEDULE_SUGGEST_ERRORS } from "../errors";
 import { applySuggestionAction } from "./actions";
 
 export const metadata: Metadata = { title: "Schemaförslag" };
@@ -30,12 +32,15 @@ function parse(sp: SP, now: Date): SuggestParams {
   const next = cur.month === 12 ? { year: cur.year + 1, month: 1 } : { year: cur.year, month: cur.month + 1 };
   const m = /^(\d{4})-(\d{2})$/.exec(sp.m ?? "");
   const base = m ? { year: Number(m[1]), month: Number(m[2]) } : next;
-  const days = (Array.isArray(sp.dagar) ? sp.dagar : sp.dagar ? sp.dagar.split(",") : ["6", "7"]).map(Number).filter((d) => d >= 1 && d <= 7);
+  // Skickat formulär (go=1) utan några dagar: inga veckodagar, så att tjänsten säger "Välj minst en veckodag" i stället för att
+  // tyst falla tillbaka på lördag och söndag. Standardvalet gäller bara när sidan öppnas utan formulär.
+  const submitted = sp.go === "1";
+  const days = (Array.isArray(sp.dagar) ? sp.dagar : sp.dagar ? sp.dagar.split(",") : submitted ? [] : ["6", "7"]).map(Number).filter((d) => d >= 1 && d <= 7);
   const ball = sp.kat === "bollplockare";
   return {
     ...base,
     category: ball ? "BOLLPLOCKARE" : "GOLFSHOP",
-    weekdays: days.length > 0 ? [...new Set(days)].sort() : [6, 7],
+    weekdays: days.length > 0 || submitted ? [...new Set(days)].sort() : [6, 7],
     perDay: Math.min(6, Math.max(1, Number(sp.antal) || 2)),
     from: /^\d{2}:\d{2}$/.test(sp.fran ?? "") ? (sp.fran as string) : "11:00",
     to: /^\d{2}:\d{2}$/.test(sp.till ?? "") ? (sp.till as string) : "15:00",
@@ -55,7 +60,7 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
   });
 
   let view: SuggestionView | null = null;
-  let error = sp.fel;
+  let error = flashErrorText(sp.fel, SCHEDULE_SUGGEST_ERRORS);
   if (sp.go === "1") {
     try {
       view = await getScheduleSuggestion(getDb(), toActor(session), p, now);
@@ -146,7 +151,7 @@ export default async function SuggestionPage({ searchParams }: { searchParams: P
 
       {view ? (
         view.people.length === 0 ? (
-          <Notice tone="warning" title="Ingen ingår i schemaförslag än">Välj vilka {group} som ska ingå under Personal, personens profil, Schemaförslag. De måste ha ett konto.</Notice>
+          <Notice tone="warning" title="Ingen ingår i schemaförslag än">Välj vilka {group} som ska ingå under Personal, personens profil, Schemaförslag.</Notice>
         ) : (
           <>
             <Card className="mb-6">

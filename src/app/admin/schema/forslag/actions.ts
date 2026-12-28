@@ -2,10 +2,12 @@
 
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { flashErrorCode } from "@/domain/flash";
 import { requirePermission } from "@/server/auth/current-user";
 import { getDb } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { type SuggestParams, applyScheduleSuggestion } from "@/server/services/schedule-suggest";
+import { SCHEDULE_SUGGEST_ERRORS } from "../errors";
 
 const schema = z.object({
   kat: z.enum(["golfshop", "bollplockare"]).default("golfshop"),
@@ -31,7 +33,7 @@ export async function applySuggestionAction(formData: FormData): Promise<void> {
     const qs = new URLSearchParams({ kat: v.kat, m, forslag: `${r.created}`, hoppade: `${r.skipped.length}` });
     redirect(`/admin/schema?${qs.toString()}`);
   } catch (e) {
-    if (e instanceof AppError) redirect(`/admin/schema/forslag?${new URLSearchParams({ kat: v.kat, m, fel: e.message }).toString()}`);
+    if (e instanceof AppError) redirect(`/admin/schema/forslag?${new URLSearchParams({ kat: v.kat, m, fel: flashErrorCode(e, SCHEDULE_SUGGEST_ERRORS) }).toString()}`);
     throw e;
   }
 }
